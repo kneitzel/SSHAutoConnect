@@ -4,6 +4,7 @@ import de.kneitzel.*;
 import de.kneitzel.config.Configurations;
 import de.kneitzel.model.*;
 import de.kneitzel.security.Credentials;
+import de.neitzel.fx.injection.NeitzelViewDependencies;
 import de.neitzel.fx.view.*;
 import de.neitzel.injection.ApplicationContext;
 
@@ -81,10 +82,12 @@ public class SshConfigForm extends VBox implements HasViewModel {
     public static SshConfigForm create() {
         TargetDraft draft = new TargetDraft();
         var loaded =
-                ViewLoader.load(
+                ViewLoader.loadWithDependencies(
                         SshConfigForm.class.getResource("EditorShell.fxml"),
                         draft,
-                        new ApplicationContext("de.kneitzel.ui"));
+                        new NeitzelViewDependencies(new ApplicationContext("de.kneitzel.ui"),
+                                java.util.Set.of(SshConfigForm.class)),
+                        new ViewModelContext());
         VBox shell = (VBox) loaded.getRoot();
         SshConfigForm form = (SshConfigForm) shell.getChildren().getFirst();
         shell.getChildren().clear();
