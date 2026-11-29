@@ -30,7 +30,7 @@ class CredentialProtectionTest {
          * Records an encoded key in the test store.
          *
          * @param id stable identifier used for lookup
-         * @param value value supplied by the caller
+         * @param value encoded encryption key kept in the test store
          */
         public void write(String id, String value) {
             keys.put(id, value);

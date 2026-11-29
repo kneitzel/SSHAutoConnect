@@ -25,7 +25,7 @@ public class ConfigurationRepository {
     /**
      * Creates a repository backed by the given configuration file.
      *
-     * @param file configuration or trust file used by this instance
+     * @param file JSON file used for loading and atomic replacement
      */
     public ConfigurationRepository(Path file) {
         this.file = file;

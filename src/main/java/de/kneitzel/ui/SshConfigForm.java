@@ -21,7 +21,7 @@ import java.util.function.Consumer;
 @Singleton
 public class SshConfigForm extends VBox implements HasViewModel {
     /** Observable model reference used by the FXML component. */
-    private final ObjectProperty<Object> model = new SimpleObjectProperty<>(this, "model");
+    private final ObjectProperty<Object> boundModel = new SimpleObjectProperty<>(this, "model");
     /** Bindings shared between the model properties and editor controls. */
     private ViewModel viewModel;
     /** Detached target configuration being edited. */
@@ -45,7 +45,7 @@ public class SshConfigForm extends VBox implements HasViewModel {
      * @return property containing the bound draft model
      */
     public ObjectProperty<Object> modelProperty() {
-        return model;
+        return boundModel;
     }
 
     /**
@@ -54,18 +54,18 @@ public class SshConfigForm extends VBox implements HasViewModel {
      * @return currently bound model
      */
     public Object getModel() {
-        return model.get();
+        return boundModel.get();
     }
 
     /**
      * Assigns the model used by the component's bindings.
      *
-     * @param value value supplied by the caller
+     * @param value draft to bind to this component
      */
     public void setModel(Object value) {
-        if (model.get() != null && model.get() != value)
+        if (boundModel.get() != null && boundModel.get() != value)
             throw new IllegalStateException("Component model cannot be replaced");
-        model.set(value);
+        boundModel.set(value);
     }
 
     @Override
@@ -120,8 +120,8 @@ public class SshConfigForm extends VBox implements HasViewModel {
     /**
      * Writes an editor value through its view-model property.
      *
-     * @param name display label or property name used by the editor
-     * @param value value supplied by the caller
+     * @param name bound draft property to update
+     * @param value new value assigned to the named view-model property
      */
     @SuppressWarnings("unchecked")
     private void set(String name, Object value) {
@@ -400,7 +400,7 @@ public class SshConfigForm extends VBox implements HasViewModel {
     /**
      * Selects a command and a lifecycle event for an assignment.
      *
-     * @param session session or event scope of the operation
+     * @param session true to offer SSH-session events, false to offer forwarding events
      * @param save action receiving the confirmed editor value
      */
     private void assignment(boolean session, Consumer<CommandAssignment> save) {
@@ -490,7 +490,7 @@ public class SshConfigForm extends VBox implements HasViewModel {
     /**
      * Creates the display text for an ordered list of assignments.
      *
-     * @param list ordered command assignments or their view
+     * @param list list whose cells display the assigned command and event
      */
     private void renderAssignments(ListView<CommandAssignment> list) {
         list.setCellFactory(

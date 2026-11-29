@@ -30,7 +30,7 @@ public final class LegacyMigration {
     /**
      * Reads the legacy document and prepares a proposal without changing the original.
      *
-     * @param legacy source file in the older configuration format
+     * @param legacy legacy configuration file to inspect
      * @return converted configuration, transient credentials and migration notices
      * @throws IOException if the configuration cannot be read, validated or safely written
      */
@@ -111,8 +111,8 @@ public final class LegacyMigration {
      * Reads optional text from a legacy entry using its migration fallback.
      *
      * @param o legacy JSON object supplying the value
-     * @param key TSIG key or local key reference used for the operation
-     * @param fallback default used when no valid override is available
+     * @param key field name in the legacy JSON object
+     * @param fallback text returned when the legacy field is absent
      * @return legacy value or the supplied fallback
      */
     private static String string(JsonObject o, String key, String fallback) {
@@ -122,10 +122,10 @@ public final class LegacyMigration {
     /**
      * Converts a legacy command into a named command and ordered assignment.
      *
-     * @param t target settings being populated
+     * @param t target receiving the new command
      * @param mapping local forwarding rule
-     * @param name display label or property name used by the editor
-     * @param text operator-facing or configured command text
+     * @param name display name assigned to the migrated command
+     * @param text legacy command line
      * @param start whether the imported command belongs to the starting phase
      */
     private static void command(

@@ -98,7 +98,7 @@ class AppLifecycleTest {
      * Finds a button by its displayed label in the supplied window.
      *
      * @param window window containing the control
-     * @param name display label or property name used by the editor
+     * @param name visible button label
      * @return button matching the requested label
      */
     private static Button button(Stage window, String name) {
@@ -190,7 +190,7 @@ class AppLifecycleTest {
      * Captures a named image of the specified window when evidence is enabled.
      *
      * @param stage application window to capture
-     * @param name display label or property name used by the editor
+     * @param name basename for the optional screenshot
      */
     private static void snapshot(Stage stage, String name) {
         try {

@@ -23,7 +23,7 @@ public final class JschTransport implements SshTransport {
     /**
      * Wraps an authenticated session for coordinator operations.
      *
-     * @param session session or event scope of the operation
+     * @param session authenticated JSch session owned by this transport
      */
     private JschTransport(Session session) {
         this.session = session;

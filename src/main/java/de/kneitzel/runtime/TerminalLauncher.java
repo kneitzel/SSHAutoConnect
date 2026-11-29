@@ -61,7 +61,7 @@ public final class TerminalLauncher {
     /**
      * Quotes one literal argument for the Unix shell.
      *
-     * @param value value supplied by the caller
+     * @param value literal process argument to embed in a shell command
      * @return shell-quoted literal argument
      */
     private static String quote(String value) {

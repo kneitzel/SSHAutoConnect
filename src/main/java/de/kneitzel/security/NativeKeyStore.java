@@ -38,7 +38,7 @@ public final class NativeKeyStore implements KeyStoreAccess {
     /**
      * Removes a key from this service namespace.
      *
-     * @param id stable identifier used for lookup
+     * @param id identifier of the credential-store entry to remove
      * @throws Exception if the operating system credential store cannot complete the request
      */
     public synchronized void delete(String id) throws Exception {

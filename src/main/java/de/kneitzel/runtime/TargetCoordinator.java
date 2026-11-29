@@ -37,7 +37,7 @@ public final class TargetCoordinator implements AutoCloseable {
      * @param busy whether a session operation is in progress
      * @param transferring whether a file transfer is active
      * @param mappings current forwarding status by identifier
-     * @param commands commands or outcomes indexed by identity
+     * @param commands recorded command outcomes by identity
      * @param message diagnostic or progress text shown to the operator
      */
     public record Snapshot(
@@ -283,7 +283,7 @@ public final class TargetCoordinator implements AutoCloseable {
     /**
      * Resolves a command from the session's settings by stable identity.
      *
-     * @param id stable identifier used for lookup
+     * @param id named-command identifier from the session settings
      * @return configured command with the requested identifier
      */
     private NamedCommand command(String id) {

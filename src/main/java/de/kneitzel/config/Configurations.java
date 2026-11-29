@@ -19,7 +19,7 @@ public final class Configurations {
      * Makes a detached JSON round-trip copy of a configuration value.
      *
      * @param <T> value type carried by the operation
-     * @param value value supplied by the caller
+     * @param value configuration value to copy independently of its source
      * @param type runtime type used to deserialize the copied value
      * @return detached copy of the supplied configuration value
      */
@@ -102,9 +102,9 @@ public final class Configurations {
      * Validates command references, event scope and assignment identities.
      *
      * @param ids stable identifiers already encountered
-     * @param commands commands or outcomes indexed by identity
+     * @param commands identifiers of available named commands
      * @param list ordered command assignments or their view
-     * @param session session or event scope of the operation
+     * @param session true for assignments scoped to the SSH session rather than a forwarding
      */
     private static void assignments(
             Set<String> ids, Set<String> commands, List<CommandAssignment> list, boolean session) {
@@ -133,8 +133,8 @@ public final class Configurations {
     /**
      * Rejects a blank required text field.
      *
-     * @param value value supplied by the caller
-     * @param label display label for the measured control or setting
+     * @param value required field content
+     * @param label field label used in validation errors
      */
     private static void text(String value, String label) {
         require(value != null && !value.isBlank() && !value.contains("\0"), label + " is required");
@@ -143,7 +143,7 @@ public final class Configurations {
     /**
      * Checks that a TCP port fits the valid endpoint range.
      *
-     * @param value value supplied by the caller
+     * @param value TCP port number to check
      */
     private static void port(int value) {
         require(value > 0 && value <= 65535, "Port must be 1–65535");

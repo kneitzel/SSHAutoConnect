@@ -357,7 +357,7 @@ public class SSHAutoConnect extends Application {
     /**
      * Builds a button wired to the supplied action.
      *
-     * @param text operator-facing or configured command text
+     * @param text label displayed on the button
      * @param action operation to invoke when the action is confirmed
      * @return button configured with its text and action
      */
@@ -625,7 +625,7 @@ public class SSHAutoConnect extends Application {
      * Resolves a command or mapping identifier for presentation.
      *
      * @param target SSH target for the operation
-     * @param id stable identifier used for lookup
+     * @param id command or lifecycle assignment identifier from the coordinator snapshot
      * @return display label for the requested command or mapping
      */
     private String label(SshConfig target, String id) {
@@ -704,7 +704,7 @@ public class SSHAutoConnect extends Application {
      *
      * @param profile profile selected for editing
      * @param isNew whether the draft represents a new profile
-     * @param initial initial credentials for the target draft
+     * @param initial credentials used to initialize the transient editor fields
      */
     private void openEditor(Profile profile, boolean isNew, Credentials initial) {
         if (editor != null || closing || saving) return;
@@ -881,7 +881,7 @@ public class SSHAutoConnect extends Application {
      * Finds the position of a profile by its stable identifier.
      *
      * @param document configuration containing the profile
-     * @param id stable identifier used for lookup
+     * @param id stable profile identifier to locate
      * @return profile position or a negative value if absent
      */
     private int index(AppConfig document, String id) {
