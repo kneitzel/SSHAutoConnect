@@ -6,7 +6,15 @@ import javafx.scene.control.*;
 import java.util.concurrent.*;
 import java.util.function.Supplier;
 
+/** FX-thread invocation and application dialog utilities. */
 public final class Fx {
+    /**
+     * Executes a callable on the FX thread and waits for its result.
+     *
+     * @param <T> value type carried by the operation
+     * @param task callable to execute on the application thread
+     * @return result produced by the callable
+     */
     public static <T> T call(Supplier<T> task) {
         if (Platform.isFxApplicationThread()) return task.get();
         CompletableFuture<T> result = new CompletableFuture<>();
@@ -25,6 +33,13 @@ public final class Fx {
         }
     }
 
+    /**
+     * Shows a confirmation dialog and reports the user's choice.
+     *
+     * @param title title displayed in the window
+     * @param message diagnostic or progress text shown to the operator
+     * @return whether the operator confirmed
+     */
     public static boolean confirm(String title, String message) {
         return call(
                 () -> {
@@ -40,6 +55,11 @@ public final class Fx {
                 });
     }
 
+    /**
+     * Shows an error message to the operator.
+     *
+     * @param message diagnostic or progress text shown to the operator
+     */
     public static void error(String message) {
         Platform.runLater(
                 () -> {
@@ -49,6 +69,12 @@ public final class Fx {
                 });
     }
 
+    /**
+     * Extracts a diagnostic for display in a dialog.
+     *
+     * @param e exception to describe
+     * @return message suitable for the error dialog
+     */
     public static String message(Throwable e) {
         while (e.getCause() != null
                 && (e instanceof CompletionException || e instanceof ExecutionException))
@@ -56,5 +82,6 @@ public final class Fx {
         return e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
     }
 
+    /** Restricts construction of the FX utility. */
     private Fx() {}
 }

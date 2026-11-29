@@ -22,12 +22,22 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.*;
 
+/** Exercises SSH and SFTP against an ephemeral local server. */
 class SshIntegrationTest {
+    /** Temporary directory for known hosts, keys and transferred files. */
     @TempDir Path temp;
+    /** Ephemeral SSH server controlled by this test. */
     private SshServer server;
+    /** Client target configured to use the test endpoint. */
     private SshConfig target;
+    /** Remote filesystem root exposed by the SFTP fixture. */
     private Path remote;
 
+    /**
+     * Starts an isolated local SSH server with test authentication.
+     *
+     * @throws Exception if the local SSH server, authentication or channel operation fails
+     */
     @BeforeEach
     void server() throws Exception {
         server = SshServer.setUpDefaultServer();
@@ -61,16 +71,33 @@ class SshIntegrationTest {
         target.setUsername("fixture");
     }
 
+    /**
+     * Stops the embedded server and releases its resources.
+     *
+     * @throws Exception if the local SSH server, authentication or channel operation fails
+     */
     @AfterEach
     void close() throws Exception {
         server.stop(true);
     }
 
+    /**
+     * Authenticates a test session with the supplied host trust policy.
+     *
+     * @param trust callback deciding whether to accept a new host key
+     * @return transport connected to the embedded SSH server
+     * @throws Exception if the local SSH server, authentication or channel operation fails
+     */
     private SshTransport open(VerifiedHostKeys.Trust trust) throws Exception {
         return JschTransport.factory(temp.resolve("known_hosts"), trust)
                 .open(target, new Credentials("fixture-password", ""));
     }
 
+    /**
+     * An approved fingerprint is persisted and reused while remote commands succeed.
+     *
+     * @throws Exception if the local SSH server, authentication or channel operation fails
+     */
     @Test
     void verifiesTrustPersistsKnownHostRunsCommandsAndReusesTrust() throws Exception {
         AtomicInteger prompts = new AtomicInteger();
@@ -103,12 +130,18 @@ class SshIntegrationTest {
         assertTrue(Files.size(temp.resolve("known_hosts")) > 0);
     }
 
+    /** Rejecting an unknown host leaves the known-hosts file absent. */
     @Test
     void rejectedUnknownHostDoesNotCreateTrustFile() {
         assertThrows(Exception.class, () -> open((host, fp) -> false));
         assertFalse(Files.exists(temp.resolve("known_hosts")));
     }
 
+    /**
+     * A changed host key is refused without offering first-use acceptance.
+     *
+     * @throws Exception if the local SSH server, authentication or channel operation fails
+     */
     @Test
     void changedHostKeyIsBlockedWithoutAcceptancePrompt() throws Exception {
         try (var t = open((host, fp) -> true)) {
@@ -137,6 +170,11 @@ class SshIntegrationTest {
                                 }));
     }
 
+    /**
+     * Loopback forwarding carries real traffic and releases its listening port on close.
+     *
+     * @throws Exception if the local SSH server, authentication or channel operation fails
+     */
     @Test
     void forwardsRealSocketTrafficAndReleasesPort() throws Exception {
         try (var echo = new ServerSocket(0);
@@ -168,6 +206,11 @@ class SshIntegrationTest {
         }
     }
 
+    /**
+     * SFTP round trips cover overwrites and zero-length files.
+     *
+     * @throws Exception if the local SSH server, authentication or channel operation fails
+     */
     @Test
     void sftpUploadDownloadOverwriteAndEmptyFiles() throws Exception {
         try (var t = open((host, fp) -> true)) {
@@ -208,6 +251,11 @@ class SshIntegrationTest {
         }
     }
 
+    /**
+     * Encrypted private-key authentication succeeds only with the correct passphrase.
+     *
+     * @throws Exception if the local SSH server, authentication or channel operation fails
+     */
     @Test
     void authenticatesEncryptedPrivateKeyAndRejectsWrongPassphrase() throws Exception {
         com.jcraft.jsch.KeyPair pair =
@@ -231,6 +279,11 @@ class SshIntegrationTest {
         }
     }
 
+    /**
+     * Cancelling a download preserves the destination and releases its channel.
+     *
+     * @throws Exception if the local SSH server, authentication or channel operation fails
+     */
     @Test
     void cancelledDownloadPreservesDestinationAndReleasesItsChannel() throws Exception {
         Files.write(remote.resolve("large"), new byte[128 * 1024]);
@@ -267,6 +320,11 @@ class SshIntegrationTest {
         }
     }
 
+    /**
+     * A timeout reports an unconfirmed result and leaves the session usable.
+     *
+     * @throws Exception if the local SSH server, authentication or channel operation fails
+     */
     @Test
     void timedOutCommandHasUnconfirmedOutcomeAndSessionRemainsUsable() throws Exception {
         Assumptions.assumeFalse(System.getProperty("os.name").startsWith("Windows"));

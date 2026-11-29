@@ -11,15 +11,31 @@ import java.nio.file.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.*;
 
+/** Implements SSH sessions, forwarding, commands and SFTP using JSch. */
 public final class JschTransport implements SshTransport {
+    /** Authenticated session used to open channels for this target. */
     private final Session session;
+    /** Transfer channel that cancellation may close to unblock I/O. */
     private volatile ChannelSftp activeTransfer;
+    /** Serializes host-key trust checks and updates within this process. */
     private static final Object HOST_LOCK = new Object();
 
+    /**
+     * Wraps an authenticated session for coordinator operations.
+     *
+     * @param session session or event scope of the operation
+     */
     private JschTransport(Session session) {
         this.session = session;
     }
 
+    /**
+     * Builds a transport factory using the supplied known-hosts file and trust callback.
+     *
+     * @param knownHosts file persisting accepted SSH host keys
+     * @param trust callback deciding whether to accept a new host key
+     * @return factory that checks host keys using these trust settings
+     */
     public static Factory factory(Path knownHosts, VerifiedHostKeys.Trust trust) {
         return (config, credentials) -> {
             JSch jsch = new JSch();
@@ -186,11 +202,20 @@ public final class JschTransport implements SshTransport {
         session.disconnect();
     }
 
+    /** Captures command output up to a byte limit while allowing the channel to drain. */
     private static final class BoundedOutput extends OutputStream {
+        /** Maximum number of output bytes retained. */
         private final int limit;
+        /** Captured prefix of the command's output. */
         private final ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+        /** Whether further output was discarded after reaching the limit. */
         private boolean truncated;
 
+        /**
+         * Creates an output collector with the specified byte limit.
+         *
+         * @param limit maximum number of output bytes retained
+         */
         BoundedOutput(int limit) {
             this.limit = limit;
         }

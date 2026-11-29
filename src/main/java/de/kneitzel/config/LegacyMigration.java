@@ -10,7 +10,15 @@ import java.io.IOException;
 import java.nio.file.*;
 import java.util.*;
 
+/** Converts legacy target settings into an editable migration proposal. */
 public final class LegacyMigration {
+    /**
+     * Groups converted settings, session credentials and issues requiring review.
+     *
+     * @param config configuration document or target settings to use
+     * @param credentials session authentication material
+     * @param notices migration issues presented for operator review
+     */
     public record Review(
             AppConfig config, Map<String, Credentials> credentials, List<String> notices) {
         @Override
@@ -19,6 +27,13 @@ public final class LegacyMigration {
         }
     }
 
+    /**
+     * Reads the legacy document and prepares a proposal without changing the original.
+     *
+     * @param legacy source file in the older configuration format
+     * @return converted configuration, transient credentials and migration notices
+     * @throws IOException if the configuration cannot be read, validated or safely written
+     */
     public static Review read(Path legacy) throws IOException {
         try {
             JsonElement parsed = JsonParser.parseString(Files.readString(legacy));
@@ -92,10 +107,27 @@ public final class LegacyMigration {
         }
     }
 
+    /**
+     * Reads optional text from a legacy entry using its migration fallback.
+     *
+     * @param o legacy JSON object supplying the value
+     * @param key TSIG key or local key reference used for the operation
+     * @param fallback default used when no valid override is available
+     * @return legacy value or the supplied fallback
+     */
     private static String string(JsonObject o, String key, String fallback) {
         return o.has(key) && !o.get(key).isJsonNull() ? o.get(key).getAsString() : fallback;
     }
 
+    /**
+     * Converts a legacy command into a named command and ordered assignment.
+     *
+     * @param t target settings being populated
+     * @param mapping local forwarding rule
+     * @param name display label or property name used by the editor
+     * @param text operator-facing or configured command text
+     * @param start whether the imported command belongs to the starting phase
+     */
     private static void command(
             SshConfig t, PortMapping mapping, String name, String text, boolean start) {
         if (text.isBlank()) return;
@@ -108,5 +140,6 @@ public final class LegacyMigration {
                     .add(new CommandAssignment(c.getId(), CommandEvent.BEFORE_FORWARDING_START));
     }
 
+    /** Restricts construction of the migration utility. */
     private LegacyMigration() {}
 }

@@ -2,7 +2,21 @@ package de.kneitzel.security;
 
 /** Never falls back to disk. Null means a missing key; exceptions mean unavailable storage. */
 public interface KeyStoreAccess {
+    /**
+     * Reads an encoded key from the operating system's credential store.
+     *
+     * @param id stable identifier used for lookup
+     * @return stored key or null when the identifier is unknown
+     * @throws Exception if the operating system credential store cannot complete the request
+     */
     String read(String id) throws Exception;
 
+    /**
+     * Stores an encoded key under the supplied identifier.
+     *
+     * @param id stable identifier used for lookup
+     * @param value value supplied by the caller
+     * @throws Exception if the operating system credential store cannot complete the request
+     */
     void write(String id, String value) throws Exception;
 }

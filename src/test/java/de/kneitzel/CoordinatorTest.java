@@ -16,27 +16,59 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.*;
 import java.util.function.*;
 
+/** Exercises coordinator setup, retries, cancellation and bounded cleanup with a fake transport. */
 class CoordinatorTest {
+    /** Controlled SSH session that records requested forwarding and command operations. */
     static class Fake implements SshTransport {
+        /** Whether the simulated transport currently reports a live connection. */
         boolean connected = true;
+        /** Local ports configured to fail during fake forwarding setup. */
         Set<Integer> failPorts = new HashSet<>();
+        /** Ordered transport operations observed by the test. */
         List<String> calls = new CopyOnWriteArrayList<>();
+        /** Commands configured to return an unsuccessful result. */
         Set<String> failCommands = new HashSet<>();
+        /** Gate for keeping an operation in flight while the test exercises cancellation. */
         boolean block;
 
+        /**
+         * Reports the simulated connection state.
+         *
+         * @return simulated connection state
+         */
         public boolean connected() {
             return connected;
         }
 
+        /**
+         * Records a forwarding attempt and simulates the configured port failures.
+         *
+         * @param m forwarding selected by the fixture
+         * @throws Exception if a simulated transport operation fails or its completion cannot be observed
+         */
         public void forward(PortMapping m) throws Exception {
             calls.add("forward:" + m.getLocalPort());
             if (failPorts.remove(m.getLocalPort())) throw new Exception("port busy");
         }
 
+        /**
+         * Records removal of the selected local forwarding.
+         *
+         * @param m forwarding selected by the fixture
+         */
         public void stopForward(PortMapping m) {
             calls.add("stop:" + m.getLocalPort());
         }
 
+        /**
+         * Records a command and simulates success, failure or cancellation.
+         *
+         * @param c named command executed by the fake transport
+         * @param cancel cancellation signal observed by the running operation
+         * @param deadline monotonic time limit for the operation
+         * @return simulated command result
+         * @throws Exception if a simulated transport operation fails or its completion cannot be observed
+         */
         public CommandResult execute(NamedCommand c, AtomicBoolean cancel, long deadline)
                 throws Exception {
             calls.add(c.getName());
@@ -48,6 +80,16 @@ class CoordinatorTest {
                     : new CommandResult(CommandResult.Outcome.SUCCEEDED, 0, "done");
         }
 
+        /**
+         * Simulates transfer progress and observes the supplied cancellation signal.
+         *
+         * @param upload true to send the local file, false to download
+         * @param local local path used by the SFTP transfer
+         * @param remote path on the remote SFTP filesystem
+         * @param cancel cancellation signal observed by the running operation
+         * @param progress consumer of transfer progress updates
+         * @param overwrite decision on replacing an existing destination
+         */
         public void transfer(
                 boolean upload,
                 Path local,
@@ -56,12 +98,23 @@ class CoordinatorTest {
                 DoubleConsumer progress,
                 BooleanSupplier overwrite) {}
 
+        /** Marks the simulated session disconnected. */
         public void close() {
             connected = false;
             calls.add("close");
         }
     }
 
+    /**
+     * Adds a named command and its assignment to the target setup fixture.
+     *
+     * @param t target configuration for the fixture
+     * @param list ordered command assignments or their view
+     * @param event session or forwarding lifecycle transition
+     * @param name display label or property name used by the editor
+     * @param required whether a failed command blocks successful setup
+     * @return newly created named command
+     */
     static NamedCommand assign(
             SshConfig t,
             List<CommandAssignment> list,
@@ -78,10 +131,21 @@ class CoordinatorTest {
         return c;
     }
 
+    /**
+     * Waits for completion of a coordinator operation within the test deadline.
+     *
+     * @param future asynchronous operation to observe
+     * @throws Exception if a simulated transport operation fails or its completion cannot be observed
+     */
     static void await(CompletableFuture<?> future) throws Exception {
         future.get(5, TimeUnit.SECONDS);
     }
 
+    /**
+     * Retry retains successful forwarding and skips completed setup commands.
+     *
+     * @throws Exception if a simulated transport operation fails or its completion cannot be observed
+     */
     @Test
     void preservesWorkingForwardingAndDoesNotRepeatSuccessfulPreparation() throws Exception {
         SshConfig t = new SshConfig();
@@ -102,6 +166,11 @@ class CoordinatorTest {
         }
     }
 
+    /**
+     * A required session failure blocks mappings until retry resumes setup.
+     *
+     * @throws Exception if a simulated transport operation fails or its completion cannot be observed
+     */
     @Test
     void requiredSessionFailureBlocksMappingsAndRetryResumes() throws Exception {
         SshConfig t = new SshConfig();
@@ -119,6 +188,11 @@ class CoordinatorTest {
         }
     }
 
+    /**
+     * A required post-forwarding failure retains the tunnel and retries incomplete commands.
+     *
+     * @throws Exception if a simulated transport operation fails or its completion cannot be observed
+     */
     @Test
     void requiredAfterCommandFailureRetainsTunnelAndRetryOnlyRunsIncompleteCommands()
             throws Exception {
@@ -141,6 +215,11 @@ class CoordinatorTest {
         }
     }
 
+    /**
+     * Best-effort failures warn without changing connectivity or repeating successful work.
+     *
+     * @throws Exception if a simulated transport operation fails or its completion cannot be observed
+     */
     @Test
     void bestEffortFailureWarnsWithoutChangingConnectionAndDoesNotRepeatOnRetry() throws Exception {
         SshConfig t = new SshConfig();
@@ -155,6 +234,11 @@ class CoordinatorTest {
         }
     }
 
+    /**
+     * Cleanup includes attempted mappings and failure cannot veto disconnect.
+     *
+     * @throws Exception if a simulated transport operation fails or its completion cannot be observed
+     */
     @Test
     void cleanupRunsForAttemptedMappingsEvenIfPreparationFailedAndNeverVetoesClose()
             throws Exception {
@@ -177,6 +261,11 @@ class CoordinatorTest {
         }
     }
 
+    /**
+     * Mappings never attempted during setup receive no cleanup commands.
+     *
+     * @throws Exception if a simulated transport operation fails or its completion cannot be observed
+     */
     @Test
     void neverAttemptedMappingsDoNotGetCleanup() throws Exception {
         SshConfig t = new SshConfig();
@@ -193,6 +282,11 @@ class CoordinatorTest {
         }
     }
 
+    /**
+     * Manual command execution uses the session snapshot and leaves setup status intact.
+     *
+     * @throws Exception if a simulated transport operation fails or its completion cannot be observed
+     */
     @Test
     void manualRunDoesNotRepairSetupAndUsesSessionSnapshot() throws Exception {
         SshConfig t = new SshConfig();
@@ -211,6 +305,11 @@ class CoordinatorTest {
         }
     }
 
+    /**
+     * Cancellation releases exclusivity without automatically rerunning the command.
+     *
+     * @throws Exception if a simulated transport operation fails or its completion cannot be observed
+     */
     @Test
     void cancellationReleasesBusyStateAndDoesNotAutomaticallyRepeatCommand() throws Exception {
         SshConfig t = new SshConfig();
@@ -233,6 +332,11 @@ class CoordinatorTest {
         }
     }
 
+    /**
+     * An overall timeout bounds disconnect cleanup.
+     *
+     * @throws Exception if a simulated transport operation fails or its completion cannot be observed
+     */
     @Test
     void cleanupHasOverallDeadline() throws Exception {
         SshConfig t = new SshConfig();
@@ -248,6 +352,11 @@ class CoordinatorTest {
         }
     }
 
+    /**
+     * Disconnect rejects new commands and transfers while cleanup is active.
+     *
+     * @throws Exception if a simulated transport operation fails or its completion cannot be observed
+     */
     @Test
     void disconnectRejectsNewCommandsAndTransfersWhileCleanupIsRunning() throws Exception {
         SshConfig t = new SshConfig();
@@ -278,6 +387,11 @@ class CoordinatorTest {
         }
     }
 
+    /**
+     * Session loss publishes a disconnected state without automatic reconnection.
+     *
+     * @throws Exception if a simulated transport operation fails or its completion cannot be observed
+     */
     @Test
     void lostSessionBecomesNotConnectedWithoutAutomaticReconnect() throws Exception {
         SshConfig t = new SshConfig();

@@ -15,23 +15,47 @@ import java.nio.file.attribute.PosixFilePermissions;
 
 /** Invalid input locks this repository against overwrite for the rest of its lifetime. */
 public class ConfigurationRepository {
+    /** Location of the versioned JSON document. */
     private final Path file;
+    /** Codec for the on-disk configuration format. */
     private final Gson gson = new GsonBuilder().setPrettyPrinting().create();
+    /** Protects the existing file against replacement after an unsuccessful load. */
     private boolean blocked;
 
+    /**
+     * Creates a repository backed by the given configuration file.
+     *
+     * @param file configuration or trust file used by this instance
+     */
     public ConfigurationRepository(Path file) {
         this.file = file;
     }
 
+    /**
+     * Resolves the native application configuration location for this user.
+     *
+     * @return default path of the configuration document
+     */
     public static Path defaultPath() {
         return ApplicationDirectories.configurationDirectory("SSHAutoConnect")
                 .resolve("config.json");
     }
 
+    /**
+     * Identifies the JSON file managed by this repository.
+     *
+     * @return configured storage path
+     */
     public Path path() {
         return file;
     }
 
+    /**
+     * Loads and validates the stored document or supplies defaults for first run.
+     *
+     * @return validated configuration or first-run defaults
+     * @throws IOException if the configuration cannot be read, validated or safely written
+     */
     public synchronized AppConfig load() throws IOException {
         if (!Files.exists(file)) return new AppConfig();
         try {
@@ -52,6 +76,11 @@ public class ConfigurationRepository {
         }
     }
 
+    /**
+     * Checks stable identifiers in persisted collections before model defaults are applied.
+     *
+     * @param element JSON subtree containing persisted identities
+     */
     private static void checkStoredIds(JsonElement element) {
         if (!element.isJsonObject()) return;
         JsonObject object = element.getAsJsonObject();
@@ -72,6 +101,12 @@ public class ConfigurationRepository {
         }
     }
 
+    /**
+     * Validates the configuration and replaces the previous file through a temporary file.
+     *
+     * @param config configuration document or target settings to use
+     * @throws IOException if the configuration cannot be read, validated or safely written
+     */
     public synchronized void save(AppConfig config) throws IOException {
         if (blocked)
             throw new IOException("Configuration is protected after a load failure: " + file);
@@ -95,6 +130,13 @@ public class ConfigurationRepository {
         }
     }
 
+    /**
+     * Moves the completed temporary file into place.
+     *
+     * @param temporary completed temporary file
+     * @param destination final path for the completed file
+     * @throws IOException if the configuration cannot be read, validated or safely written
+     */
     protected void replace(Path temporary, Path destination) throws IOException {
         Files.move(
                 temporary,

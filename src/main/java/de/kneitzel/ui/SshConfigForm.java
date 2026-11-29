@@ -20,23 +20,48 @@ import java.util.function.Consumer;
 /** A real NeitzelLib FXML Component. Its presentation model is assigned exactly once. */
 @Singleton
 public class SshConfigForm extends VBox implements HasViewModel {
+    /** Observable model reference used by the FXML component. */
     private final ObjectProperty<Object> model = new SimpleObjectProperty<>(this, "model");
+    /** Bindings shared between the model properties and editor controls. */
     private ViewModel viewModel;
+    /** Detached target configuration being edited. */
     private SshConfig working;
+    /** Saved draft signature used to detect unsaved edits. */
     private String baseline;
-    @FXML private PasswordField password, passphrase;
+    /** Password entry for the current draft. */
+    @FXML private PasswordField password;
+    /** Private-key passphrase entry for the current draft. */
+    @FXML private PasswordField passphrase;
+    /** Ordered local forwardings displayed in the editor. */
     @FXML private ListView<PortMapping> mappings;
+    /** Named commands displayed in the editor. */
     @FXML private ListView<NamedCommand> commands;
+    /** Ordered lifecycle assignments scoped to the SSH session. */
     @FXML private ListView<CommandAssignment> sessionEvents;
 
+    /**
+     * Exposes the observable draft model to the component binding layer.
+     *
+     * @return property containing the bound draft model
+     */
     public ObjectProperty<Object> modelProperty() {
         return model;
     }
 
+    /**
+     * Reads the model bound to the component.
+     *
+     * @return currently bound model
+     */
     public Object getModel() {
         return model.get();
     }
 
+    /**
+     * Assigns the model used by the component's bindings.
+     *
+     * @param value value supplied by the caller
+     */
     public void setModel(Object value) {
         if (model.get() != null && model.get() != value)
             throw new IllegalStateException("Component model cannot be replaced");
@@ -48,6 +73,11 @@ public class SshConfigForm extends VBox implements HasViewModel {
         viewModel = value;
     }
 
+    /**
+     * Loads a configured form from its FXML resource.
+     *
+     * @return loaded FXML component
+     */
     public static SshConfigForm create() {
         TargetDraft draft = new TargetDraft();
         var loaded =
@@ -62,6 +92,13 @@ public class SshConfigForm extends VBox implements HasViewModel {
         return form;
     }
 
+    /**
+     * Populates the editor with a detached draft and initial credentials.
+     *
+     * @param profileName display label of the profile
+     * @param config configuration document or target settings to use
+     * @param credentials session authentication material
+     */
     public void load(String profileName, SshConfig config, Credentials credentials) {
         working = Configurations.copy(config, SshConfig.class);
         set("profileName", profileName);
@@ -80,16 +117,32 @@ public class SshConfigForm extends VBox implements HasViewModel {
         baseline = signature();
     }
 
+    /**
+     * Writes an editor value through its view-model property.
+     *
+     * @param name display label or property name used by the editor
+     * @param value value supplied by the caller
+     */
     @SuppressWarnings("unchecked")
     private void set(String name, Object value) {
         ((javafx.beans.property.Property<Object>) (Object) viewModel.property(name))
                 .setValue(value);
     }
 
+    /**
+     * Reads the trimmed profile name entered in the editor.
+     *
+     * @return trimmed profile name
+     */
     public String profileName() {
         return ((TargetDraft) getModel()).getProfileName().strip();
     }
 
+    /**
+     * Converts editor values into a detached target configuration.
+     *
+     * @return target settings represented by the draft
+     */
     public SshConfig value() {
         TargetDraft d = (TargetDraft) getModel();
         SshConfig result = Configurations.copy(working, SshConfig.class);
@@ -105,24 +158,41 @@ public class SshConfigForm extends VBox implements HasViewModel {
         return result;
     }
 
+    /**
+     * Reads the two transient credential fields.
+     *
+     * @return credentials entered in the form
+     */
     public Credentials credentials() {
         return new Credentials(password.getText(), passphrase.getText());
     }
 
+    /**
+     * Compares current editor values with their saved signature.
+     *
+     * @return whether the draft differs from the saved baseline
+     */
     public boolean dirty() {
         return !Objects.equals(baseline, signature());
     }
 
+    /** Records the current form values as the saved baseline. */
     public void markSaved() {
         baseline = signature();
     }
 
+    /** Empties both credential controls when releasing the form. */
     public void clearSecrets() {
         password.clear();
         passphrase.clear();
         baseline = null;
     }
 
+    /**
+     * Computes the snapshot used to detect edits since loading or saving.
+     *
+     * @return comparable representation of current draft values
+     */
     private String signature() {
         return new com.google.gson.Gson().toJson(getModel())
                 + new com.google.gson.Gson().toJson(working)
@@ -132,6 +202,7 @@ public class SshConfigForm extends VBox implements HasViewModel {
                 + passphrase.getText();
     }
 
+    /** Refreshes the editable lists from the current target draft. */
     private void refresh() {
         mappings.getItems().setAll(working.getPortMappings());
         commands.getItems().setAll(working.getCommands());
@@ -139,6 +210,7 @@ public class SshConfigForm extends VBox implements HasViewModel {
         renderAssignments(sessionEvents);
     }
 
+    /** Opens the dialog for a new local forwarding. */
     @FXML
     private void addMapping() {
         mappingDialog(
@@ -149,6 +221,7 @@ public class SshConfigForm extends VBox implements HasViewModel {
                 });
     }
 
+    /** Edits the currently selected forwarding in a dialog. */
     @FXML
     private void editMapping() {
         PortMapping m = mappings.getSelectionModel().getSelectedItem();
@@ -162,6 +235,7 @@ public class SshConfigForm extends VBox implements HasViewModel {
                     });
     }
 
+    /** Removes the selected forwarding from the draft. */
     @FXML
     private void removeMapping() {
         PortMapping m = mappings.getSelectionModel().getSelectedItem();
@@ -171,6 +245,12 @@ public class SshConfigForm extends VBox implements HasViewModel {
         }
     }
 
+    /**
+     * Validates forwarding settings before passing them to the save action.
+     *
+     * @param mapping local forwarding rule
+     * @param save action receiving the confirmed editor value
+     */
     private void mappingDialog(PortMapping mapping, Consumer<PortMapping> save) {
         Dialog<ButtonType> dialog = new Dialog<>();
         dialog.setTitle("Forwarding");
@@ -229,6 +309,7 @@ public class SshConfigForm extends VBox implements HasViewModel {
         if (dialog.showAndWait().orElse(ButtonType.CANCEL) == ButtonType.OK) save.accept(mapping);
     }
 
+    /** Opens the dialog for a new named command. */
     @FXML
     private void addCommand() {
         commandDialog(
@@ -239,6 +320,7 @@ public class SshConfigForm extends VBox implements HasViewModel {
                 });
     }
 
+    /** Opens the editor for the selected named command. */
     @FXML
     private void editCommand() {
         NamedCommand c = commands.getSelectionModel().getSelectedItem();
@@ -251,6 +333,7 @@ public class SshConfigForm extends VBox implements HasViewModel {
                     });
     }
 
+    /** Removes the selected named command and handles its assignments. */
     @FXML
     private void removeCommand() {
         NamedCommand c = commands.getSelectionModel().getSelectedItem();
@@ -268,6 +351,12 @@ public class SshConfigForm extends VBox implements HasViewModel {
         refresh();
     }
 
+    /**
+     * Edits command text, display name and execution timeout.
+     *
+     * @param command named command to edit or execute
+     * @param save action receiving the confirmed editor value
+     */
     private void commandDialog(NamedCommand command, Consumer<NamedCommand> save) {
         Dialog<ButtonType> dialog = new Dialog<>();
         dialog.setTitle("Named remote command");
@@ -308,6 +397,12 @@ public class SshConfigForm extends VBox implements HasViewModel {
         if (dialog.showAndWait().orElse(ButtonType.CANCEL) == ButtonType.OK) save.accept(command);
     }
 
+    /**
+     * Selects a command and a lifecycle event for an assignment.
+     *
+     * @param session session or event scope of the operation
+     * @param save action receiving the confirmed editor value
+     */
     private void assignment(boolean session, Consumer<CommandAssignment> save) {
         if (working.getCommands().isEmpty()) {
             Fx.error("Create a named command first");
@@ -344,6 +439,7 @@ public class SshConfigForm extends VBox implements HasViewModel {
         }
     }
 
+    /** Appends a command assignment to the session event list. */
     @FXML
     private void addSessionEvent() {
         assignment(
@@ -354,22 +450,33 @@ public class SshConfigForm extends VBox implements HasViewModel {
                 });
     }
 
+    /** Removes the selected session assignment. */
     @FXML
     private void removeSessionEvent() {
         working.getAssignments().remove(sessionEvents.getSelectionModel().getSelectedItem());
         refresh();
     }
 
+    /** Moves the selected session assignment earlier in execution order. */
     @FXML
     private void sessionUp() {
         move(working.getAssignments(), sessionEvents, -1);
     }
 
+    /** Moves the selected session assignment later in execution order. */
     @FXML
     private void sessionDown() {
         move(working.getAssignments(), sessionEvents, 1);
     }
 
+    /**
+     * Moves a selected item by one position within the backing order.
+     *
+     * @param <T> value type carried by the operation
+     * @param values ordered values used by the operation
+     * @param view loaded desktop view
+     * @param direction offset in the assignment order
+     */
     private <T> void move(List<T> values, ListView<T> view, int direction) {
         int i = view.getSelectionModel().getSelectedIndex();
         int j = i + direction;
@@ -380,6 +487,11 @@ public class SshConfigForm extends VBox implements HasViewModel {
         }
     }
 
+    /**
+     * Creates the display text for an ordered list of assignments.
+     *
+     * @param list ordered command assignments or their view
+     */
     private void renderAssignments(ListView<CommandAssignment> list) {
         list.setCellFactory(
                 v ->

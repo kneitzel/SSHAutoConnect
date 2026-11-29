@@ -9,19 +9,39 @@ import org.junit.jupiter.api.*;
 
 import java.util.*;
 
+/** Tests authenticated credential encryption with a controlled key store. */
 class CredentialProtectionTest {
+    /** In-memory key store used to simulate available and missing keys. */
     static class Store implements KeyStoreAccess {
+        /** Encoded encryption keys indexed by their identifiers. */
         Map<String, String> keys = new HashMap<>();
 
+        /**
+         * Retrieves an encoded key from the test store.
+         *
+         * @param id stable identifier used for lookup
+         * @return encoded key or null if absent
+         */
         public String read(String id) {
             return keys.get(id);
         }
 
+        /**
+         * Records an encoded key in the test store.
+         *
+         * @param id stable identifier used for lookup
+         * @param value value supplied by the caller
+         */
         public void write(String id, String value) {
             keys.put(id, value);
         }
     }
 
+    /**
+     * Separate encryptions use fresh nonces and authenticate the target identity.
+     *
+     * @throws Exception if the credential store or cryptographic operation fails
+     */
     @Test
     void encryptsWithFreshNoncesAndAuthenticatesTargetIdentity() throws Exception {
         Store store = new Store();
@@ -43,6 +63,11 @@ class CredentialProtectionTest {
         assertThrows(Exception.class, () -> crypto.decrypt("target", tampered));
     }
 
+    /**
+     * A missing original key requires an explicit replacement decision.
+     *
+     * @throws Exception if the credential store or cryptographic operation fails
+     */
     @Test
     void missingExistingKeyDoesNotSilentlyCreateReplacement() throws Exception {
         Store store = new Store();
@@ -54,6 +79,7 @@ class CredentialProtectionTest {
         assertTrue(store.keys.isEmpty());
     }
 
+    /** Unavailability of the native store cannot silently redirect keys to disk. */
     @Test
     void unavailableStoreCannotFallBackToFile() {
         CredentialProtection crypto =

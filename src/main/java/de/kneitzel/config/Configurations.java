@@ -7,15 +7,31 @@ import de.kneitzel.model.*;
 
 import java.util.*;
 
+/** Copies configuration drafts and enforces invariants shared by storage and editing. */
 public final class Configurations {
+    /** Codec used to make detached copies of configuration models. */
     private static final Gson GSON = new Gson();
 
+    /** Restricts construction of this collection of validation functions. */
     private Configurations() {}
 
+    /**
+     * Makes a detached JSON round-trip copy of a configuration value.
+     *
+     * @param <T> value type carried by the operation
+     * @param value value supplied by the caller
+     * @param type runtime type used to deserialize the copied value
+     * @return detached copy of the supplied configuration value
+     */
     public static <T> T copy(T value, Class<T> type) {
         return GSON.fromJson(GSON.toJson(value), type);
     }
 
+    /**
+     * Checks schema, stable identities, references and target settings before persistence.
+     *
+     * @param config configuration document or target settings to use
+     */
     public static void validate(AppConfig config) {
         require(
                 config != null && config.getSchemaVersion() == AppConfig.VERSION,
@@ -82,6 +98,14 @@ public final class Configurations {
         }
     }
 
+    /**
+     * Validates command references, event scope and assignment identities.
+     *
+     * @param ids stable identifiers already encountered
+     * @param commands commands or outcomes indexed by identity
+     * @param list ordered command assignments or their view
+     * @param session session or event scope of the operation
+     */
     private static void assignments(
             Set<String> ids, Set<String> commands, List<CommandAssignment> list, boolean session) {
         require(list != null, "Missing event assignments");
@@ -95,19 +119,42 @@ public final class Configurations {
         }
     }
 
+    /**
+     * Records a nonblank identifier and rejects a duplicate within its scope.
+     *
+     * @param ids stable identifiers already encountered
+     * @param id stable identifier used for lookup
+     */
     private static void id(Set<String> ids, String id) {
         text(id, "ID");
         require(ids.add(id), "Duplicate ID");
     }
 
+    /**
+     * Rejects a blank required text field.
+     *
+     * @param value value supplied by the caller
+     * @param label display label for the measured control or setting
+     */
     private static void text(String value, String label) {
         require(value != null && !value.isBlank() && !value.contains("\0"), label + " is required");
     }
 
+    /**
+     * Checks that a TCP port fits the valid endpoint range.
+     *
+     * @param value value supplied by the caller
+     */
     private static void port(int value) {
         require(value > 0 && value <= 65535, "Port must be 1–65535");
     }
 
+    /**
+     * Rejects a configuration invariant with the supplied diagnostic.
+     *
+     * @param condition condition that must hold
+     * @param message diagnostic or progress text shown to the operator
+     */
     private static void require(boolean condition, String message) {
         if (!condition) throw new IllegalArgumentException(message);
     }

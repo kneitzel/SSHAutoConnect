@@ -16,14 +16,30 @@ import java.util.function.*;
 /** Owns one immutable settings snapshot and tracks invocation success per assignment. */
 @lombok.extern.slf4j.Slf4j
 public final class TargetCoordinator implements AutoCloseable {
+    /** Connection and setup state reported to the desktop. */
     public enum State {
+        /** No usable SSH session is present. */
         NOT_CONNECTED,
+        /** Authentication or connection setup is in progress. */
         CONNECTING,
+        /** The session is established but some required setup remains incomplete. */
         PARTLY_CONNECTED,
+        /** The session and required setup are ready for use. */
         CONNECTED,
+        /** Cleanup is in progress before closing the session. */
         DISCONNECTING
     }
 
+    /**
+     * Immutable view of connection, transfer and command state published to the UI.
+     *
+     * @param state connection and setup state
+     * @param busy whether a session operation is in progress
+     * @param transferring whether a file transfer is active
+     * @param mappings current forwarding status by identifier
+     * @param commands commands or outcomes indexed by identity
+     * @param message diagnostic or progress text shown to the operator
+     */
     public record Snapshot(
             State state,
             boolean busy,
@@ -32,22 +48,46 @@ public final class TargetCoordinator implements AutoCloseable {
             Map<String, CommandResult> commands,
             String message) {}
 
+    /** Detached settings used for this session's entire lifetime. */
     private final SshConfig settings;
+    /** Opens the transport used by a connection attempt. */
     private final SshTransport.Factory factory;
+    /** Receives state snapshots following coordinator transitions. */
     private final Consumer<Snapshot> observer;
+    /** Runs session operations outside the calling thread. */
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
+    /** Signals orderly disconnect to concurrent operations. */
     private final AtomicBoolean disconnectRequested = new AtomicBoolean();
-    private final AtomicBoolean busy = new AtomicBoolean(),
-            cancel = new AtomicBoolean(),
-            transferBusy = new AtomicBoolean(),
-            transferCancel = new AtomicBoolean();
-    private final Set<String> attempted = new LinkedHashSet<>(), active = new LinkedHashSet<>();
+    /** Tracks admission of exclusive session operations. */
+    private final AtomicBoolean busy = new AtomicBoolean();
+    /** Cancellation flag observed by the running command. */
+    private final AtomicBoolean cancel = new AtomicBoolean();
+    /** Tracks an outstanding file transfer. */
+    private final AtomicBoolean transferBusy = new AtomicBoolean();
+    /** Cancellation flag observed by the active transfer. */
+    private final AtomicBoolean transferCancel = new AtomicBoolean();
+    /** Forwardings for which setup has been attempted and cleanup may be needed. */
+    private final Set<String> attempted = new LinkedHashSet<>();
+    /** Forwardings successfully installed on the current session. */
+    private final Set<String> active = new LinkedHashSet<>();
+    /** Recorded outcomes of assigned commands by assignment identity. */
     private final Map<String, CommandResult> results = new ConcurrentHashMap<>();
+    /** Human-readable status of each configured forwarding. */
     private final Map<String, String> mappingStatus = new ConcurrentHashMap<>();
+    /** SSH session associated with the current connection attempt. */
     private volatile SshTransport transport;
+    /** Most recent lifecycle state. */
     private volatile State state = State.NOT_CONNECTED;
+    /** Most recent status message for the observer. */
     private volatile String message = "";
 
+    /**
+     * Creates a coordinator around a snapshot of target settings.
+     *
+     * @param settings target setup captured for this session
+     * @param factory factory opening the SSH session
+     * @param observer consumer of coordinator state snapshots
+     */
     public TargetCoordinator(
             SshConfig settings, SshTransport.Factory factory, Consumer<Snapshot> observer) {
         this.settings = Configurations.copy(settings, SshConfig.class);
@@ -55,37 +95,70 @@ public final class TargetCoordinator implements AutoCloseable {
         this.observer = observer;
     }
 
+    /**
+     * Copies the target settings used by this coordinator.
+     *
+     * @return detached copy of the session settings
+     */
     public SshConfig settings() {
         return Configurations.copy(settings, SshConfig.class);
     }
 
+    /**
+     * Tests whether the underlying transport is connected.
+     *
+     * @return whether the transport is connected
+     */
     public boolean connected() {
         SshTransport t = transport;
         return t != null && t.connected();
     }
 
+    /**
+     * Reports whether an exclusive session operation is in progress.
+     *
+     * @return whether an exclusive operation is running
+     */
     public boolean busy() {
         return busy.get();
     }
 
+    /**
+     * Reports whether a file transfer is in progress.
+     *
+     * @return whether a file transfer is in progress
+     */
     public boolean transferring() {
         return transferBusy.get();
     }
 
+    /**
+     * Reads the most recent lifecycle state.
+     *
+     * @return most recent connection state
+     */
     public State state() {
         return state;
     }
 
+    /** Signals cancellation to the running command. */
     public void cancelCommand() {
         cancel.set(true);
     }
 
+    /** Signals cancellation and closes an active transfer channel when needed. */
     public void cancelTransfer() {
         transferCancel.set(true);
         SshTransport t = transport;
         if (t != null) t.cancelTransfer();
     }
 
+    /**
+     * Opens the SSH session and attempts the configured setup steps.
+     *
+     * @param credentials session authentication material
+     * @return future completed after the connection and setup attempt
+     */
     public CompletableFuture<Void> connect(Credentials credentials) {
         if (!busy.get() && !connected()) disconnectRequested.set(false);
         return operation(
@@ -106,6 +179,11 @@ public final class TargetCoordinator implements AutoCloseable {
                 });
     }
 
+    /**
+     * Resumes incomplete setup while preserving successful actions.
+     *
+     * @return future completed after the retry attempt
+     */
     public CompletableFuture<Void> retry() {
         return operation(
                 () -> {
@@ -114,6 +192,11 @@ public final class TargetCoordinator implements AutoCloseable {
                 });
     }
 
+    /**
+     * Applies session assignments and installs eligible forwardings in order.
+     *
+     * @throws Exception if the SSH session or requested transport operation fails
+     */
     private void setup() throws Exception {
         boolean sessionReady =
                 event(settings.getAssignments(), AFTER_SSH_CONNECTED, false, Long.MAX_VALUE);
@@ -148,6 +231,16 @@ public final class TargetCoordinator implements AutoCloseable {
         publish();
     }
 
+    /**
+     * Runs eligible assignments for one lifecycle transition.
+     *
+     * @param assignments ordered commands assigned to lifecycle events
+     * @param event session or forwarding lifecycle transition
+     * @param cleanup whether commands are running during disconnect cleanup
+     * @param deadline monotonic time limit for the operation
+     * @return whether the transition can continue after processing assignments
+     * @throws Exception if the SSH session or requested transport operation fails
+     */
     private boolean event(
             List<CommandAssignment> assignments, CommandEvent event, boolean cleanup, long deadline)
             throws Exception {
@@ -187,6 +280,12 @@ public final class TargetCoordinator implements AutoCloseable {
         return true;
     }
 
+    /**
+     * Resolves a command from the session's settings by stable identity.
+     *
+     * @param id stable identifier used for lookup
+     * @return configured command with the requested identifier
+     */
     private NamedCommand command(String id) {
         return settings.getCommands().stream()
                 .filter(c -> c.getId().equals(id))
@@ -194,6 +293,12 @@ public final class TargetCoordinator implements AutoCloseable {
                 .orElseThrow(() -> new IllegalArgumentException("Unknown command"));
     }
 
+    /**
+     * Runs a named command explicitly on the connected target.
+     *
+     * @param commandId stable identifier of the named command
+     * @return future tracking explicit command execution
+     */
     public CompletableFuture<Void> run(String commandId) {
         return operation(
                 () -> {
@@ -212,6 +317,12 @@ public final class TargetCoordinator implements AutoCloseable {
                 });
     }
 
+    /**
+     * Runs cleanup within its deadline and closes the session.
+     *
+     * @param seconds time limit in seconds
+     * @return future tracking cleanup and disconnection
+     */
     public CompletableFuture<Void> disconnect(int seconds) {
         disconnectRequested.set(true);
         cancel.set(true);
@@ -278,6 +389,16 @@ public final class TargetCoordinator implements AutoCloseable {
                 executor);
     }
 
+    /**
+     * Starts an SFTP transfer independently of command execution.
+     *
+     * @param upload true to send the local file, false to download
+     * @param local local path used by the SFTP transfer
+     * @param remote path on the remote SFTP filesystem
+     * @param progress consumer of transfer progress updates
+     * @param overwrite decision on replacing an existing destination
+     * @return future tracking the transfer
+     */
     public CompletableFuture<Void> transfer(
             boolean upload,
             Path local,
@@ -317,6 +438,12 @@ public final class TargetCoordinator implements AutoCloseable {
                 executor);
     }
 
+    /**
+     * Schedules exclusive work and publishes changes to the busy state.
+     *
+     * @param work operation to run
+     * @return future reporting completion or failure of the work
+     */
     private CompletableFuture<Void> operation(ThrowingRunnable work) {
         if (disconnectRequested.get())
             return CompletableFuture.failedFuture(
@@ -346,6 +473,7 @@ public final class TargetCoordinator implements AutoCloseable {
                 executor);
     }
 
+    /** Recomputes connection readiness from transport and setup outcomes. */
     private void updateState() {
         if (!connected()) {
             state = State.NOT_CONNECTED;
@@ -361,6 +489,13 @@ public final class TargetCoordinator implements AutoCloseable {
         state = complete ? State.CONNECTED : State.PARTLY_CONNECTED;
     }
 
+    /**
+     * Checks whether required assignments for the transition have succeeded.
+     *
+     * @param assignments ordered commands assigned to lifecycle events
+     * @param event session or forwarding lifecycle transition
+     * @return whether all required commands for this event succeeded
+     */
     private boolean requiredSucceeded(List<CommandAssignment> assignments, CommandEvent event) {
         return assignments.stream()
                 .filter(a -> a.getEvent() == event && a.isRequired())
@@ -368,6 +503,7 @@ public final class TargetCoordinator implements AutoCloseable {
                         a -> results.containsKey(a.getId()) && results.get(a.getId()).succeeded());
     }
 
+    /** Rejects operations that require an established session. */
     private void requireConnected() {
         if (!connected()) throw new IllegalStateException("Connect this target first");
     }
@@ -380,6 +516,7 @@ public final class TargetCoordinator implements AutoCloseable {
         mappingStatus.replaceAll((id, value) -> "Not forwarding");
     }
 
+    /** Publishes a lost connection when the underlying transport has gone away. */
     public void pollConnection() {
         if (!busy.get() && state != State.NOT_CONNECTED && !connected()) {
             forceClose();
@@ -388,6 +525,7 @@ public final class TargetCoordinator implements AutoCloseable {
         }
     }
 
+    /** Delivers the current session snapshot to the observer. */
     private synchronized void publish() {
         observer.accept(
                 new Snapshot(
@@ -399,6 +537,12 @@ public final class TargetCoordinator implements AutoCloseable {
                         message));
     }
 
+    /**
+     * Extracts a diagnostic even when the exception has no message.
+     *
+     * @param e exception to describe
+     * @return exception message or its type name if no message is available
+     */
     private static String safe(Exception e) {
         return e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
     }
@@ -411,8 +555,14 @@ public final class TargetCoordinator implements AutoCloseable {
         executor.shutdownNow();
     }
 
+    /** A session operation that can report a checked failure. */
     @FunctionalInterface
     private interface ThrowingRunnable {
+        /**
+         * Performs the scheduled operation.
+         *
+         * @throws Exception if the SSH session or requested transport operation fails
+         */
         void run() throws Exception;
     }
 }

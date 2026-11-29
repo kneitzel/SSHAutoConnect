@@ -4,7 +4,14 @@ import de.kneitzel.SshConfig;
 
 import java.util.*;
 
+/** Opens the system terminal with an interactive SSH client. */
 public final class TerminalLauncher {
+    /**
+     * Builds the SSH command as distinct process arguments.
+     *
+     * @param target SSH target for the operation
+     * @return SSH executable and its individual arguments in launch order
+     */
     public static List<String> arguments(SshConfig target) {
         List<String> ssh =
                 new ArrayList<>(List.of("ssh", "-p", Integer.toString(target.getPort())));
@@ -21,6 +28,12 @@ public final class TerminalLauncher {
         return ssh;
     }
 
+    /**
+     * Starts the platform's terminal configured for this target.
+     *
+     * @param target SSH target for the operation
+     * @throws Exception if the terminal process cannot be launched
+     */
     public static void launch(SshConfig target) throws Exception {
         String os = System.getProperty("os.name").toLowerCase(Locale.ROOT);
         List<String> ssh = arguments(target);
@@ -45,9 +58,16 @@ public final class TerminalLauncher {
         }
     }
 
+    /**
+     * Quotes one literal argument for the Unix shell.
+     *
+     * @param value value supplied by the caller
+     * @return shell-quoted literal argument
+     */
     private static String quote(String value) {
         return "'" + value.replace("'", "'\"'\"'") + "'";
     }
 
+    /** Restricts construction of the terminal launcher. */
     private TerminalLauncher() {}
 }

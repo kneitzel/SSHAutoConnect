@@ -17,7 +17,13 @@ import java.awt.image.BufferedImage;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.*;
 
+/** Exercises isolated FXML component models and the tray lifecycle. */
 class ComponentTest {
+    /**
+     * Initializes JavaFX for real component loading.
+     *
+     * @throws Exception if the fixture cannot be initialized or the desktop operation fails
+     */
     @BeforeAll
     static void toolkit() throws Exception {
         Assumptions.assumeTrue(
@@ -37,6 +43,7 @@ class ComponentTest {
         assertTrue(started.await(15, TimeUnit.SECONDS));
     }
 
+    /** Separate components retain independent drafts and cancelling preserves persisted values. */
     @Test
     void componentsBindIsolatedDraftsAndCancelDoesNotMutatePersistedSettings() {
         Fx.call(
@@ -65,6 +72,7 @@ class ComponentTest {
                 });
     }
 
+    /** A reused component retains its original bound model identity. */
     @Test
     void reusingAReleasedComponentKeepsItsBoundModelIdentity() {
         Fx.call(
@@ -83,6 +91,7 @@ class ComponentTest {
                 });
     }
 
+    /** Tray failure falls back to a usable window and quitting requires confirmation. */
     @Test
     void trayLifecycleHasRecoverableFallbackAndConfirmedQuit() {
         Fx.call(

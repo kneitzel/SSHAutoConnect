@@ -6,7 +6,9 @@ import de.kneitzel.runtime.TerminalLauncher;
 
 import org.junit.jupiter.api.Test;
 
+/** Checks argument boundaries for launching an interactive SSH terminal. */
 class TerminalLauncherTest {
+    /** Host and path arguments remain separate without shell expansion. */
     @Test
     void argumentsKeepPathsAndHostSeparateWithoutShellExpansion() {
         SshConfig t = new SshConfig();

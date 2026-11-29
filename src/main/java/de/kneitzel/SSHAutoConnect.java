@@ -23,7 +23,9 @@ import java.util.function.*;
 
 /** JavaFX application; persisted settings, editor drafts and active sessions are separate. */
 public class SSHAutoConnect extends Application {
+    /** Runs blocking configuration, connection and transfer work off the FX thread. */
     private final ExecutorService background = Executors.newVirtualThreadPerTaskExecutor();
+    /** Checks established SSH sessions for loss of connectivity. */
     private final ScheduledExecutorService poller =
             Executors.newSingleThreadScheduledExecutor(
                     r -> {
@@ -31,34 +33,74 @@ public class SSHAutoConnect extends Application {
                         t.setDaemon(true);
                         return t;
                     });
+    /** Encrypts or unlocks credentials when persistence is requested. */
     private final CredentialProtection protection;
+    /** Loads and commits the versioned application configuration. */
     private final ConfigurationRepository repository;
+    /** Location of the legacy configuration inspected during first run. */
     private final Path legacyFile;
+    /** Desktop integration used to install or remove the tray icon. */
     private final TraySupport.Backend trayBackend;
+    /** Session credentials indexed by target identity. */
     private final Map<String, Credentials> credentials = new HashMap<>();
+    /** Owns active connection lifecycles by target identity. */
     private final Map<String, TargetCoordinator> coordinators = new HashMap<>();
+    /** Most recent coordinator snapshots used to render connection details. */
     private final Map<String, TargetCoordinator.Snapshot> states = new HashMap<>();
+    /** Editor components retained by target identity. */
     private final Map<String, SshConfigForm> forms = new HashMap<>();
     // Reuse released editor Components to bound NeitzelLib's global model cache by peak editor
     // count.
+    /** Released components available for reuse with a new draft. */
     private final Deque<SshConfigForm> freeForms = new ArrayDeque<>();
-    private Stage stage, editor;
-    private Runnable editorSave, editorDiscard;
+    /** Window containing the profile list and session controls. */
+    private Stage stage;
+    /** Window containing the active profile draft. */
+    private Stage editor;
+    /** Pending action for committing the editor draft. */
+    private Runnable editorSave;
+    /** Pending action for abandoning the editor draft. */
+    private Runnable editorDiscard;
+    /** Component displaying the current target draft. */
     private SshConfigForm openForm;
+    /** Manages access to the application while its window is hidden. */
     private TraySupport tray;
+    /** Last accepted application configuration. */
     private AppConfig config = new AppConfig();
-    private boolean recovery, migration, closing, saving, startupAttention, quitAfterSave;
+    /** Whether a load error protects the original configuration from writes. */
+    private boolean recovery;
+    /** Whether legacy entries are still awaiting operator review. */
+    private boolean migration;
+    /** Whether the quit sequence has begun. */
+    private boolean closing;
+    /** Whether a configuration write is in flight. */
+    private boolean saving;
+    /** Whether a startup issue requires a visible window. */
+    private boolean startupAttention;
+    /** Whether a successful save should continue a pending quit. */
+    private boolean quitAfterSave;
+    /** Selectable list of configured profiles. */
     private final ListView<Profile> profiles = new ListView<>();
+    /** Displays the selected target's session and forwarding details. */
     private final TextArea details = new TextArea();
+    /** Displays operation results and errors. */
     private final Label status = new Label("Loading configuration…");
+    /** Selector for a named command on the current target. */
     private final ComboBox<NamedCommand> command = new ComboBox<>();
-    private final Button connect = new Button("Connect"),
-            disconnect = new Button("Disconnect"),
-            retry = new Button("Retry failed setup"),
-            run = new Button("Run command"),
-            cancel = new Button("Cancel command");
+    /** Starts the selected target's SSH session. */
+    private final Button connect = new Button("Connect");
+    /** Requests cleanup and closure of the selected session. */
+    private final Button disconnect = new Button("Disconnect");
+    /** Resumes incomplete setup operations on a connected target. */
+    private final Button retry = new Button("Retry failed setup");
+    /** Executes the selected named command. */
+    private final Button run = new Button("Run command");
+    /** Requests cancellation of the running command. */
+    private final Button cancel = new Button("Cancel command");
+    /** Opens SSH transports for newly connected targets. */
     private final SshTransport.Factory transport;
 
+    /** Creates the application using platform configuration and credential storage. */
     public SSHAutoConnect() {
         this(
                 new ConfigurationRepository(ConfigurationRepository.defaultPath()),
@@ -68,6 +110,15 @@ public class SSHAutoConnect extends Application {
                 null);
     }
 
+    /**
+     * Creates the application with selectable persistence, transport and tray services.
+     *
+     * @param repository application configuration repository
+     * @param protection service for protecting persisted credentials
+     * @param legacyFile path checked for an optional legacy configuration
+     * @param transport factory for SSH session operations
+     * @param trayBackend operating system tray integration
+     */
     SSHAutoConnect(
             ConfigurationRepository repository,
             CredentialProtection protection,
@@ -303,31 +354,60 @@ public class SSHAutoConnect extends Application {
                 TimeUnit.SECONDS);
     }
 
+    /**
+     * Builds a button wired to the supplied action.
+     *
+     * @param text operator-facing or configured command text
+     * @param action operation to invoke when the action is confirmed
+     * @return button configured with its text and action
+     */
     private Button button(String text, Runnable action) {
         Button b = new Button(text);
         b.setOnAction(e -> action.run());
         return b;
     }
 
+    /**
+     * Reads the current selection from the profile list.
+     *
+     * @return selected profile or null if none is selected
+     */
     private Profile selected() {
         return profiles.getSelectionModel().getSelectedItem();
     }
 
+    /**
+     * Looks up the coordinator for the currently selected target.
+     *
+     * @return selected target's coordinator or null if unavailable
+     */
     private TargetCoordinator selectedCoordinator() {
         Profile p = selected();
         return p == null ? null : coordinators.get(p.getTargets().getFirst().getId());
     }
 
+    /** Starts sessions for configured targets that opt into startup connections. */
     private void autoConnect() {
         for (Profile p : config.getProfiles())
             if (p.getTargets().getFirst().isAutoConnect()) connect(p.getTargets().getFirst(), true);
     }
 
+    /**
+     * Connects the currently selected profile when it has an available target.
+     *
+     * @param automatic whether startup initiated the connection
+     */
     private void connectSelected(boolean automatic) {
         Profile p = selected();
         if (p != null) connect(p.getTargets().getFirst(), automatic);
     }
 
+    /**
+     * Obtains credentials and begins setup for the requested target.
+     *
+     * @param target SSH target for the operation
+     * @param automatic whether startup initiated the connection
+     */
     private void connect(SshConfig target, boolean automatic) {
         if (recovery || migration || closing) {
             Fx.error("Resolve configuration recovery or accept migration first");
@@ -355,6 +435,13 @@ public class SSHAutoConnect extends Application {
                 });
     }
 
+    /**
+     * Uses session or stored credentials and requests input when appropriate.
+     *
+     * @param target SSH target for the operation
+     * @param automatic whether startup initiated the connection
+     * @param ready continuation receiving the available credentials
+     */
     private void obtainCredentials(
             SshConfig target, boolean automatic, Consumer<Credentials> ready) {
         Credentials cached = credentials.get(target.getId());
@@ -410,6 +497,12 @@ public class SSHAutoConnect extends Application {
         promptCredentials(target, ready);
     }
 
+    /**
+     * Opens the credentials dialog and continues when the operator confirms.
+     *
+     * @param target SSH target for the operation
+     * @param ready continuation receiving the available credentials
+     */
     private void promptCredentials(SshConfig target, Consumer<Credentials> ready) {
         stage.show();
         Dialog<ButtonType> dialog = new Dialog<>();
@@ -433,6 +526,7 @@ public class SSHAutoConnect extends Application {
         passphrase.clear();
     }
 
+    /** Requests orderly cleanup of the selected target's session. */
     private void disconnectSelected() {
         TargetCoordinator c = selectedCoordinator();
         if (c != null
@@ -441,6 +535,11 @@ public class SSHAutoConnect extends Application {
             observe(c.disconnect(config.getCleanupTimeoutSeconds()));
     }
 
+    /**
+     * Reports asynchronous operation errors on the application thread.
+     *
+     * @param future asynchronous operation to observe
+     */
     private void observe(CompletableFuture<?> future) {
         future.exceptionally(
                 error -> {
@@ -454,6 +553,7 @@ public class SSHAutoConnect extends Application {
                 });
     }
 
+    /** Synchronizes displayed actions and details with the current selection and session. */
     private void refresh() {
         Profile p = selected();
         TargetCoordinator c = selectedCoordinator();
@@ -521,6 +621,13 @@ public class SSHAutoConnect extends Application {
         details.setText(text.toString());
     }
 
+    /**
+     * Resolves a command or mapping identifier for presentation.
+     *
+     * @param target SSH target for the operation
+     * @param id stable identifier used for lookup
+     * @return display label for the requested command or mapping
+     */
     private String label(SshConfig target, String id) {
         if (id.startsWith("manual:"))
             return target.getCommands().stream()
@@ -546,6 +653,7 @@ public class SSHAutoConnect extends Application {
                 .orElse(id);
     }
 
+    /** Opens an editor for a new profile. */
     private void addProfile() {
         if (recovery || closing) return;
         Profile p = new Profile();
@@ -553,10 +661,17 @@ public class SSHAutoConnect extends Application {
         edit(p, true);
     }
 
+    /** Opens the selected profile for editing. */
     private void editSelected() {
         if (selected() != null && !recovery && !closing) edit(selected(), false);
     }
 
+    /**
+     * Prepares credentials and opens the draft for the specified profile.
+     *
+     * @param profile profile selected for editing
+     * @param isNew whether the draft represents a new profile
+     */
     private void edit(Profile profile, boolean isNew) {
         if (editor != null) {
             editor.toFront();
@@ -584,6 +699,13 @@ public class SSHAutoConnect extends Application {
                     .thenAccept(value -> Platform.runLater(() -> open.accept(value)));
     }
 
+    /**
+     * Creates or reuses a form and wires save and discard to the editor window.
+     *
+     * @param profile profile selected for editing
+     * @param isNew whether the draft represents a new profile
+     * @param initial initial credentials for the target draft
+     */
     private void openEditor(Profile profile, boolean isNew, Credentials initial) {
         if (editor != null || closing || saving) return;
         SshConfig target = profile.getTargets().getFirst();
@@ -755,12 +877,24 @@ public class SSHAutoConnect extends Application {
         window.show();
     }
 
+    /**
+     * Finds the position of a profile by its stable identifier.
+     *
+     * @param document configuration containing the profile
+     * @param id stable identifier used for lookup
+     * @return profile position or a negative value if absent
+     */
     private int index(AppConfig document, String id) {
         for (int i = 0; i < document.getProfiles().size(); i++)
             if (document.getProfiles().get(i).getId().equals(id)) return i;
         throw new IllegalArgumentException("Profile no longer exists");
     }
 
+    /**
+     * Resolves unsaved changes before closing the editor.
+     *
+     * @param quit whether to continue shutdown after closing the editor
+     */
     private void closeEditor(boolean quit) {
         if (saving) return;
         if (editor == null) {
@@ -790,6 +924,7 @@ public class SSHAutoConnect extends Application {
         }
     }
 
+    /** Confirms and persists removal of the selected profile. */
     private void deleteSelected() {
         Profile p = selected();
         if (p == null
@@ -845,6 +980,7 @@ public class SSHAutoConnect extends Application {
                                 }));
     }
 
+    /** Opens the application-level startup and cleanup settings. */
     private void applicationSettings() {
         if (recovery || closing) return;
         Dialog<ButtonType> dialog = new Dialog<>();
@@ -873,6 +1009,12 @@ public class SSHAutoConnect extends Application {
             }
     }
 
+    /**
+     * Persists the candidate document before applying it to the UI.
+     *
+     * @param candidate proposed configuration to validate and persist
+     * @param done continuation invoked after persistence succeeds
+     */
     private void saveConfiguration(AppConfig candidate, Runnable done) {
         if (saving || recovery) return;
         saving = true;
@@ -913,6 +1055,11 @@ public class SSHAutoConnect extends Application {
                                         }));
     }
 
+    /**
+     * Starts a file transfer for the selected target after choosing paths.
+     *
+     * @param upload true to send the local file, false to download
+     */
     private void transfer(boolean upload) {
         TargetCoordinator c = selectedCoordinator();
         if (c == null || !c.connected()) {
@@ -975,6 +1122,7 @@ public class SSHAutoConnect extends Application {
                                         }));
     }
 
+    /** Launches an interactive terminal for the selected target. */
     private void terminal() {
         Profile p = selected();
         if (p == null) return;
@@ -992,6 +1140,7 @@ public class SSHAutoConnect extends Application {
                         background));
     }
 
+    /** Coordinates unsaved editor changes and confirmation of application shutdown. */
     private void requestQuit() {
         if (closing) return;
         if (migration) {
@@ -1014,6 +1163,7 @@ public class SSHAutoConnect extends Application {
         shutdown();
     }
 
+    /** Closes active sessions and releases application resources. */
     private void shutdown() {
         closing = true;
         stage.show();

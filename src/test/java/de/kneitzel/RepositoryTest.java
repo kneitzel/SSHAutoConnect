@@ -11,9 +11,16 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.IOException;
 import java.nio.file.*;
 
+/** Tests versioned persistence, validation and migration with isolated files. */
 class RepositoryTest {
+    /** Temporary root for configuration files and migration sources. */
     @TempDir Path temp;
 
+    /**
+     * Builds a valid profile and target configuration for round-trip tests.
+     *
+     * @return valid configuration containing a test profile
+     */
     static AppConfig config() {
         AppConfig c = new AppConfig();
         Profile p = new Profile();
@@ -26,6 +33,11 @@ class RepositoryTest {
         return c;
     }
 
+    /**
+     * Persisting and loading through the repository preserves stable identities.
+     *
+     * @throws Exception if preparing, reading or updating the test fixture fails
+     */
     @Test
     void savesAndLoadsActualRepositoryAndPreservesIdentity() throws Exception {
         Path file = temp.resolve("nested/config.json");
@@ -40,6 +52,11 @@ class RepositoryTest {
         assertEquals(c.getProfiles().getFirst().getId(), r.load().getProfiles().getFirst().getId());
     }
 
+    /**
+     * A malformed file blocks subsequent saves and retains its original bytes.
+     *
+     * @throws Exception if preparing, reading or updating the test fixture fails
+     */
     @Test
     void malformedFileLocksSaveWithoutChangingBytes() throws Exception {
         Path file = temp.resolve("config.json");
@@ -50,6 +67,11 @@ class RepositoryTest {
         assertEquals("broken JSON", Files.readString(file));
     }
 
+    /**
+     * Absent and unsupported schema versions prevent loading.
+     *
+     * @throws Exception if preparing, reading or updating the test fixture fails
+     */
     @Test
     void unsupportedVersionAndMissingVersionCannotLoad() throws Exception {
         for (String text : new String[] {"{\"schemaVersion\":999,\"profiles\":[]}", "{}", "null"}) {
@@ -60,6 +82,11 @@ class RepositoryTest {
         }
     }
 
+    /**
+     * Missing identifiers and fractional schema versions are rejected.
+     *
+     * @throws Exception if preparing, reading or updating the test fixture fails
+     */
     @Test
     void rejectsMissingStableIdsAndFractionalSchemaVersions() throws Exception {
         var gson = new com.google.gson.Gson();
@@ -72,6 +99,11 @@ class RepositoryTest {
         assertThrows(IOException.class, () -> new ConfigurationRepository(file).load());
     }
 
+    /**
+     * A failed replacement preserves the prior document and removes staging output.
+     *
+     * @throws Exception if preparing, reading or updating the test fixture fails
+     */
     @Test
     void failedReplacementPreservesPreviousDocumentAndRemovesTemporaryFile() throws Exception {
         Path file = temp.resolve("config.json");
@@ -91,6 +123,7 @@ class RepositoryTest {
         }
     }
 
+    /** Duplicate names, unresolved assignments and duplicate ports are rejected. */
     @Test
     void rejectsDuplicateNamesDanglingAssignmentsAndDuplicatePorts() {
         AppConfig c = config();
@@ -107,6 +140,7 @@ class RepositoryTest {
         assertThrows(IllegalArgumentException.class, () -> Configurations.validate(c));
     }
 
+    /** Checks the application configuration path against the native directory convention. */
     @Test
     void nativeDirectoryResolution() {
         Path home = temp.resolve("home");
@@ -130,6 +164,11 @@ class RepositoryTest {
                         java.util.Map.of("APPDATA", temp.resolve("roaming").toString())));
     }
 
+    /**
+     * Migration retains the source and converts commands without enabling disabled stops.
+     *
+     * @throws Exception if preparing, reading or updating the test fixture fails
+     */
     @Test
     void migrationPreservesSourceAndConvertsNamedCommandsWithoutEnablingStops() throws Exception {
         Path legacy = temp.resolve("legacy.json");
@@ -155,6 +194,11 @@ class RepositoryTest {
         assertFalse(review.toString().contains("private-secret"));
     }
 
+    /**
+     * Invalid legacy data remains available for correction or explicit exclusion.
+     *
+     * @throws Exception if preparing, reading or updating the test fixture fails
+     */
     @Test
     void invalidLegacyEntriesRemainForCorrectionOrExplicitExclusion() throws Exception {
         Path legacy = temp.resolve("legacy.json");

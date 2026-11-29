@@ -11,19 +11,33 @@ import java.util.*;
 @Getter
 @Setter
 public class SshConfig {
+    /** Stable target identity used for connection state and credential protection. */
     private String id = UUID.randomUUID().toString();
+    /** Target label displayed in the profile editor. */
     private String name = "SSH target";
+    /** SSH server hostname or address. */
     private String hostname = "";
+    /** TCP port on which the SSH server accepts connections. */
     private int port = 22;
+    /** SSH login name. */
     private String username = "";
+    /** Filesystem path of the optional private key. */
     private String privateKeyPath = "";
+    /** Whether credentials may be retained in encrypted storage. */
     private boolean saveCredentials;
+    /** Encrypted credentials associated with this target identity. */
     private SecretEnvelope encryptedCredentials;
+    /** Whether the target should connect during application startup. */
     private boolean autoConnect;
+    /** Terminal command configured for interactive SSH on supported desktops. */
     private String xtermCommand = "xterm";
+    /** Initial remote directory for uploads. */
     private String uploadDirectory = "/tmp/";
+    /** Local forwarding rules in configured order. */
     private List<PortMapping> portMappings = new ArrayList<>();
+    /** Named remote commands available to this target. */
     private List<NamedCommand> commands = new ArrayList<>();
+    /** Ordered commands assigned to SSH session events. */
     private List<CommandAssignment> assignments = new ArrayList<>();
 
     @Override

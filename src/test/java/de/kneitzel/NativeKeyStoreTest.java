@@ -9,7 +9,13 @@ import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 
 import java.util.UUID;
 
+/** Exercises the optional native credential-store integration. */
 class NativeKeyStoreTest {
+    /**
+     * A key can be written, read and removed from an isolated OS-store service.
+     *
+     * @throws Exception if the credential store or cryptographic operation fails
+     */
     @Test
     @EnabledIfSystemProperty(named = "ssh.native.credentials", matches = "true")
     void realOsStoreRoundTripAndRemoval() throws Exception {

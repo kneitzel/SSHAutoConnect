@@ -9,15 +9,36 @@ import java.util.Base64;
 
 /** Reject changed keys; confirm unknown fingerprints before atomically persisting trust. */
 public final class VerifiedHostKeys implements HostKeyRepository {
+    /** Asks the operator whether to trust a previously unknown host key. */
     public interface Trust {
+        /**
+         * Decides whether to persist a new host fingerprint.
+         *
+         * @param host SSH host whose identity is being checked
+         * @param fingerprint presented host-key fingerprint
+         * @return whether to accept this previously unknown key
+         */
         boolean accept(String host, String fingerprint);
     }
 
+    /** JSch host-key repository consulted for existing trust. */
     private HostKeyRepository delegate;
+    /** Known-hosts file storing accepted host keys. */
     private final Path file;
+    /** Decision callback for previously unknown keys. */
     private final Trust trust;
+    /** Serializes trust decisions with updates to the known-hosts repository. */
     private final Object lock;
 
+    /**
+     * Wraps JSch host-key checking with persistent, operator-approved trust.
+     *
+     * @param jsch SSH client owning the host-key repository
+     * @param file configuration or trust file used by this instance
+     * @param trust callback deciding whether to accept a new host key
+     * @param lock monitor coordinating shared trust decisions
+     * @throws Exception if the known-hosts repository cannot be initialized
+     */
     public VerifiedHostKeys(JSch jsch, Path file, Trust trust, Object lock) throws Exception {
         this.file = file;
         this.trust = trust;

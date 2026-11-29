@@ -7,13 +7,24 @@ import lombok.Setter;
 @Getter
 @Setter
 public class TargetDraft {
-    private String profileName = "",
-            name = "",
-            hostname = "",
-            port = "22",
-            username = "",
-            privateKeyPath = "",
-            xtermCommand = "xterm",
-            uploadDirectory = "/tmp/";
-    private boolean autoConnect, saveCredentials;
+    /** Editable profile label, kept separately from the target name. */
+    private String profileName = "";
+    /** Editable target label. */
+    private String name = "";
+    /** Hostname or address entered for the SSH server. */
+    private String hostname = "";
+    /** SSH port text pending conversion and validation. */
+    private String port = "22";
+    /** Login name entered for the SSH session. */
+    private String username = "";
+    /** Optional private-key path entered in the form. */
+    private String privateKeyPath = "";
+    /** Terminal command entered for interactive SSH. */
+    private String xtermCommand = "xterm";
+    /** Remote directory proposed for uploads. */
+    private String uploadDirectory = "/tmp/";
+    /** Whether the edited target should connect at startup. */
+    private boolean autoConnect;
+    /** Whether saving this draft may persist encrypted credentials. */
+    private boolean saveCredentials;
 }

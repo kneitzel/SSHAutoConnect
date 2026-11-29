@@ -7,11 +7,15 @@ import lombok.Setter;
 
 import java.util.*;
 
+/** Named configuration grouping SSH targets. */
 @Getter
 @Setter
 public class Profile {
+    /** Stable identity preserved across profile renames. */
     private String id = UUID.randomUUID().toString();
+    /** User-facing profile label. */
     private String name = "New profile";
+    /** Configured SSH targets belonging to this profile. */
     private List<SshConfig> targets = new ArrayList<>();
 
     @Override

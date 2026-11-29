@@ -20,17 +20,27 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.*;
 
+/** Exercises profile editing, persistence and tray startup through the real application. */
 class AppLifecycleTest {
+    /** Temporary user configuration directory. */
     @TempDir Path temp;
 
+    /**
+     * Starts JavaFX for lifecycle tests.
+     *
+     * @throws Exception if the fixture cannot be initialized or the desktop operation fails
+     */
     @BeforeAll
     static void toolkit() throws Exception {
         ComponentTest.toolkit();
     }
 
+    /** Application instance owned by the current scenario. */
     private SSHAutoConnect app;
+    /** Main application window created for the test. */
     private Stage stage;
 
+    /** Stops the application and releases its windows after each scenario. */
     @AfterEach
     void stop() {
         Fx.call(
@@ -41,6 +51,13 @@ class AppLifecycleTest {
                 });
     }
 
+    /**
+     * Starts an application with the selected tray preference.
+     *
+     * @param trayOnly whether the fixture requests tray-only startup
+     * @return repository used by the running application
+     * @throws Exception if the fixture cannot be initialized or the desktop operation fails
+     */
     private ConfigurationRepository start(boolean trayOnly) throws Exception {
         ConfigurationRepository repo = new ConfigurationRepository(temp.resolve("config.json"));
         AppConfig config = RepositoryTest.config();
@@ -65,12 +82,25 @@ class AppLifecycleTest {
         return repo;
     }
 
+    /**
+     * Waits within a deadline for the expected UI state.
+     *
+     * @param condition condition that must hold
+     * @throws Exception if the fixture cannot be initialized or the desktop operation fails
+     */
     private static void waitUntil(BooleanSupplier condition) throws Exception {
         long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
         while (!condition.getAsBoolean() && System.nanoTime() < end) Thread.sleep(25);
         assertTrue(condition.getAsBoolean());
     }
 
+    /**
+     * Finds a button by its displayed label in the supplied window.
+     *
+     * @param window window containing the control
+     * @param name display label or property name used by the editor
+     * @return button matching the requested label
+     */
     private static Button button(Stage window, String name) {
         window.getScene().getRoot().applyCss();
         window.getScene().getRoot().layout();
@@ -81,6 +111,11 @@ class AppLifecycleTest {
                 .orElseThrow();
     }
 
+    /**
+     * Locates the open profile editor window.
+     *
+     * @return open profile editor window
+     */
     private static Stage editor() {
         return Window.getWindows().stream()
                 .filter(w -> w instanceof Stage s && "Edit SSH profile".equals(s.getTitle()))
@@ -89,6 +124,11 @@ class AppLifecycleTest {
                 .orElseThrow();
     }
 
+    /**
+     * Editing and cancelling isolate the draft and saving commits through the repository.
+     *
+     * @throws Exception if the fixture cannot be initialized or the desktop operation fails
+     */
     @Test
     void realApplicationOpensComponentEditorCancelsAndSavesThroughRepository() throws Exception {
         ConfigurationRepository repo = start(false);
@@ -135,12 +175,23 @@ class AppLifecycleTest {
                 repo.load().getProfiles().getFirst().getTargets().getFirst().getHostname());
     }
 
+    /**
+     * Tray-only startup exposes a usable window when no tray backend is available.
+     *
+     * @throws Exception if the fixture cannot be initialized or the desktop operation fails
+     */
     @Test
     void trayOnlyKeepsAccessibleWindowWhenBackendIsUnavailable() throws Exception {
         start(true);
         assertTrue(Fx.call(stage::isShowing));
     }
 
+    /**
+     * Captures a named image of the specified window when evidence is enabled.
+     *
+     * @param stage application window to capture
+     * @param name display label or property name used by the editor
+     */
     private static void snapshot(Stage stage, String name) {
         try {
             WritableImage image = stage.getScene().snapshot(null);
