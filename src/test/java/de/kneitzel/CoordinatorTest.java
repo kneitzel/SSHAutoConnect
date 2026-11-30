@@ -18,8 +18,16 @@ import java.util.function.*;
 
 /** Exercises coordinator setup, retries, cancellation and bounded cleanup with a fake transport. */
 class CoordinatorTest {
+
+    /** Creates the CoordinatorTest fixture. */
+    CoordinatorTest() {}
+
     /** Controlled SSH session that records requested forwarding and command operations. */
     static class Fake implements SshTransport {
+
+        /** Creates the Fake fixture. */
+        Fake() {}
+
         /** Whether the simulated transport currently reports a live connection. */
         boolean connected = true;
         /** Local ports configured to fail during fake forwarding setup. */

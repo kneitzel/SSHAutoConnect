@@ -21,6 +21,10 @@ import java.util.function.Consumer;
 /** A real NeitzelLib FXML Component. Its presentation model is assigned exactly once. */
 @Singleton
 public class SshConfigForm extends VBox implements HasViewModel {
+
+    /** Creates an instance of {@code SshConfigForm}. */
+    public SshConfigForm() {}
+
     /** Observable model reference used by the FXML component. */
     private final ObjectProperty<Object> boundModel = new SimpleObjectProperty<>(this, "model");
     /** Bindings shared between the model properties and editor controls. */

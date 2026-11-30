@@ -24,6 +24,10 @@ import java.util.concurrent.atomic.*;
 
 /** Exercises SSH and SFTP against an ephemeral local server. */
 class SshIntegrationTest {
+
+    /** Creates the SshIntegrationTest fixture. */
+    SshIntegrationTest() {}
+
     /** Temporary directory for known hosts, keys and transferred files. */
     @TempDir Path temp;
     /** Ephemeral SSH server controlled by this test. */

@@ -11,6 +11,10 @@ import java.util.UUID;
 
 /** Exercises the optional native credential-store integration. */
 class NativeKeyStoreTest {
+
+    /** Creates the NativeKeyStoreTest fixture. */
+    NativeKeyStoreTest() {}
+
     /**
      * A key can be written, read and removed from an isolated OS-store service.
      *

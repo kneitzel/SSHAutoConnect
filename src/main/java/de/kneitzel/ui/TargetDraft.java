@@ -7,6 +7,10 @@ import lombok.Setter;
 @Getter
 @Setter
 public class TargetDraft {
+
+    /** Creates an instance of {@code TargetDraft}. */
+    public TargetDraft() {}
+
     /** Editable profile label, kept separately from the target name. */
     private String profileName = "";
     /** Editable target label. */

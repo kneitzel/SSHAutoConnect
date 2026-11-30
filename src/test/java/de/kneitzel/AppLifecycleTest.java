@@ -22,6 +22,10 @@ import java.util.function.*;
 
 /** Exercises profile editing, persistence and tray startup through the real application. */
 class AppLifecycleTest {
+
+    /** Creates the AppLifecycleTest fixture. */
+    AppLifecycleTest() {}
+
     /** Temporary user configuration directory. */
     @TempDir Path temp;
 

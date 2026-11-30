@@ -11,6 +11,10 @@ import java.util.*;
 @Getter
 @Setter
 public class PortMapping {
+
+    /** Creates an instance of {@code PortMapping}. */
+    public PortMapping() {}
+
     /** Stable identifier used to track this forwarding across edits. */
     private String id = UUID.randomUUID().toString();
     /** TCP port bound on the local loopback interface. */

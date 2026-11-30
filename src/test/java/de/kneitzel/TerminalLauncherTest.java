@@ -8,6 +8,10 @@ import org.junit.jupiter.api.Test;
 
 /** Checks argument boundaries for launching an interactive SSH terminal. */
 class TerminalLauncherTest {
+
+    /** Creates the TerminalLauncherTest fixture. */
+    TerminalLauncherTest() {}
+
     /** Host and path arguments remain separate without shell expansion. */
     @Test
     void argumentsKeepPathsAndHostSeparateWithoutShellExpansion() {

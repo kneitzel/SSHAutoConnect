@@ -11,6 +11,10 @@ import java.util.*;
 @Getter
 @Setter
 public class Profile {
+
+    /** Creates an instance of {@code Profile}. */
+    public Profile() {}
+
     /** Stable identity preserved across profile renames. */
     private String id = UUID.randomUUID().toString();
     /** User-facing profile label. */

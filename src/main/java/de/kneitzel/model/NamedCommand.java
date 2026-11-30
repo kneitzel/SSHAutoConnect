@@ -9,6 +9,10 @@ import java.util.UUID;
 @Getter
 @Setter
 public class NamedCommand {
+
+    /** Creates an instance of {@code NamedCommand}. */
+    public NamedCommand() {}
+
     /** Stable identity referenced by command assignments. */
     private String id = UUID.randomUUID().toString();
     /** User-facing label in the command selector. */

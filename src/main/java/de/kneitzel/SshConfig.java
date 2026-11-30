@@ -11,6 +11,10 @@ import java.util.*;
 @Getter
 @Setter
 public class SshConfig {
+
+    /** Creates an instance of {@code SshConfig}. */
+    public SshConfig() {}
+
     /** Stable target identity used for connection state and credential protection. */
     private String id = UUID.randomUUID().toString();
     /** Target label displayed in the profile editor. */

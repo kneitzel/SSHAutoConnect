@@ -11,8 +11,16 @@ import java.util.*;
 
 /** Tests authenticated credential encryption with a controlled key store. */
 class CredentialProtectionTest {
+
+    /** Creates the CredentialProtectionTest fixture. */
+    CredentialProtectionTest() {}
+
     /** In-memory key store used to simulate available and missing keys. */
     static class Store implements KeyStoreAccess {
+
+        /** Creates the Store fixture. */
+        Store() {}
+
         /** Encoded encryption keys indexed by their identifiers. */
         Map<String, String> keys = new HashMap<>();
 

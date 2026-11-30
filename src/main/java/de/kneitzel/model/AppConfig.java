@@ -9,6 +9,10 @@ import java.util.*;
 @Getter
 @Setter
 public class AppConfig {
+
+    /** Creates an instance of {@code AppConfig}. */
+    public AppConfig() {}
+
     /** Schema revision supported by this application. */
     public static final int VERSION = 1;
     /** Schema revision recorded in this document. */

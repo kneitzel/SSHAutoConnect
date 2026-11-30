@@ -19,6 +19,10 @@ import java.util.concurrent.atomic.*;
 
 /** Exercises isolated FXML component models and the tray lifecycle. */
 class ComponentTest {
+
+    /** Creates the ComponentTest fixture. */
+    ComponentTest() {}
+
     /**
      * Initializes JavaFX for real component loading.
      *

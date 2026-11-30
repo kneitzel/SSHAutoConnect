@@ -13,6 +13,10 @@ import java.nio.file.*;
 
 /** Tests versioned persistence, validation and migration with isolated files. */
 class RepositoryTest {
+
+    /** Creates the RepositoryTest fixture. */
+    RepositoryTest() {}
+
     /** Temporary root for configuration files and migration sources. */
     @TempDir Path temp;
 
