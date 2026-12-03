@@ -1,0 +1,24 @@
+set -eu
+ssh-keygen -q -t ed25519 -N '' -f /tmp/fixture-host
+for account in alice bob denied; do
+    mkdir -m 700 "/home/$account/.ssh"
+    cp /fixture/key.pub "/home/$account/.ssh/authorized_keys"
+    chown -R "$account:$account" "/home/$account/.ssh"
+    # Allow public-key login for these otherwise locked test users.
+    passwd -d "$account" >/dev/null
+done
+cat > /tmp/sshd_config <<'CONF'
+HostKey /tmp/fixture-host
+UsePAM yes
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitRootLogin no
+X11UseLocalhost yes
+X11Forwarding yes
+Match User denied
+    X11Forwarding no
+Match User interactive
+    KbdInteractiveAuthentication yes
+    AuthenticationMethods keyboard-interactive
+CONF
+exec /usr/sbin/sshd -D -e -f /tmp/sshd_config
