@@ -48,3 +48,19 @@ or keyboard-interactive response, and an independently pinned known_hosts.
 OpenSSH config aliases, ProxyJump, agent identities, forwarding and OpenSSH
 control sockets are outside this fixture. No fallback to trust-on-first-use or
 system keys is enabled by the test.
+
+## JavaFX and SSH qualification
+
+Run `./prototypes/private-x11/verify-ui.sh` with Docker, Bash, ssh-keygen
+and openssl. A second disposable Linux container runs the packaged helper
+and a private Xvfb desktop. Its native test driver operates only on that
+desktop. The two containers share loopback for SSH. The script publishes
+no host ports. Maven runs inside the desktop container.
+
+At 1× the script runs all transport and UI cases. At 2× it repeats the four
+UI cases. A rendered xmessage button must contain text pixels before the
+native click. The test checks both its printed label and its distinct exit
+status. Other cases type into xterm, inspect xclock pixels after resize,
+and check native coordinates, modifiers, focus-loss releases, window close,
+and virtual pointer warp against a remote Xlib observer. Screenshots of
+the test stage and JUnit reports land under `target/ui-qualification/`.

@@ -95,6 +95,214 @@ class IsolationTest {
         }
     }
 
+    /** Native input on the dedicated Xvfb desktop drives a real remote Athena dialog. */
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named = "x11.ui", matches = "true")
+    void remoteDialog() throws Exception {
+        try (var a = new Terminal("alice");
+                var session = a.ssh.startSession();
+                var cmd =
+                        session.exec(
+                                "LC_ALL=C xmessage -display "
+                                        + a.address
+                                        + " -geometry 280x100+20+20 -buttons Cancel:3,Accept:37"
+                                        + " -print 'Press Accept'")) {
+            int scale = Integer.parseInt(System.getenv().getOrDefault("GDK_SCALE", "1"));
+            String window = nativeWindow(cmd);
+            var shot = Path.of("target", "xmessage-" + scale + "x.png").toAbsolutePath();
+            awaitInk(window, shot, scale, 87, 104, 35, 10);
+            nativeTool(
+                    "xdotool",
+                    "windowfocus",
+                    window,
+                    "mousemove",
+                    "--window",
+                    window,
+                    Integer.toString(110 * scale),
+                    Integer.toString(107 * scale),
+                    "click",
+                    "1");
+            cmd.join(5, TimeUnit.SECONDS);
+            assertEquals(37, cmd.getExitStatus());
+            assertEquals(
+                    "Accept",
+                    new String(cmd.getInputStream().readAllBytes(), StandardCharsets.UTF_8)
+                            .strip());
+        }
+    }
+
+    /** Checks native keyboard translation using the shell inside a forwarded xterm. */
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named = "x11.ui", matches = "true")
+    void terminalInput() throws Exception {
+        try (var a = new Terminal("alice");
+                var session = a.ssh.startSession();
+                var cmd =
+                        session.exec(
+                                "DISPLAY="
+                                        + a.address
+                                        + " xterm -fn fixed -xrm 'XTerm*renderFont:false' -geometry"
+                                        + " 42x10+10+10 -e sh -c 'read value; test \"$value\" ="
+                                        + " Fx42 && touch ~/typed'")) {
+            int scale = Integer.parseInt(System.getenv().getOrDefault("GDK_SCALE", "1"));
+            String w = nativeWindow(cmd);
+            nativeTool(
+                    "xdotool",
+                    "windowfocus",
+                    w,
+                    "mousemove",
+                    "--window",
+                    w,
+                    "" + 60 * scale,
+                    "" + 50 * scale);
+            nativeTool("xdotool", "type", "--delay", "60", "Fx42");
+            nativeTool("xdotool", "key", "Return");
+            cmd.join(6, TimeUnit.SECONDS);
+            assertEquals(0, cmd.getExitStatus());
+            a.run("test -f ~/typed && rm ~/typed", 0);
+        }
+    }
+
+    /** Checks that xclock repaints into the enlarged drawable after a native stage resize. */
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named = "x11.ui", matches = "true")
+    void clockResize() throws Exception {
+        try (var a = new Terminal("alice");
+                var session = a.ssh.startSession();
+                var cmd =
+                        session.exec(
+                                "DISPLAY="
+                                        + a.address
+                                        + " xclock -norender -geometry 140x140+10+10")) {
+            int scale = Integer.parseInt(System.getenv().getOrDefault("GDK_SCALE", "1"));
+            String w = nativeWindow(cmd);
+            var shot = Path.of("target", "xclock-" + scale + "x.png").toAbsolutePath();
+            awaitInk(w, shot, scale, 17, 58, 18, 45);
+            nativeTool("xdotool", "windowsize", w, "" + 800 * scale, "" + 620 * scale);
+            awaitInk(w, shot, scale, 165, 40, 120, 190);
+            var resized = javax.imageio.ImageIO.read(shot.toFile());
+            for (int y=58*scale;y<103*scale;y++) for (int x=17*scale;x<35*scale;x++) {
+                assertEquals(0xffffff, resized.getRGB(x,y) & 0xffffff, "Stale clock ticks after resize");
+            }
+            nativeTool("ui-events", w);
+            cmd.join(5, TimeUnit.SECONDS);
+            assertEquals(0, cmd.getExitStatus());
+        }
+    }
+
+    /** Checks coordinates, virtual warp, focus-loss releases, resize and WM close from Xlib. */
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named = "x11.ui", matches = "true")
+    void nativeEvents() throws Exception {
+        try (var a = new Terminal("alice");
+                var session = a.ssh.startSession();
+                var cmd = session.exec("DISPLAY=" + a.address + " ui-events");
+                var lines =
+                        new BufferedReader(
+                                new InputStreamReader(
+                                        cmd.getInputStream(), StandardCharsets.US_ASCII))) {
+            int scale = Integer.parseInt(System.getenv().getOrDefault("GDK_SCALE", "1"));
+            String w = nativeWindow(cmd);
+            nativeTool("xdotool", "mousemove", "3", "4");
+            cmd.getOutputStream().write(10);
+            cmd.getOutputStream().flush();
+            assertEquals("warp 61 65 41 45", lines.readLine());
+            var cursor = new ProcessBuilder("xdotool", "getmouselocation", "--shell").start();
+            assertTrue(
+                    new String(cursor.getInputStream().readAllBytes(), StandardCharsets.US_ASCII)
+                            .startsWith("X=3\nY=4\n"));
+            nativeTool(
+                    "xdotool",
+                    "windowfocus",
+                    w,
+                    "mousemove",
+                    "--window",
+                    w,
+                    "" + 67 * scale,
+                    "" + 51 * scale,
+                    "keydown",
+                    "Shift_L",
+                    "mousedown",
+                    "1");
+            assertEquals("key down 65505 0", lines.readLine());
+            assertEquals("button down 1 47 31 1", lines.readLine());
+            nativeTool("ui-events", "focus-peer");
+            assertEquals("button up 1 47 31 257", lines.readLine());
+            assertEquals("key up 65505 1", lines.readLine());
+            nativeTool(
+                    "xdotool",
+                    "mouseup",
+                    "1",
+                    "keyup",
+                    "Shift_L",
+                    "windowsize",
+                    w,
+                    "" + 700 * scale,
+                    "" + 520 * scale);
+            assertEquals("size 240 160", lines.readLine());
+            nativeTool("ui-events", w);
+            assertEquals("closed", lines.readLine());
+            cmd.join(5, TimeUnit.SECONDS);
+            assertEquals(0, cmd.getExitStatus());
+        } finally {
+            nativeTool("xdotool", "mouseup", "1", "keyup", "Shift_L");
+        }
+    }
+
+    /** Waits for the visible helper stage or reports an early remote program exit. */
+    private static String nativeWindow(Session.Command cmd) throws Exception {
+        for (int i = 0; i < 100; i++) {
+            if (cmd.getExitStatus() != null)
+                fail(new String(cmd.getErrorStream().readAllBytes(), StandardCharsets.UTF_8));
+            var search =
+                    new ProcessBuilder(
+                                    "xdotool",
+                                    "search",
+                                    "--onlyvisible",
+                                    "--name",
+                                    "^WeirdX private display$")
+                            .start();
+            if (search.waitFor(1, TimeUnit.SECONDS) && search.exitValue() == 0)
+                return new String(search.getInputStream().readAllBytes(), StandardCharsets.US_ASCII)
+                        .lines()
+                        .findFirst()
+                        .orElseThrow();
+            Thread.sleep(100);
+        }
+        throw new AssertionError("JavaFX stage did not open");
+    }
+
+    /** Runs a bounded native desktop action in the isolated qualification container. */
+    private static void nativeTool(String... args) throws Exception {
+        var tool = new ProcessBuilder(args).redirectError(ProcessBuilder.Redirect.INHERIT).start();
+        try {
+            assertTrue(tool.waitFor(4, TimeUnit.SECONDS), args[0]);
+            assertEquals(0, tool.exitValue(), args[0]);
+        } finally {
+            tool.destroyForcibly();
+        }
+    }
+
+    /** Require actual glyph pixels inside the button before delivering a click. */
+    private static void awaitInk(String window, Path shot, int scale, int x, int y, int w, int h)
+            throws Exception {
+        for (int i = 0; i < 40; i++) {
+            nativeTool("import", "-window", window, shot.toString());
+            var image = javax.imageio.ImageIO.read(shot.toFile());
+            int dark = 0, light = 0;
+            for (int j = y * scale; j < (y + h) * scale; j++)
+                for (int k = x * scale; k < (x + w) * scale; k++) {
+                    int rgb = image.getRGB(k, j) & 0xffffff;
+                    if ((rgb & 255) < 100 && ((rgb >>> 8) & 255) < 100 && (rgb >>> 16) < 100)
+                        dark++;
+                    if (rgb == 0xffffff) light++;
+                }
+            if (dark >= 10 * scale && light >= 50 * scale) return;
+            Thread.sleep(100);
+        }
+        fail("No rendered text at expected position in " + shot);
+    }
+
     /** Holds one authenticated client's next response at the actual SSH channel write boundary. */
     private static final class PausedWriter extends SSHClient {
         final AtomicBoolean armed = new AtomicBoolean();
@@ -437,6 +645,9 @@ class IsolationTest {
                 released.countDown();
             }
             assertThrows(ExecutionException.class, () -> auth.get(8, TimeUnit.SECONDS));
+            // The SSHJ reader updates transport state after the underlying socket closes.
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+            while (ssh.isConnected() && System.nanoTime() < deadline) Thread.sleep(10);
             assertFalse(ssh.isConnected());
         }
     }

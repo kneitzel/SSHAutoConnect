@@ -55,7 +55,8 @@ final class PrivateDisplay implements AutoCloseable {
         random.nextBytes(proxy);
         random.nextBytes(local);
         var launcher = new ProcessBuilder(launcher(images).toString());
-        launcher.environment().clear();
+        launcher.environment().keySet().retainAll(java.util.Set.of("DISPLAY", "XAUTHORITY",
+                "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "GDK_SCALE", "HOME", "SystemRoot"));
         deadlines.setRemoveOnCancelPolicy(true);
         helper = launcher.redirectError(ProcessBuilder.Redirect.INHERIT).start();
         toHelper = new DataOutputStream(helper.getOutputStream());
@@ -134,6 +135,7 @@ final class PrivateDisplay implements AutoCloseable {
         }
         boolean opened = false;
         boolean confirmed = false;
+        Thread events = null;
         try {
             if (!setups.tryAcquire()) {
                 refuse(ssh, channel);
@@ -166,6 +168,22 @@ final class PrivateDisplay implements AutoCloseable {
             } finally {
                 Arrays.fill(setup, (byte) 0);
             }
+            Object deliveryOrder = new Object();
+            Thread reader = Thread.currentThread();
+            events = Thread.ofVirtual().name("X11 events").start(() -> {
+                try {
+                    while (granted) {
+                        Thread.sleep(25);
+                        synchronized (deliveryOrder) {
+                            deliver(out, exchange(slot, EVENTS, new byte[0]));
+                        }
+                    }
+                } catch (InterruptedException stopped) {
+                    Thread.currentThread().interrupt();
+                } catch (IOException failure) {
+                    reader.interrupt();
+                }
+            });
             while (granted) {
                 int opcode = in.read(); // Idle clients own only their slot.
                 if (opcode < 0) break;
@@ -181,9 +199,16 @@ final class PrivateDisplay implements AutoCloseable {
                 } finally {
                     deadline.cancel(false);
                 }
-                deliver(out, exchange(slot, REQUEST, request));
+                synchronized (deliveryOrder) { deliver(out, exchange(slot, REQUEST, request)); }
             }
         } finally {
+            if (events != null) {
+                events.interrupt();
+                // Do not recycle this slot while its event writer can still reach it.
+                while (events.isAlive()) {
+                    try { events.join(); } catch (InterruptedException stopped) { events.interrupt(); }
+                }
+            }
             Thread.interrupted(); // A timed-out SSH read must still release its display state.
             try {
                 if (opened && granted) exchange(slot, CLOSE, new byte[0]);
@@ -276,7 +301,12 @@ final class PrivateDisplay implements AutoCloseable {
         }
         var expiry = killOnTimeout();
         try {
-            toHelper.close();
+            try {
+                toHelper.close();
+            } catch (IOException closedPipe) {
+                // A failed helper may already have retired its process pipe.
+                if (helper.isAlive()) throw closedPipe;
+            }
         } finally {
             try {
                 if (helper.onExit().completeOnTimeout(null, 2, TimeUnit.SECONDS).join() == null) {
