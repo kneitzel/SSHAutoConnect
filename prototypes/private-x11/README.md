@@ -72,3 +72,20 @@ tab share a display vendor ID, and the two tabs have distinct IDs and PIDs.
 Closing one tab reaps its child. A fresh request in the remaining tab uses
 the original display. The qualification also checks the system display
 with real Xauthority and the existing OpenSSH backend.
+
+
+## Packaged launcher
+
+Run `./prototypes/private-x11/verify-ui.sh --package` to qualify the normal
+`app-image` on Linux. It copies clean build inputs into a disposable container,
+resolves the WeirdX pin from Git and runs the normal Maven verification and
+packaging path. The native app launcher starts with OpenSSH and xauth absent
+from its command path. Xvfb supplies only the local GTK desktop.
+
+The driver presses the real Connection and X11 Terminal controls. It checks
+the child's executable path in the image, the xmessage button label and exit
+status, xterm's received text, and xclock's pixels before and after a resize.
+After opening a second profile, it records resident memory and verifies both
+helpers have no listening TCP socket. Closing the first tab reaps its child.
+A subsequent command in the other tab reaches the original display ID.
+Screenshots and measurements are written to `target/package-qualification/`.

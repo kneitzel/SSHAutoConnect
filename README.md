@@ -5,18 +5,18 @@ commands, a dockable SFTP file browser, embedded terminals, X11 forwarding, and 
 NeitzelLib supplies docking, FXML Component bindings, native configuration paths
 and Open/Quit tray lifecycle.
 
-Use JDK 25 and Git to verify and package the app. Place the WeirdX 2.0
-development checkout alongside SSHAutoConnect or set `WEIRDX_CHECKOUT`
-to its path.
+Use JDK 25 and Git to verify and package the app.
 
 ```sh
 java scripts/Build.java clean verify
 ```
 
-The build fetches pinned commits from the public NeitzelLib repository on
-GitHub and the JediTermFX fork on Gitea over HTTPS. It builds those snapshots
-and the selected WeirdX checkout from source, then runs the Maven 3.9.11 wrapper. It uses
-`.build/maven-repository` by default.
+The build fetches pinned source revisions of NeitzelLib, JediTermFX and WeirdX,
+builds them in disposable checkouts and installs their snapshots into the
+isolated `.build/maven-repository` cache. A sibling WeirdX checkout or the
+checkout named by `WEIRDX_CHECKOUT` can supply the pinned Git object. The
+build uses the same commit from any source. The current WeirdX development
+pin is available in the workspace checkout.
 To use a different local cache, pass `-Dmaven.repo.local=/path/to/cache`.
 After bootstrapping, you can invoke Maven directly with the same cache:
 
@@ -291,6 +291,21 @@ builds after a successful verification, `--skip-tests` skips tests while Maven
 still compiles/stages the application. The old `--skip-build` flag remains an alias.
 On Windows use `-SkipTests` (alias `-SkipBuild`) with the PowerShell wrapper.
 Additional Maven options are forwarded by both wrappers.
+
+The image's `notices/` directory contains the runtime inventory in
+`components.properties` and `runtime-dependencies.txt`, the WeirdX source
+ZIP from the pinned commit, and the OpenJFX license and third-party notices.
+The WeirdX launcher uses its own bundled runtime and platform JavaFX modules.
+It renders with the JVM's logical monospaced font. The build supplies no font
+files for the helper's renderer.
+
+Run `./prototypes/private-x11/verify-ui.sh --package` to rebuild from sources
+on Linux and drive the installed launcher against an isolated OpenSSH fixture.
+The script tests an xmessage click, xterm typing, xclock resize, independent
+profile lifecycles and child-process cleanup. Xvfb supplies the local GTK
+desktop in this test. JavaFX needs a graphical desktop on Linux, typically
+X11 or Xwayland on a Wayland session. The private X11 forwarding stays on the
+SSH connection and the helper's inherited pipes.
 
 Rebuilding refreshes the packaging input and `target/app` output directory,
 so repeated builds work without `clean`. To remove artifacts from older packaging

@@ -18,6 +18,10 @@ final class Build {
     private static final String JEDITERM_SOURCE = "https://gitea.neitzel.de/konrad/JediTermFX.git";
     /** JediTermFX fork revision for the 1.1.2-SNAPSHOT dependency. */
     private static final String JEDITERM_REVISION = "c974e1e36da9e1d010e94d4c1dcaa26005bf7e2b";
+    /** Upstream location of the WeirdX pilot fork. */
+    private static final String WEIRDX_SOURCE = "https://gitea.neitzel.de/konrad/WeirdX.git";
+    /** Fixed WeirdX source revision used by the private helper and X11 setup adapter. */
+    private static final String WEIRDX_REVISION = "f0012c4ad8c6b26a1d5c21fc34751653863b5018";
     /** Path to the app checkout's Maven Wrapper jar. */
     private static final String WRAPPER_JAR = ".mvn/wrapper/maven-wrapper.jar";
     /** Maven's local repository option, shared by the snapshot and application builds. */
@@ -36,11 +40,6 @@ final class Build {
         if (!Files.isRegularFile(root.resolve(WRAPPER_JAR)))
             throw new IllegalStateException("Run the build from the SSHAutoConnect checkout.");
 
-        Path weirdx = Path.of(System.getenv().getOrDefault(
-                "WEIRDX_CHECKOUT", root.resolve("../WeirdX").toString())).toAbsolutePath().normalize();
-        if (!Files.isRegularFile(weirdx.resolve("pom.xml")))
-            throw new IOException("Set WEIRDX_CHECKOUT to the WeirdX 2.0 development checkout.");
-
         Path buildDirectory = Files.createDirectories(root.resolve(".build"));
         List<String> options = new ArrayList<>(Arrays.asList(args));
         Path repository = buildDirectory.resolve("maven-repository");
@@ -52,6 +51,16 @@ final class Build {
 
         Path sources = Files.createTempDirectory(buildDirectory, "sources-");
         try {
+            String weirdxSource = weirdxSource(root);
+            Path weirdx;
+            try {
+                weirdx = checkout(sources.resolve("WeirdX"), weirdxSource, WEIRDX_REVISION);
+            } catch (IOException failure) {
+                throw new IOException("Could not fetch pinned WeirdX " + WEIRDX_REVISION
+                        + ". Set WEIRDX_CHECKOUT to a checkout containing this commit.", failure);
+            }
+            Path weirdxArchive = sources.resolve("WeirdX-" + WEIRDX_REVISION + ".zip");
+            run(weirdx, "git", "archive", "--format=zip", "--output=" + weirdxArchive, WEIRDX_REVISION);
             Path neitzel = checkout(sources.resolve("NeitzelLib"), NEITZEL_SOURCE, NEITZEL_REVISION);
             Path terminal = checkout(sources.resolve("JediTermFX"), JEDITERM_SOURCE, JEDITERM_REVISION);
             maven(root, repository, List.of("-f", neitzel.resolve("pom.xml").toString(),
@@ -61,10 +70,27 @@ final class Build {
             maven(root, repository, List.of("-f", weirdx.resolve("pom.xml").toString(),
                     "-Dmaven.multiModuleProjectDirectory=" + weirdx, "-DskipTests", "install"));
             options.add("-Dweirdx.images=" + weirdx.resolve("helper/target/app"));
+            options.add("-Dweirdx.revision=" + WEIRDX_REVISION);
+            options.add("-Dweirdx.source.archive=" + weirdxArchive);
+            options.add("-Dneitzellib.revision=" + NEITZEL_REVISION);
+            options.add("-Djeditermfx.revision=" + JEDITERM_REVISION);
             maven(root, repository, options);
         } finally {
             deleteSources(sources);
         }
+    }
+
+    /**
+     * Resolves the repository supplying the immutable WeirdX pin.
+     *
+     * @param root application checkout
+     * @return the configured local mirror, the workspace sibling, or the upstream URL
+     */
+    private static String weirdxSource(Path root) {
+        String override = System.getenv("WEIRDX_CHECKOUT");
+        if (override != null && !override.isBlank()) return root.resolve(override).normalize().toString();
+        Path sibling = root.resolve("../WeirdX").normalize();
+        return Files.exists(sibling.resolve(".git")) ? sibling.toString() : WEIRDX_SOURCE;
     }
 
     /**

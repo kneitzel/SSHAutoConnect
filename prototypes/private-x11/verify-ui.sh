@@ -4,8 +4,8 @@ set -euo pipefail
 cd "$(dirname "$0")"
 proof=$PWD
 mode=${1:-helper}
-if [[ $mode != helper && $mode != --tabs ]]; then
-  printf 'Usage: %s [--tabs]\n' "$0" >&2
+if [[ $mode != helper && $mode != --tabs && $mode != --package ]]; then
+  printf 'Usage: %s [--tabs|--package]\n' "$0" >&2
   exit 2
 fi
 app=$(cd ../.. && pwd)
@@ -21,7 +21,7 @@ cleanup() {
 trap cleanup EXIT
 umask 077
 passphrase=fixture-passphrase
-if [[ $mode == --tabs ]]; then passphrase=; fi
+if [[ $mode != helper ]]; then passphrase=; fi
 ssh-keygen -q -t ed25519 -N "$passphrase" -f "$scratch/key"
 server_image=$(docker build -q fixture)
 ui_image=$(docker build -q -f fixture/Dockerfile.ui fixture)
@@ -35,17 +35,29 @@ done
 touch "$scratch/unknown"
 openssl rand -hex 24 > "$scratch/interactive"
 { printf 'interactive:'; cat "$scratch/interactive"; } | docker exec -i "$sshd" chpasswd
-desktop=$(docker run --rm -d --network "container:$sshd" -e DISPLAY=:77 \
+desktop=$(docker run --rm --init -d --network "container:$sshd" -e DISPLAY=:77 \
   -v "$scratch:/fixture:ro" -v "$fork:/fork:ro" -v "$proof:/proof:ro" -v "$app:/app:ro" \
   -v "${X11_UI_MAVEN_CACHE:-weirdx-ui-maven}:/root/.m2/repository" "$ui_image" \
   Xvfb :77 -screen 0 1700x1200x24 -noreset -nolisten tcp)
+if [[ $mode == --package ]]; then
+  docker exec "$desktop" bash -ec '
+    mkdir -p /work/{SSHAutoConnect,WeirdX}
+    cp -R /fork/.git /work/WeirdX/
+    cd /work/SSHAutoConnect
+    cp -R /app/{.mvn,pom.xml,LICENSE.md,scripts,src} .
+    java scripts/Build.java -Dmaven.repo.local=/root/.m2/repository clean verify
+    bash /proof/fixture/packaged.sh target/app/SSHAutoConnect /work/package-evidence
+  '
+  mkdir -p "$proof/target/package-qualification"
+  docker cp "$desktop:/work/package-evidence/." "$proof/target/package-qualification/"
+  exit
+fi
 if [[ $mode == --tabs ]]; then
   docker exec "$desktop" bash -ec '
     mkdir -p /root/.ssh /work/{SSHAutoConnect,WeirdX/core,WeirdX/helper}
     cp /fixture/known /root/.ssh/known_hosts
     chmod 600 /root/.ssh/known_hosts
-    cp /fork/{pom.xml,COPYING,NOTICE} /work/WeirdX/
-    for component in core helper; do cp -r /fork/$component/{src,pom.xml} /work/WeirdX/$component/; done
+    cp -R /fork/.git /work/WeirdX/
     cd /work/SSHAutoConnect
     cp -r /app/{.mvn,pom.xml,LICENSE.md,scripts,src} .
     java scripts/Build.java -Dmaven.repo.local=/root/.m2/repository -DskipTests package
