@@ -15,9 +15,11 @@ final class Build {
     /** NeitzelLib revision used by the docking and RDP integration. */
     private static final String NEITZEL_REVISION = "21d240def46fc768e40d3f78ca5e0d0e3f924f3d";
     /** Public source for the terminal library fork. */
-    private static final String JEDITERM_SOURCE = "https://github.com/techsenger/jeditermfx.git";
-    /** JediTermFX 1.1.0, the base of the checked-in fork patch. */
-    private static final String JEDITERM_REVISION = "1eb3ae5a6de0c89cb9fc6ac3b8b3f20275691bf4";
+    private static final String JEDITERM_SOURCE = "https://gitea.neitzel.de/konrad/JediTermFX.git";
+    /** JediTermFX fork revision for the 1.1.2-SNAPSHOT dependency. */
+    private static final String JEDITERM_REVISION = "15f1eb212df3a7b2180cd92f6da135b9239015b4";
+    /** Path to the app checkout's Maven Wrapper jar. */
+    private static final String WRAPPER_JAR = ".mvn/wrapper/maven-wrapper.jar";
     /** Maven's local repository option, shared by all three builds. */
     private static final String REPOSITORY_OPTION = "-Dmaven.repo.local=";
 
@@ -31,8 +33,7 @@ final class Build {
      */
     public static void main(String[] args) throws Exception {
         Path root = Path.of("").toRealPath();
-        Path patch = root.resolve("scripts/jeditermfx.patch");
-        if (!Files.isRegularFile(patch))
+        if (!Files.isRegularFile(root.resolve(WRAPPER_JAR)))
             throw new IllegalStateException("Run the build from the SSHAutoConnect checkout.");
 
         Path buildDirectory = Files.createDirectories(root.resolve(".build"));
@@ -48,7 +49,6 @@ final class Build {
         try {
             Path neitzel = checkout(sources.resolve("NeitzelLib"), NEITZEL_SOURCE, NEITZEL_REVISION);
             Path terminal = checkout(sources.resolve("JediTermFX"), JEDITERM_SOURCE, JEDITERM_REVISION);
-            run(terminal, "git", "apply", patch.toString());
             maven(root, repository, List.of("-f", neitzel.resolve("pom.xml").toString(),
                     "-pl", "fx-injection,fx-rdp", "-am", "-DskipTests", "install"));
             maven(root, repository, List.of("-f", terminal.resolve("pom.xml").toString(),
@@ -85,7 +85,7 @@ final class Build {
     private static void maven(Path root, Path repository, List<String> args) throws Exception {
         var executable = ProcessHandle.current().info().command().orElseThrow();
         var command = new ArrayList<>(List.of(executable, "-Dmaven.multiModuleProjectDirectory=" + root,
-                "-cp", root.resolve(".mvn/wrapper/maven-wrapper.jar").toString(),
+                "-cp", root.resolve(WRAPPER_JAR).toString(),
                 "org.apache.maven.wrapper.MavenWrapperMain", "-B", "-ntp",
                 REPOSITORY_OPTION + repository));
         command.addAll(args);

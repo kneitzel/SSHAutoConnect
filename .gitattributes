@@ -1,2 +1,0 @@
-# A Git patch uses one space to represent a blank context line.
-scripts/jeditermfx.patch whitespace=-blank-at-eol

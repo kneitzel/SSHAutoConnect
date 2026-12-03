@@ -11,10 +11,10 @@ From a clean checkout, use JDK 25 and Git to verify and package the app:
 java scripts/Build.java clean verify
 ```
 
-The build fetches pinned NeitzelLib and JediTermFX commits, applies the
-checked-in terminal fork patch, installs the resulting `de.neitzel.jediterm`
-artifacts and the NeitzelLib snapshots, and runs the
-included Maven 3.9.11 wrapper. It uses `.build/maven-repository` by default.
+The build fetches pinned commits from the public NeitzelLib repository on
+GitHub and the JediTermFX fork on Gitea over HTTPS. It builds and installs both
+snapshots from source and runs the included Maven 3.9.11 wrapper. It uses
+`.build/maven-repository` by default.
 To use a different local cache, pass `-Dmaven.repo.local=/path/to/cache`.
 After bootstrapping, you can invoke Maven directly with the same cache:
 
