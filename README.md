@@ -273,9 +273,9 @@ java scripts/Build.java install -Djpackage.skip=true
 
 | Build platform | Launchable application |
 | --- | --- |
-| macOS | `target/dist/image/SSHAutoConnect.app` |
-| Windows | `target/dist/image/SSHAutoConnect/SSHAutoConnect.exe` |
-| Linux | `target/dist/image/SSHAutoConnect/bin/SSHAutoConnect` |
+| macOS | `target/app/SSHAutoConnect.app` |
+| Windows | `target/app/SSHAutoConnect/SSHAutoConnect.exe` |
+| Linux | `target/app/SSHAutoConnect/bin/SSHAutoConnect` |
 
 Build on the OS where the application will run. On Windows and Linux, distribute
 and keep the entire `SSHAutoConnect` directory, including its runtime and libraries.
@@ -288,7 +288,7 @@ still compiles/stages the application. The old `--skip-build` flag remains an al
 On Windows use `-SkipTests` (alias `-SkipBuild`) with the PowerShell wrapper.
 Additional Maven options are forwarded by both wrappers.
 
-Rebuilding refreshes the packaging input and `target/dist/image` output directory,
+Rebuilding refreshes the packaging input and `target/app` output directory,
 so repeated builds work without `clean`. To remove artifacts from older packaging
 configurations, run `java scripts/Build.java clean install`.
 The app retains its explicit macOS bundle identifier `de.kneitzel.SSHAutoConnect`,
