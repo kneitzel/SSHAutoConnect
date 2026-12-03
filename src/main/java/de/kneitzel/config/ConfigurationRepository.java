@@ -5,6 +5,7 @@ import static java.nio.file.StandardOpenOption.*;
 import com.google.gson.*;
 
 import de.kneitzel.model.AppConfig;
+import de.kneitzel.model.X11Mode;
 import de.neitzel.core.config.ApplicationDirectories;
 
 import java.io.IOException;
@@ -66,12 +67,18 @@ public class ConfigurationRepository {
                     || !root.getAsJsonObject().getAsJsonPrimitive("schemaVersion").isNumber())
                 throw new IllegalArgumentException("Schema version must be an integer");
             int version = root.getAsJsonObject().get("schemaVersion").getAsBigDecimal().intValueExact();
-            if (version != 1 && version != AppConfig.VERSION)
+            if (version != 1 && version != 2 && version != AppConfig.VERSION)
                 throw new IllegalArgumentException("Unsupported configuration version");
             checkStoredIds(root);
             AppConfig config = gson.fromJson(root, AppConfig.class);
-            if (version == 1) {
-                Configurations.validateVersionOneProfiles(config);
+            if (version == 1) Configurations.validateVersionOneProfiles(config);
+            if (version < AppConfig.VERSION) {
+                for (var profile : config.getProfiles()) {
+                    if (profile.sshTarget() != null) {
+                        profile.sshTarget().setX11Mode(X11Mode.SYSTEM);
+                        profile.sshTarget().setAllowPrivateX11(false);
+                    }
+                }
                 config.setSchemaVersion(AppConfig.VERSION);
             }
             Configurations.validate(config);

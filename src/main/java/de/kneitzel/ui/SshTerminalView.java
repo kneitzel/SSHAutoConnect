@@ -106,6 +106,9 @@ public final class SshTerminalView extends BorderPane {
          * @return the shell or an asynchronous connection error
          */
         CompletableFuture<SshShell> open(int columns, int rows);
+
+        /** Cancels any pending opening without waiting on the JavaFX thread. */
+        default void cancel() {}
     }
 
     /**
@@ -140,6 +143,9 @@ public final class SshTerminalView extends BorderPane {
                                                         });
                                             });
                                     status.setText(readyMessage);
+                                    shell.watchStatus(message -> Platform.runLater(() -> {
+                                        if (!closed && shell.connected()) status.setText(message);
+                                    }));
                                     terminal.start();
                                 }));
     }
@@ -160,6 +166,7 @@ public final class SshTerminalView extends BorderPane {
     public CompletableFuture<Void> close() {
         if (closed) return cleanup;
         closed = true;
+        opener.cancel();
         terminal.close();
         if (opening != null)
             cleanup =

@@ -28,10 +28,8 @@ other's display in this fixture. Treat a shared remote account as a single
 trust domain. Strong separation between mutually untrusted sessions requires
 server-side isolation that also protects the credentials.
 
-The helper accepts up to eight channels on one display. The adapter lives in
-the transport module's main sources. The harness resolves the fixed launcher
-inside the freshly built application image. The packaged SSHAutoConnect UI
-will acquire this adapter in the integration ticket.
+The helper accepts up to eight channels on one display. The harness compiles the production adapter from the application sources. The harness resolves the fixed launcher
+inside the freshly built application image. The packaged X11 Terminal uses this same adapter and starts its helper on demand.
 
 The slow-reader check uses three persistent real X clients on two PTYs'
 forwarded displays. One client issues GetInputFocus with XCB and defers reading
@@ -64,3 +62,13 @@ status. Other cases type into xterm, inspect xclock pixels after resize,
 and check native coordinates, modifiers, focus-loss releases, window close,
 and virtual pointer warp against a remote Xlib observer. Screenshots of
 the test stage and JUnit reports land under `target/ui-qualification/`.
+
+
+Run `./prototypes/private-x11/verify-ui.sh --tabs` to build the full
+application image and test the production Dockables on the private Xvfb
+desktop. The two tabs log into the same OpenSSH host. Before the first X
+requests there are no helper children. Two simultaneous X clients on each
+tab share a display vendor ID, and the two tabs have distinct IDs and PIDs.
+Closing one tab reaps its child. A fresh request in the remaining tab uses
+the original display. The qualification also checks the system display
+with real Xauthority and the existing OpenSSH backend.

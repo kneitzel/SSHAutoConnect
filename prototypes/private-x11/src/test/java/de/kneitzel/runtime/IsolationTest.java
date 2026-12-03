@@ -1,4 +1,4 @@
-package de.kneitzel.x11probe;
+package de.kneitzel.runtime;
 
 import static org.junit.jupiter.api.Assertions.*;
 import java.io.*;
@@ -599,7 +599,7 @@ class IsolationTest {
             try { ssh.close(); } finally {
                 if (display != null) {
                     display.close();
-                    assertTrue(ProcessHandle.of(display.pid()).isEmpty());
+                    assertTrue(display.pid() == 0 || ProcessHandle.of(display.pid()).isEmpty());
                 }
             }
         }

@@ -457,23 +457,18 @@ public class SSHAutoConnect extends Application {
         openTerminal(profile.getName(), "Terminal", target, target::openShell, "Connected");
     }
 
-    /** Opens an independent OpenSSH login for X11 forwarding on the selected profile. */
+    /** Opens an independent X11 terminal using the saved display policy. */
     private void openSelectedX11Terminal() {
         Profile profile = selected();
         if (profile == null || profile.sshTarget() == null || closing) return;
         SshConfig settings = Configurations.copy(profile.sshTarget(), SshConfig.class);
-        String mode = settings.isTrustedX11() ? "trusted" : "untrusted";
-        openTerminal(profile.getName(), "X11 Terminal", null,
-                (columns, rows) -> CompletableFuture.supplyAsync(() -> {
-                    try {
-                        return X11Terminal.open(settings, columns, rows);
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
-                        throw new CompletionException(e);
-                    } catch (IOException e) {
-                        throw new CompletionException(e);
-                    }
-                }, background), "OpenSSH · " + mode + " X11 forwarding requested");
+        Credentials cached = credentials.get(settings.getId());
+        var opening = new X11Opening(settings, () -> {
+            if (cached != null) return cached;
+            if (settings.getEncryptedCredentials() == null) return null;
+            return protection.decrypt(settings.getId(), settings.getEncryptedCredentials());
+        }, stage);
+        openTerminal(profile.getName(), "X11 Terminal", null, opening, "SSH connected");
     }
 
     /**

@@ -72,12 +72,49 @@ class RepositoryTest {
 
         var repository = new ConfigurationRepository(file);
         var loaded = repository.load();
-        assertEquals(2, loaded.getSchemaVersion());
+        assertEquals(3, loaded.getSchemaVersion());
         assertEquals(v1.toString(), Files.readString(file));
         assertEquals(gson.toJsonTree(source), gson.toJsonTree(loaded));
         repository.save(loaded);
         assertEquals(gson.toJsonTree(source), gson.toJsonTree(repository.load()));
-        assertTrue(Files.readString(file).contains("\"schemaVersion\": 2"));
+        assertTrue(Files.readString(file).contains("\"schemaVersion\": 3"));
+    }
+
+    /** Preserves the external system policy and options when upgrading a v2 document. */
+    @Test
+    void migratesVersionTwoX11AndRejectsUnknownModes() throws Exception {
+        var settings = config();
+        var target = settings.getProfiles().getFirst().sshTarget();
+        target.setX11Display(":17");
+        target.setXauthPath("/fixture/xauth");
+        target.setTrustedX11(true);
+        var gson = new com.google.gson.Gson();
+        var root = gson.toJsonTree(settings).getAsJsonObject();
+        root.addProperty("schemaVersion", 2);
+        var stored = root.getAsJsonArray("profiles").get(0).getAsJsonObject()
+                .getAsJsonArray("targets").get(0).getAsJsonObject();
+        stored.remove("x11Mode");
+        stored.remove("allowPrivateX11");
+        var file = temp.resolve("x11.json");
+        Files.writeString(file, gson.toJson(root));
+        var repository = new ConfigurationRepository(file);
+        var upgraded = repository.load();
+        var migrated = upgraded.getProfiles().getFirst().sshTarget();
+        assertEquals(X11Mode.SYSTEM, migrated.getX11Mode());
+        assertEquals(":17", migrated.getX11Display());
+        assertEquals("/fixture/xauth", migrated.getXauthPath());
+        assertTrue(migrated.isTrustedX11());
+        assertFalse(migrated.isAllowPrivateX11());
+        migrated.setX11Mode(X11Mode.AUTOMATIC);
+        migrated.setAllowPrivateX11(true);
+        repository.save(upgraded);
+        var reloaded = new ConfigurationRepository(file).load().getProfiles().getFirst().sshTarget();
+        assertEquals(X11Mode.AUTOMATIC, reloaded.getX11Mode());
+        assertTrue(reloaded.isAllowPrivateX11());
+        Files.writeString(file, Files.readString(file).replace("AUTOMATIC", "UNKNOWN_DISPLAY"));
+        var recovery = new ConfigurationRepository(file);
+        assertThrows(IOException.class, recovery::load);
+        assertThrows(IOException.class, () -> recovery.save(upgraded));
     }
 
     /**

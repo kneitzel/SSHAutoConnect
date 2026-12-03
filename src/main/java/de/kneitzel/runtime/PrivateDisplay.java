@@ -1,4 +1,4 @@
-package de.kneitzel.x11probe;
+package de.kneitzel.runtime;
 
 import de.neitzel.weirdx.core.Setup;
 import static de.neitzel.weirdx.core.DisplayProtocol.*;
@@ -26,11 +26,19 @@ final class PrivateDisplay implements AutoCloseable {
     /** Independent private authority for the child process. */
     private final byte[] local = new byte[16];
     /** Dedicated child, never shared between transports. */
-    private final Process helper;
+    private volatile Process helper;
+    /** Distinguishes bootstrap from a process ready to accept the first setup. */
+    private volatile boolean ready;
+    /** Serializes bootstrap and final process cleanup. */
+    private final Object startup = new Object();
+    /** Fixed launcher group resolved from application packaging. */
+    private final Path images;
+    /** Publishes display faults independently from the SSH shell. */
+    private final java.util.function.Consumer<String> failureStatus;
     /** Framed writes protected by the fair IPC lock. */
-    private final DataOutputStream toHelper;
+    private DataOutputStream toHelper;
     /** Framed responses paired with writes under the same lock. */
-    private final DataInputStream fromHelper;
+    private DataInputStream fromHelper;
     /** One in-flight IPC exchange, FIFO access for waiting client threads. No SSH I/O under this lock. */
     private final ReentrantLock pipe = new ReentrantLock(true);
     /** Bounded candidate set, including client threads still authenticating. Slot zero is reserved. */
@@ -45,41 +53,60 @@ final class PrivateDisplay implements AutoCloseable {
     /** Admission is active only after successful negotiation. */
     private volatile boolean granted;
     /** Guards idempotent terminal shutdown. */
-    private boolean closed;
+    private volatile boolean closed;
     /** Restricts this display to one transport registration. */
     private boolean registered;
 
-    /** Starts the fixed native launcher underneath the installed application image directory. */
-    PrivateDisplay(Path images) throws IOException {
+    /** Creates the transport's authorization and defers the helper until an X client arrives. */
+    PrivateDisplay(Path images) { this(images, message -> {}); }
+
+    /** Creates a private display and reports helper failures to the owning terminal. */
+    PrivateDisplay(Path images, java.util.function.Consumer<String> failureStatus) {
+        this.images = images;
+        this.failureStatus = failureStatus;
         var random = new SecureRandom();
         random.nextBytes(proxy);
         random.nextBytes(local);
-        var launcher = new ProcessBuilder(launcher(images).toString());
-        launcher.environment().keySet().retainAll(java.util.Set.of("DISPLAY", "XAUTHORITY",
-                "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "GDK_SCALE", "HOME", "SystemRoot"));
         deadlines.setRemoveOnCancelPolicy(true);
-        helper = launcher.redirectError(ProcessBuilder.Redirect.INHERIT).start();
-        toHelper = new DataOutputStream(helper.getOutputStream());
-        fromHelper = new DataInputStream(helper.getInputStream());
-        try {
-            var expiry = killOnTimeout();
+    }
+
+    /** Starts at most one helper after a valid setup, joining a concurrent first client. */
+    private void ensureStarted() throws IOException {
+        synchronized (startup) {
+            if (!granted) throw new IOException("Private display closed");
+            if (helper != null) return;
+            var launcher = new ProcessBuilder(launcher(images).toString());
+            launcher.environment().keySet().retainAll(java.util.Set.of("DISPLAY", "XAUTHORITY",
+                    "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "GDK_SCALE", "HOME", "SystemRoot"));
             try {
-                toHelper.writeInt(VERSION);
-                toHelper.write(local);
-                toHelper.flush();
-                if (fromHelper.readInt() != VERSION) throw new IOException("Unexpected display greeting");
-            } finally {
-                expiry.cancel(false);
+                helper = launcher.redirectError(ProcessBuilder.Redirect.INHERIT).start();
+                toHelper = new DataOutputStream(helper.getOutputStream());
+                fromHelper = new DataInputStream(helper.getInputStream());
+                var expiry = killOnTimeout();
+                try {
+                    toHelper.writeInt(VERSION);
+                    synchronized (this) {
+                        if (closed) throw new IOException("Private display closed");
+                        toHelper.write(local);
+                    }
+                    toHelper.flush();
+                    if (fromHelper.readInt() != VERSION) throw new IOException("Unexpected display greeting");
+                } finally {
+                    expiry.cancel(false);
+                }
+                ready = true;
+                helper.onExit().thenRun(() -> {
+                    if (!closed) {
+                        revoke();
+                        failureStatus.accept("WeirdX helper stopped. This SSH shell remains available.");
+                    }
+                });
+            } catch (IOException | RuntimeException failure) {
+                if (helper != null) helper.destroyForcibly();
+                revoke();
+                if (!closed) failureStatus.accept("WeirdX helper could not start. Check the installed helper image.");
+                throw failure;
             }
-            if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException("Display start cancelled");
-            helper.onExit().thenRun(this::revoke);
-        } catch (IOException | RuntimeException failure) {
-            try {
-                close();
-            } catch (IOException cleanup) {
-                failure.addSuppressed(cleanup);
-            }
-            throw failure;
         }
     }
 
@@ -94,7 +121,7 @@ final class PrivateDisplay implements AutoCloseable {
     /** Installs this transport's listener and enables admission after x11-req succeeds. */
     void negotiate(SSHClient ssh, Session session) throws IOException {
         synchronized (this) {
-            if (closed || registered || !helper.isAlive()) throw new IOException("Display unavailable");
+            if (closed || registered) throw new IOException("Display unavailable");
             registered = true;
             ssh.registerX11Forwarder(channel -> {
                 try {
@@ -109,7 +136,7 @@ final class PrivateDisplay implements AutoCloseable {
         }
         session.reqX11Forwarding("MIT-MAGIC-COOKIE-1", HexFormat.of().formatHex(proxy), 0);
         synchronized (this) {
-            if (closed || !helper.isAlive()) throw new IOException("Display has stopped");
+            if (closed) throw new IOException("Display has stopped");
             granted = true;
         }
     }
@@ -162,6 +189,7 @@ final class PrivateDisplay implements AutoCloseable {
             var order = Setup.order(setup[0]);
             var out = channel.getOutputStream();
             try {
+                ensureStarted();
                 byte[] ready = exchange(slot, OPEN, setup);
                 opened = true;
                 deliver(out, ready);
@@ -281,7 +309,7 @@ final class PrivateDisplay implements AutoCloseable {
     }
 
     /** Process identifier for OS-level qualification. */
-    long pid() { return helper.pid(); }
+    long pid() { return helper == null ? 0 : helper.pid(); }
 
     /** Stops admission and wakes active clients, including clients waiting on an SSH window. */
     private synchronized void revoke() {
@@ -299,25 +327,32 @@ final class PrivateDisplay implements AutoCloseable {
             revoke();
             // Keep the rejecting callback until its dedicated SSH transport closes.
         }
-        var expiry = killOnTimeout();
-        try {
-            try {
-                toHelper.close();
-            } catch (IOException closedPipe) {
-                // A failed helper may already have retired its process pipe.
-                if (helper.isAlive()) throw closedPipe;
+        Process starting = helper;
+        if (starting != null && !ready) starting.destroyForcibly();
+        synchronized (startup) {
+            if (helper == null) {
+                deadlines.shutdownNow();
+                return;
             }
-        } finally {
+            var expiry = killOnTimeout();
             try {
-                if (helper.onExit().completeOnTimeout(null, 2, TimeUnit.SECONDS).join() == null) {
-                    helper.destroyForcibly();
-                    if (helper.onExit().completeOnTimeout(null, 3, TimeUnit.SECONDS).join() == null)
-                        throw new IOException("Display failed to exit");
+                try {
+                    toHelper.close();
+                } catch (IOException closedPipe) {
+                    if (helper.isAlive()) throw closedPipe;
                 }
             } finally {
-                expiry.cancel(false);
-                deadlines.shutdownNow();
-                fromHelper.close();
+                try {
+                    if (helper.onExit().completeOnTimeout(null, 2, TimeUnit.SECONDS).join() == null) {
+                        helper.destroyForcibly();
+                        if (helper.onExit().completeOnTimeout(null, 3, TimeUnit.SECONDS).join() == null)
+                            throw new IOException("Display failed to exit");
+                    }
+                } finally {
+                    expiry.cancel(false);
+                    deadlines.shutdownNow();
+                    fromHelper.close();
+                }
             }
         }
     }

@@ -5,15 +5,17 @@ commands, a dockable SFTP file browser, embedded terminals, X11 forwarding, and 
 NeitzelLib supplies docking, FXML Component bindings, native configuration paths
 and Open/Quit tray lifecycle.
 
-From a clean checkout, use JDK 25 and Git to verify and package the app:
+Use JDK 25 and Git to verify and package the app. Place the WeirdX 2.0
+development checkout alongside SSHAutoConnect or set `WEIRDX_CHECKOUT`
+to its path.
 
 ```sh
 java scripts/Build.java clean verify
 ```
 
 The build fetches pinned commits from the public NeitzelLib repository on
-GitHub and the JediTermFX fork on Gitea over HTTPS. It builds and installs both
-snapshots from source and runs the included Maven 3.9.11 wrapper. It uses
+GitHub and the JediTermFX fork on Gitea over HTTPS. It builds those snapshots
+and the selected WeirdX checkout from source, then runs the Maven 3.9.11 wrapper. It uses
 `.build/maven-repository` by default.
 To use a different local cache, pass `-Dmaven.repo.local=/path/to/cache`.
 After bootstrapping, you can invoke Maven directly with the same cache:
@@ -50,11 +52,11 @@ Create a profile and use **Enable SSH target** if it needs SSH. The
 directly or through the profile's SSH target and can use a separate Windows
 certificate name. VNC uses the profile's SSH target. A profile containing only
 direct RDP endpoints needs no SSH target. The **X11** tab stores the local
-display, xauth path and trusted forwarding preference for the X11 Terminal.
+display backend, display and xauth overrides, and forwarding trust settings.
 
-Version 1 configuration opens in memory with its original profile and target
-IDs, mappings, commands and saved credentials. A successful save writes
-version 2. Renaming a profile, target or endpoint preserves its ID.
+Versions 1 and 2 open in memory with their original profile and target
+IDs, mappings, commands and saved credentials. Existing X11 settings migrate
+to **System display**. A successful save writes version 3. Renaming a profile, target or endpoint preserves its ID.
 
 Use **Connect** for SSH. Multiple SSH profiles can connect concurrently.
 Configured mappings bind to local loopback and connect to the remote host's
@@ -164,33 +166,35 @@ embedded terminals.
 
 ## X11 forwarding
 
-Select an SSH profile and open **X11 Terminal** on the Connection tab. It starts
-an independent OpenSSH login in a dockable terminal with its own PTY. OpenSSH
-handles host-key verification and interactive authentication. Closing the tab
-ends its OpenSSH session and forwarding. The profile's regular **Connect** and
-**Disconnect** actions control its separate JSch session.
+Select an SSH profile and open **X11 Terminal** on the Connection tab.
+Each tab owns its SSH login, remote PTY and X11 forwarding. The profile’s
+regular **Connect** and **Disconnect** actions control its separate JSch session.
+The tab reports the selected backend and forwarding policy.
 
-The local machine needs OpenSSH, an X server, and an executable `xauth`. On macOS,
-SSHAutoConnect uses XQuartz via its launchd display socket. The terminal checks
-the profile's **Local display override** first, then the application's
-`DISPLAY`, then the display exported by launchd on macOS. By default it uses
-XQuartz's `/opt/X11/bin/xauth` on macOS or finds `xauth` on the local command
-path. Set **Local xauth executable** to an absolute path to override this.
-The remote `sshd` needs `X11Forwarding yes` and working `xauth`. Run the remote
-X11 application from the X11 Terminal. Its windows open in the local X server.
+| Display backend | Behavior |
+| --- | --- |
+| System display | The existing Unix OpenSSH connection forwards to the profile’s display override, the launch environment’s `DISPLAY`, or the XQuartz launchd socket. OpenSSH owns authentication and cookies. Untrusted forwarding is the default. The profile can explicitly allow trusted forwarding. |
+| Integrated display | A dedicated SSHJ login negotiates X11 forwarding. The first client with a valid setup starts the bundled WeirdX helper. Its JavaFX window represents the tab’s private display. Closing the last X window leaves the shell and helper available for the next program. Closing the terminal ends the owned login and helper. |
+| Automatic | An authenticated `xdpyinfo` check selects a usable system display. A missing discovered display can use WeirdX if the profile allows integrated fallback. Explicit display failures, authorization failures, missing probe tools and timeouts are reported in the tab. |
 
-Forwarding is untrusted by default. **Use trusted X11 forwarding** gives remote
-X11 clients broader access to the local display when explicitly enabled for a
-profile. OpenSSH manages the Xauthority cookies and shows authentication or
-server refusal messages in the terminal. The packaged client was verified on
-Apple Silicon macOS with OpenSSH 10.5p1 and XQuartz 2.8.6 against Debian 13
-OpenSSH 10.0p2.
+The system backend requires OpenSSH and local `xauth`. Use **Local xauth
+executable** to set an absolute override. Automatic mode also needs
+`xdpyinfo` when it probes an existing display. On macOS those tools can
+come from XQuartz. The remote `sshd` needs `X11Forwarding yes` and working
+`xauth` for either backend. The integrated shell stays available with a
+status message if the server refuses forwarding.
 
-If the terminal reports a missing display or xauth, start the local X server
-and check the profile's display and executable settings. If OpenSSH reports
-that the server refused X11 forwarding, check the Debian server's
-`X11Forwarding` setting and xauth installation. Windows can run the
-application, while **X11 Terminal** requires a Unix OpenSSH client.
+The integrated login verifies the server against `~/.ssh/known_hosts` and
+supports a configured private key, passphrase or password. Use the
+application’s regular **Connect** workflow to verify a new fingerprint
+before opening an integrated tab. Clients in one private display share
+X11 trust. Two remote logins under the same Unix account can use that
+account’s shared Xauthority entries. Local X clients have no private
+display socket to connect to.
+
+The integrated tab and system display selection were exercised with Linux
+Xvfb and OpenSSH. The earlier macOS system test used OpenSSH 10.5p1 and
+XQuartz 2.8.6. Integrated GUI support on Windows is experimental.
 
 ## Windows Remote Desktop
 

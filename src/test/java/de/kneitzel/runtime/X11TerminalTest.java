@@ -109,4 +109,59 @@ class X11TerminalTest {
                         .contains("Local xauth not found"));
         assertDoesNotThrow(() -> X11Terminal.validateDisplay(":0"));
     }
+    /** Checks a real authenticated X server and the existing OpenSSH path in the disposable fixture. */
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named = "x11.tabs", matches = "true")
+    @org.junit.jupiter.api.Timeout(value = 20, threadMode = org.junit.jupiter.api.Timeout.ThreadMode.SEPARATE_THREAD)
+    void authenticatedSystemDisplayAndOpenSsh() throws Exception {
+        var target = new SshConfig();
+        target.setHostname("127.0.0.1");
+        target.setUsername("alice");
+        target.setPrivateKeyPath(System.getProperty("x11.tabs.key"));
+        target.setX11Display(":78");
+        var environment = new java.util.HashMap<>(System.getenv());
+        assertEquals(X11DisplayChoice.Availability.READY, X11Terminal.probe(target, ":78", false, environment));
+        environment.put("XAUTHORITY", "/tmp/empty.auth");
+        assertTrue(assertThrows(IOException.class, () -> X11Terminal.probe(target, ":78", false, environment))
+                .getMessage().contains("rejected setup"));
+        target.setXauthPath("/fixture/invalid-xauth");
+        assertTrue(assertThrows(IOException.class, () -> X11Terminal.probe(target, ":78", false, environment))
+                .getMessage().contains("executable"));
+        target.setXauthPath("");
+        target.setX11Mode(de.kneitzel.model.X11Mode.AUTOMATIC);
+        try (var shell = X11Terminal.openSelected(target, 80, 24, null)) {
+            shell.input().write("display-probe \"$DISPLAY\"; exit\n".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            shell.input().flush();
+            String output = new String(shell.output().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            assertTrue(output.contains("VENDOR=The X.Org Foundation"), output);
+        }
+    }
+
+    /** Leaves the ordinary private SSH shell available when sshd refuses the X11 request. */
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named = "x11.tabs", matches = "true")
+    @org.junit.jupiter.api.Timeout(value = 20, threadMode = org.junit.jupiter.api.Timeout.ThreadMode.SEPARATE_THREAD)
+    void privateForwardingRefusedKeepsShell() throws Exception {
+        var target = new SshConfig();
+        target.setHostname("127.0.0.1");
+        target.setUsername("denied");
+        target.setPrivateKeyPath(System.getProperty("x11.tabs.key"));
+        target.setX11Mode(de.kneitzel.model.X11Mode.PRIVATE);
+        try (var shell = X11Terminal.openSelected(target, 80, 24, new PrivateX11Shell.Login() {
+            @Override public de.kneitzel.security.Credentials credentials(boolean prompt) {
+                assertFalse(prompt);
+                return null;
+            }
+            @Override public void cancelWith(Runnable action) {}
+        })) {
+            var reported = new java.util.concurrent.atomic.AtomicReference<String>();
+            shell.watchStatus(reported::set);
+            assertTrue(reported.get().contains("server refused X11 forwarding"));
+            shell.input().write("test -z \"$DISPLAY\" && printf '\\nNO-DISPLAY\\n'; exit\n"
+                    .getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            shell.input().flush();
+            String output = new String(shell.output().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            assertTrue(output.lines().anyMatch("NO-DISPLAY"::equals), output);
+        }
+    }
 }

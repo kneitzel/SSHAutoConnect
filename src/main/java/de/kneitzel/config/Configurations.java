@@ -122,6 +122,7 @@ public final class Configurations {
         text(t.getHostname(), "Hostname");
         text(t.getUsername(), "Username");
         port(t.getPort());
+        require(t.getX11Mode() != null, "Unknown X11 display mode");
         require(
                 !t.getHostname().startsWith("-") && !t.getUsername().startsWith("-"),
                 "Host/user must not start with '-' ");

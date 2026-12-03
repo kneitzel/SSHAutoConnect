@@ -43,6 +43,9 @@ public interface SshShell extends AutoCloseable {
      */
     void resize(int columns, int rows);
 
+    /** Supplies backend status updates to the attached terminal, possibly from a worker. */
+    default void watchStatus(java.util.function.Consumer<String> status) {}
+
     /** Closes this terminal and releases its streams and any client it owns. */
     @Override
     void close();

@@ -8,7 +8,7 @@ import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 
-/** Builds SSHAutoConnect and its pinned development snapshots from a standalone checkout. */
+/** Builds SSHAutoConnect and its pinned development snapshots from the application and WeirdX checkouts. */
 final class Build {
     /** Public source of the NeitzelLib snapshot. */
     private static final String NEITZEL_SOURCE = "https://github.com/kneitzel/NeitzelLib.git";
@@ -20,14 +20,14 @@ final class Build {
     private static final String JEDITERM_REVISION = "c974e1e36da9e1d010e94d4c1dcaa26005bf7e2b";
     /** Path to the app checkout's Maven Wrapper jar. */
     private static final String WRAPPER_JAR = ".mvn/wrapper/maven-wrapper.jar";
-    /** Maven's local repository option, shared by all three builds. */
+    /** Maven's local repository option, shared by the snapshot and application builds. */
     private static final String REPOSITORY_OPTION = "-Dmaven.repo.local=";
 
     /** Restricts instantiation of the build entry point. */
     private Build() {}
 
     /**
-     * Installs both snapshots and invokes the ordinary app build.
+     * Installs the development snapshots and invokes the ordinary app build.
      * @param args Maven options and goals for SSHAutoConnect, defaulting to clean verify
      * @throws Exception if a source checkout, build, or temporary directory operation fails
      */
@@ -35,6 +35,11 @@ final class Build {
         Path root = Path.of("").toRealPath();
         if (!Files.isRegularFile(root.resolve(WRAPPER_JAR)))
             throw new IllegalStateException("Run the build from the SSHAutoConnect checkout.");
+
+        Path weirdx = Path.of(System.getenv().getOrDefault(
+                "WEIRDX_CHECKOUT", root.resolve("../WeirdX").toString())).toAbsolutePath().normalize();
+        if (!Files.isRegularFile(weirdx.resolve("pom.xml")))
+            throw new IOException("Set WEIRDX_CHECKOUT to the WeirdX 2.0 development checkout.");
 
         Path buildDirectory = Files.createDirectories(root.resolve(".build"));
         List<String> options = new ArrayList<>(Arrays.asList(args));
@@ -53,6 +58,9 @@ final class Build {
                     "-pl", "fx-injection,fx-rdp", "-am", "-DskipTests", "install"));
             maven(root, repository, List.of("-f", terminal.resolve("pom.xml").toString(),
                     "-pl", "jeditermfx-ui", "-am", "-DskipTests", "install"));
+            maven(root, repository, List.of("-f", weirdx.resolve("pom.xml").toString(),
+                    "-Dmaven.multiModuleProjectDirectory=" + weirdx, "-DskipTests", "install"));
+            options.add("-Dweirdx.images=" + weirdx.resolve("helper/target/app"));
             maven(root, repository, options);
         } finally {
             deleteSources(sources);
