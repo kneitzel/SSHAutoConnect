@@ -33,4 +33,4 @@ openssl rand -hex 24 > "$scratch/interactive"
 { printf 'interactive:'; cat "$scratch/interactive"; } | docker exec -i "$container_id" chpasswd
 (cd "$fork_dir" && ./mvnw -q -Dmaven.repo.local="$cache_dir" clean install)
 "$app_dir/mvnw" -f "$proof_dir/pom.xml" -Dmaven.repo.local="$cache_dir" \
-  --batch-mode --no-transfer-progress -Dx11.fixture="$scratch" -Dx11.port="$port" clean verify
+  --batch-mode --no-transfer-progress -Dx11.fixture="$scratch" -Dx11.port="$port" -Dx11.images="$fork_dir/helper/target/app" clean verify

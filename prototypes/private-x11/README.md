@@ -2,7 +2,7 @@
 
 Run `./prototypes/private-x11/verify.sh` from the application checkout with
 JDK 25, Docker, Bash, ssh-keygen, openssl, nc and lsof. The script builds the
-sibling WeirdX checkout (override with WEIRDX_CHECKOUT), installs its snapshot
+sibling WeirdX checkout (override with WEIRDX_CHECKOUT), packages the helper image, installs its snapshot
 into a dedicated Maven cache, and runs an independent test reactor. The prototype
 uses the WeirdX `2.0.0-SNAPSHOT` helper. No credentials, DISPLAY,
 sshd, xauth, X server or X11 libraries from the workstation are needed for
@@ -28,8 +28,21 @@ other's display in this fixture. Treat a shared remote account as a single
 trust domain. Strong separation between mutually untrusted sessions requires
 server-side isolation that also protects the credentials.
 
-This prototype accepts one active X client per helper and implements the Xlib
-setup/roundtrip subset only. It has no GUI. The existing packaged X11 Terminal
+The helper accepts up to eight channels on one display. The adapter lives in
+the transport module's main sources. The harness resolves the fixed launcher
+inside the freshly built application image. The packaged SSHAutoConnect UI
+will acquire this adapter in the integration ticket.
+
+The slow-reader check uses three persistent real X clients on two PTYs'
+forwarded displays. One client issues GetInputFocus with XCB and defers reading
+its reply. A test gate at the SSH output stream also holds that specific write,
+so a successful peer roundtrip proves progress even with real socket buffering.
+A second client reads the producer's pixmap pixel, focus, selection and root
+property. A third checks the independent display. Both observers stay connected
+while the producer exits without XCloseDisplay. The tests also exercise the
+pending-setup and channel limits, startup EOF and helper termination.
+
+The existing packaged X11 Terminal
 uses OpenSSH. SSHJ here honors an explicit host, port, user, encrypted key
 or keyboard-interactive response, and an independently pinned known_hosts.
 OpenSSH config aliases, ProxyJump, agent identities, forwarding and OpenSSH

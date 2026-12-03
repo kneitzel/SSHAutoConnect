@@ -13,6 +13,12 @@ import net.schmizz.sshj.userauth.method.AuthKeyboardInteractive;
 import net.schmizz.sshj.userauth.method.ChallengeResponseProvider;
 import net.schmizz.sshj.userauth.password.Resource;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.lang.reflect.Proxy;
+import java.lang.reflect.InvocationTargetException;
+import net.schmizz.sshj.connection.channel.Channel;
+import net.schmizz.sshj.connection.channel.forwarded.ConnectListener;
+import net.schmizz.sshj.connection.channel.forwarded.X11Forwarder;
 import net.schmizz.sshj.SSHClient;
 import net.schmizz.sshj.connection.channel.direct.Session;
 import net.schmizz.sshj.connection.ConnectionException;
@@ -28,7 +34,11 @@ class IsolationTest {
 
     /** Opens the configured ephemeral port and verifies the server key using only fixture material. */
     private SSHClient connect(String knownHosts) throws IOException {
-        var ssh = new SSHClient();
+        return connect(new SSHClient(), knownHosts);
+    }
+
+    /** Connects the supplied transport to the independently pinned test host. */
+    private SSHClient connect(SSHClient ssh, String knownHosts) throws IOException {
         try {
             ssh.setConnectTimeout(5000);
             ssh.setTimeout(8000);
@@ -85,6 +95,198 @@ class IsolationTest {
         }
     }
 
+    /** Holds one authenticated client's next response at the actual SSH channel write boundary. */
+    private static final class PausedWriter extends SSHClient {
+        final AtomicBoolean armed = new AtomicBoolean();
+        final CountDownLatch blocked = new CountDownLatch(1);
+        final CountDownLatch resume = new CountDownLatch(1);
+
+        @Override public X11Forwarder registerX11Forwarder(ConnectListener listener) {
+            return super.registerX11Forwarder(channel -> {
+                var out = new FilterOutputStream(channel.getOutputStream()) {
+                    @Override public void write(byte[] bytes) throws IOException {
+                        if (armed.compareAndSet(true, false)) {
+                            blocked.countDown();
+                            try {
+                                if (!resume.await(8, TimeUnit.SECONDS)) throw new IOException("Fixture stalled");
+                            } catch (InterruptedException cancelled) {
+                                Thread.currentThread().interrupt();
+                                throw new InterruptedIOException("Channel cancelled");
+                            }
+                        }
+                        out.write(bytes);
+                    }
+                };
+                listener.gotConnect(replaceStream(channel, "getOutputStream", out));
+            });
+        }
+    }
+
+    /** Replaces exactly one stream accessor on an otherwise real SSHJ forwarded channel. */
+    private static Channel.Forwarded replaceStream(Channel.Forwarded channel, String accessor, Object stream) {
+        return (Channel.Forwarded) Proxy.newProxyInstance(IsolationTest.class.getClassLoader(),
+                new Class<?>[]{Channel.Forwarded.class}, (proxy, method, args) -> {
+                    if (method.getName().equals(accessor)) return stream;
+                    try {
+                        return method.invoke(channel, args);
+                    } catch (InvocationTargetException failure) {
+                        throw failure.getCause();
+                    }
+                });
+    }
+
+    /** Delays delivery of legitimate setup frames to exercise the two pending-setup slots and timeout. */
+    @Test void pendingSetupLimitAndDeadline() throws Exception {
+        var waiting = new CountDownLatch(2);
+        var allow = new CountDownLatch(1);
+        var ssh = new SSHClient() {
+            @Override public X11Forwarder registerX11Forwarder(ConnectListener listener) {
+                return super.registerX11Forwarder(channel -> {
+                    var delayed = new FilterInputStream(channel.getInputStream()) {
+                        @Override public int read(byte[] b, int off, int len) throws IOException {
+                            if (allow.getCount() > 0) {
+                                waiting.countDown();
+                                try {
+                                    if (!allow.await(10, TimeUnit.SECONDS)) throw new IOException("Fixture timeout");
+                                } catch (InterruptedException deadline) {
+                                    throw new InterruptedIOException("Setup deadline");
+                                }
+                            }
+                            return super.read(b, off, len);
+                        }
+                    };
+                    listener.gotConnect(replaceStream(channel, "getInputStream", delayed));
+                });
+            }
+        };
+        try (var a = new Terminal("alice", ssh); var b = new Terminal("bob");
+             var s1 = ssh.startSession(); var s2 = ssh.startSession();
+             var first = s1.exec("display-probe " + a.address); var second = s2.exec("display-probe " + a.address)) {
+            assertTrue(waiting.await(3, TimeUnit.SECONDS));
+            a.run("display-probe \"$DISPLAY\"", 1);
+            assertTrue(b.vendor().startsWith("VENDOR=WeirdX-"));
+            first.join(7, TimeUnit.SECONDS);
+            second.join(1, TimeUnit.SECONDS);
+            assertEquals(1, first.getExitStatus());
+            assertEquals(1, second.getExitStatus());
+            assertEquals(2, a.display.rejected.get());
+            allow.countDown();
+            assertTrue(a.vendor().startsWith("VENDOR=WeirdX-"));
+        } finally {
+            allow.countDown();
+        }
+    }
+
+    /** Two clients share real pixels on A while B remains independent, during a stalled reply and after abort. */
+    @Test void slowAndAbortedClient() throws Exception {
+        var writer = new PausedWriter();
+        try (var a = new Terminal("alice", writer); var b = new Terminal("bob")) {
+            a.send("shared-client \"$DISPLAY\" produce; printf 'PRODUCER-%d\\n' $?\n");
+            String ready = a.lines.readLine();
+            assertNotNull(ready);
+            assertTrue(ready.matches("PIXMAP=[0-9]+"), ready);
+            String pixmap = ready.substring(7);
+            try (var observer = new Observer(a, pixmap); var independent = new Observer(b, pixmap)) {
+                writer.armed.set(true);
+                a.send("p\n");
+                assertEquals("REPLY-DEFERRED", a.lines.readLine());
+                try {
+                    assertTrue(writer.blocked.await(3, TimeUnit.SECONDS));
+                    observer.check("shared");
+                    independent.check("independent");
+                } finally {
+                    writer.resume.countDown();
+                }
+                a.send("f\n");
+                assertEquals("ROUNDTRIP", a.lines.readLine());
+                a.send("a\n");
+                assertEquals("PRODUCER-0", a.lines.readLine());
+                observer.check("retired");
+                independent.check("independent");
+                // Unexpected child death on A must leave both the shell and B's open X client responsive.
+                var child = ProcessHandle.of(a.display.pid()).orElseThrow();
+                assertTrue(child.destroyForcibly());
+                child.onExit().get(3, TimeUnit.SECONDS);
+                independent.check("independent");
+                a.run("display-probe \"$DISPLAY\"", 1);
+                assertEquals("alive", a.run("echo alive", 0));
+            }
+        } finally {
+            writer.resume.countDown();
+        }
+    }
+
+    /** A long-lived Xlib observer on the supplied transport and display. */
+    private static final class Observer implements AutoCloseable {
+        private final Session session;
+        private final Session.Command cmd;
+        private final BufferedReader replies;
+
+        Observer(Terminal terminal, String pixmap) throws IOException {
+            session = terminal.ssh.startSession();
+            try {
+                cmd = session.exec("shared-client " + terminal.address + " observe " + pixmap);
+                replies = new BufferedReader(new InputStreamReader(cmd.getInputStream(), StandardCharsets.US_ASCII));
+                assertEquals("READY", replies.readLine());
+            } catch (IOException | AssertionError failure) {
+                session.close();
+                throw failure;
+            }
+        }
+
+        /** Checks shared state and imposes an upper bound below the blocked writer's deadline. */
+        void check(String mode) throws IOException {
+            org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(java.time.Duration.ofSeconds(2), () -> {
+                cmd.getOutputStream().write((mode + "\n").getBytes(StandardCharsets.US_ASCII));
+                cmd.getOutputStream().flush();
+                assertEquals("CHECK-0", replies.readLine(), mode);
+            });
+        }
+
+        @Override public void close() throws IOException {
+            session.close();
+        }
+    }
+
+    /** Starts the actual image and closes the parent's pipes during startup and after readiness. */
+    @Test void bootstrapAndParentEof() throws Exception {
+        Path images = Path.of(System.getProperty("x11.images"));
+        for (boolean ready : List.of(false, true)) {
+            Process helper = new ProcessBuilder(PrivateDisplay.launcher(images).toString()).start();
+            try {
+                try (var input = new DataOutputStream(helper.getOutputStream())) {
+                    input.writeInt(de.neitzel.weirdx.core.DisplayProtocol.VERSION);
+                    if (ready) {
+                        input.write(new byte[16]);
+                        input.flush();
+                        assertEquals(de.neitzel.weirdx.core.DisplayProtocol.VERSION,
+                                new DataInputStream(helper.getInputStream()).readInt());
+                    }
+                }
+                assertTrue(helper.waitFor(3, TimeUnit.SECONDS));
+                assertEquals(ready, helper.exitValue() == 0);
+            } finally {
+                if (helper.isAlive()) helper.destroyForcibly().waitFor();
+            }
+        }
+    }
+
+    /** At the channel limit a new connection is refused and all existing observers stay usable. */
+    @Test void channelLimitAndReuse() throws Exception {
+        try (var a = new Terminal("alice")) {
+            var observers = new java.util.ArrayList<Observer>();
+            try {
+                for (int i = 0; i < de.neitzel.weirdx.core.DisplayProtocol.CLIENTS; i++)
+                    observers.add(new Observer(a, "99"));
+                a.run("display-probe \"$DISPLAY\"", 1);
+                for (var observer : observers) observer.check("independent");
+            } finally {
+                for (var observer : observers) observer.close();
+            }
+            assertTrue(a.vendor().startsWith("VENDOR=WeirdX-"));
+        }
+    }
+
     /** A terminal owns a transport, negotiated session, PTY and helper process. */
     private final class Terminal implements AutoCloseable {
         private final SSHClient ssh;
@@ -95,12 +297,16 @@ class IsolationTest {
         private boolean closed;
 
         Terminal(String user) throws Exception {
-            ssh = connect("known");
+            this(user, new SSHClient());
+        }
+
+        Terminal(String user, SSHClient client) throws Exception {
+            ssh = connect(client, "known");
             try {
                 login(ssh, user);
                 Session session = ssh.startSession();
                 session.allocatePTY("xterm", 80, 24, 0, 0, Map.of());
-                display = new PrivateDisplay();
+                display = new PrivateDisplay(Path.of(System.getProperty("x11.images")));
                 display.negotiate(ssh, session);
                 shell = session.startShell();
                 lines = new BufferedReader(new InputStreamReader(shell.getInputStream(), StandardCharsets.UTF_8));
@@ -237,7 +443,7 @@ class IsolationTest {
 
     /** A server may accept a PTY while refusing x11-req. */
     @Test void forwardingRefused() throws Exception {
-        try (var ssh = connect("known"); var display = new PrivateDisplay()) {
+        try (var ssh = connect("known"); var display = new PrivateDisplay(Path.of(System.getProperty("x11.images")))) {
             login(ssh, "denied");
             try (var session = ssh.startSession()) {
                 session.allocateDefaultPTY();

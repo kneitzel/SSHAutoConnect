@@ -12,8 +12,8 @@
     <surefire.plugin>3.6.1</surefire.plugin>
   </properties>
   <dependencies>
-    <dependency><groupId>de.neitzel.weirdx</groupId><artifactId>weirdx-helper</artifactId><version>${weirdx.version}</version><scope>test</scope></dependency>
-    <dependency><groupId>com.hierynomus</groupId><artifactId>sshj</artifactId><version>${sshj.version}</version><scope>test</scope></dependency>
+    <dependency><groupId>de.neitzel.weirdx</groupId><artifactId>weirdx-core</artifactId><version>${weirdx.version}</version></dependency>
+    <dependency><groupId>com.hierynomus</groupId><artifactId>sshj</artifactId><version>${sshj.version}</version></dependency>
     <dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId><version>${junit.version}</version><scope>test</scope></dependency>
   </dependencies>
   <build><plugins>
