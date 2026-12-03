@@ -1,0 +1,126 @@
+import java.io.IOException;
+import java.nio.file.AccessDeniedException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.DosFileAttributeView;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.List;
+
+/** Builds SSHAutoConnect and its pinned development snapshots from a standalone checkout. */
+final class Build {
+    /** Public source of the NeitzelLib snapshot. */
+    private static final String NEITZEL_SOURCE = "https://github.com/kneitzel/NeitzelLib.git";
+    /** NeitzelLib revision used by the docking and RDP integration. */
+    private static final String NEITZEL_REVISION = "21d240def46fc768e40d3f78ca5e0d0e3f924f3d";
+    /** Public source for the terminal library fork. */
+    private static final String JEDITERM_SOURCE = "https://github.com/techsenger/jeditermfx.git";
+    /** JediTermFX 1.1.0, the base of the checked-in fork patch. */
+    private static final String JEDITERM_REVISION = "1eb3ae5a6de0c89cb9fc6ac3b8b3f20275691bf4";
+    /** Maven's local repository option, shared by all three builds. */
+    private static final String REPOSITORY_OPTION = "-Dmaven.repo.local=";
+
+    /** Restricts instantiation of the build entry point. */
+    private Build() {}
+
+    /**
+     * Installs both snapshots and invokes the ordinary app build.
+     * @param args Maven options and goals for SSHAutoConnect, defaulting to clean verify
+     * @throws Exception if a source checkout, build, or temporary directory operation fails
+     */
+    public static void main(String[] args) throws Exception {
+        Path root = Path.of("").toRealPath();
+        Path patch = root.resolve("scripts/jeditermfx.patch");
+        if (!Files.isRegularFile(patch))
+            throw new IllegalStateException("Run the build from the SSHAutoConnect checkout.");
+
+        Path buildDirectory = Files.createDirectories(root.resolve(".build"));
+        List<String> options = new ArrayList<>(Arrays.asList(args));
+        Path repository = buildDirectory.resolve("maven-repository");
+        for (String option : options)
+            if (option.startsWith(REPOSITORY_OPTION))
+                repository = root.resolve(option.substring(REPOSITORY_OPTION.length())).normalize();
+        options.removeIf(option -> option.startsWith(REPOSITORY_OPTION));
+        if (options.isEmpty()) options.addAll(List.of("clean", "verify"));
+
+        Path sources = Files.createTempDirectory(buildDirectory, "sources-");
+        try {
+            Path neitzel = checkout(sources.resolve("NeitzelLib"), NEITZEL_SOURCE, NEITZEL_REVISION);
+            Path terminal = checkout(sources.resolve("JediTermFX"), JEDITERM_SOURCE, JEDITERM_REVISION);
+            run(terminal, "git", "apply", patch.toString());
+            maven(root, repository, List.of("-f", neitzel.resolve("pom.xml").toString(),
+                    "-pl", "fx-injection,fx-rdp", "-am", "-DskipTests", "install"));
+            maven(root, repository, List.of("-f", terminal.resolve("pom.xml").toString(),
+                    "-pl", "jeditermfx-ui", "-am", "-DskipTests", "install"));
+            maven(root, repository, options);
+        } finally {
+            deleteSources(sources);
+        }
+    }
+
+    /**
+     * Fetches one immutable revision into a disposable checkout.
+     * @param directory destination under the build's temporary source directory
+     * @param url source Git repository
+     * @param revision required commit ID
+     * @return the prepared checkout
+     * @throws Exception if Git cannot fetch or check out the required revision
+     */
+    private static Path checkout(Path directory, String url, String revision) throws Exception {
+        Files.createDirectory(directory);
+        run(directory, "git", "init", "--quiet");
+        run(directory, "git", "fetch", "--quiet", "--depth=1", url, revision);
+        run(directory, "git", "-c", "core.autocrlf=false", "checkout", "--quiet", "--detach", revision);
+        return directory;
+    }
+
+    /**
+     * Invokes the app's Maven Wrapper with the shared build repository.
+     * @param root SSHAutoConnect checkout
+     * @param repository Maven cache for this invocation
+     * @param args Maven arguments for the requested project
+     * @throws Exception if Maven cannot start or the requested build fails
+     */
+    private static void maven(Path root, Path repository, List<String> args) throws Exception {
+        var executable = ProcessHandle.current().info().command().orElseThrow();
+        var command = new ArrayList<>(List.of(executable, "-Dmaven.multiModuleProjectDirectory=" + root,
+                "-cp", root.resolve(".mvn/wrapper/maven-wrapper.jar").toString(),
+                "org.apache.maven.wrapper.MavenWrapperMain", "-B", "-ntp",
+                REPOSITORY_OPTION + repository));
+        command.addAll(args);
+        run(root, command.toArray(String[]::new));
+    }
+
+    /**
+     * Runs a build or Git command and relays its output.
+     * @param directory the process working directory
+     * @param command executable and individual arguments
+     * @throws Exception if the process cannot start, is interrupted, or fails
+     */
+    private static void run(Path directory, String... command) throws Exception {
+        Process process = new ProcessBuilder(command).directory(directory.toFile()).inheritIO().start();
+        if (process.waitFor() != 0)
+            throw new IOException("Build step failed in " + directory + ": " + command[0]);
+    }
+
+    /**
+     * Removes temporary checkouts, including read-only Git objects on Windows.
+     * @param sources disposable source root created by this invocation
+     * @throws IOException if a temporary file cannot be removed
+     */
+    private static void deleteSources(Path sources) throws IOException {
+        try (var paths = Files.walk(sources)) {
+            for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) {
+                try {
+                    Files.delete(path);
+                } catch (AccessDeniedException denied) {
+                    var attributes = Files.getFileAttributeView(path, DosFileAttributeView.class);
+                    if (attributes == null || !attributes.readAttributes().isReadOnly()) throw denied;
+                    attributes.setReadOnly(false);
+                    Files.delete(path);
+                }
+            }
+        }
+    }
+}

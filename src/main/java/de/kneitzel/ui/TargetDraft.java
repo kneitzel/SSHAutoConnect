@@ -25,6 +25,12 @@ public class TargetDraft {
     private String privateKeyPath = "";
     /** Terminal command entered for interactive SSH. */
     private String xtermCommand = "xterm";
+    /** Optional local X11 display string. */
+    private String x11Display = "";
+    /** Optional local xauth executable path. */
+    private String xauthPath = "";
+    /** Whether the profile requests trusted X11 forwarding. */
+    private boolean trustedX11;
     /** Remote directory proposed for uploads. */
     private String uploadDirectory = "/tmp/";
     /** Whether the edited target should connect at startup. */

@@ -31,6 +31,26 @@ public interface SshTransport extends AutoCloseable {
     boolean connected();
 
     /**
+     * Opens a shell with a remote pseudo-terminal on this authenticated transport.
+     *
+     * @param columns initial terminal width in cells
+     * @param rows initial terminal height in cells
+     * @return independently closeable shell channel
+     * @throws Exception if the shell cannot be opened
+     */
+    SshShell openShell(int columns, int rows) throws Exception;
+
+    /**
+     * Opens a desktop forwarding listener independent of configured mappings.
+     *
+     * @param host destination address as reached from the authenticated SSH host
+     * @param port destination TCP port
+     * @return owned loopback listener on an allocated port
+     * @throws Exception if the transport cannot open the listener
+     */
+    DesktopForward openDesktopForward(String host, int port) throws Exception;
+
+    /**
      * Starts local loopback forwarding for the configured mapping.
      *
      * @param mapping local forwarding rule
@@ -78,8 +98,49 @@ public interface SshTransport extends AutoCloseable {
             BooleanSupplier overwrite)
             throws Exception;
 
+    /**
+     * Lists an SFTP directory.
+     *
+     * @param path remote path, or null for the session's default directory
+     * @param cancel cancellation identity and signal for this listing
+     * @return canonical directory and entries
+     * @throws Exception if the directory cannot be listed
+     */
+    RemoteDirectory listFiles(String path, AtomicBoolean cancel) throws Exception;
+
+    /**
+     * Interrupts a directory listing without affecting other requests on the session.
+     * @param cancel cancellation identity for the listing
+     */
+    void cancelListing(AtomicBoolean cancel);
+
+    /**
+     * Copies and publishes one regular file.
+     *
+     * @param file captured local and remote paths
+     * @param cancel cancellation flag shared by this batch
+     * @param progress observes the proportion copied
+     * @param overwrite asks whether an existing destination may be replaced
+     * @return true for a completed transfer, false if the conflict was declined
+     * @throws Exception if the file is cancelled, fails, or its publication cannot be confirmed
+     */
+    default boolean transferFile(FileTransfer file, AtomicBoolean cancel, DoubleConsumer progress,
+                                 BooleanSupplier overwrite) throws Exception {
+        transfer(file.upload(), file.local(), file.remote(), cancel, progress, overwrite);
+        return true;
+    }
+
     /** Closes a blocked transfer channel as well as signalling progress cancellation. */
     default void cancelTransfer() {}
+
+    /**
+     * Interrupts a blocked copy only when the channel belongs to the given batch.
+     *
+     * @param cancel cancellation flag that identifies the batch
+     */
+    default void cancelTransfer(AtomicBoolean cancel) {
+        cancelTransfer();
+    }
 
     @Override
     void close();

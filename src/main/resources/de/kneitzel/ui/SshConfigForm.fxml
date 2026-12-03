@@ -13,19 +13,22 @@
             <DirectBinding control="username" property="text" path="username" direction="both"/>
             <DirectBinding control="privateKeyPath" property="text" path="privateKeyPath" direction="both"/>
             <DirectBinding control="xtermCommand" property="text" path="xtermCommand" direction="both"/>
+            <DirectBinding control="x11Display" property="text" path="x11Display" direction="both"/>
+            <DirectBinding control="xauthPath" property="text" path="xauthPath" direction="both"/>
+            <DirectBinding control="trustedX11" property="selected" path="trustedX11" direction="both"/>
             <DirectBinding control="uploadDirectory" property="text" path="uploadDirectory" direction="both"/>
             <DirectBinding control="autoConnect" property="selected" path="autoConnect" direction="both"/>
             <DirectBinding control="saveCredentials" property="selected" path="saveCredentials" direction="both"/>
         </BindingList>
     </fx:define>
-    <TabPane tabClosingPolicy="UNAVAILABLE" VBox.vgrow="ALWAYS">
+    <Label text="Profile name"/>
+    <TextField fx:id="profileName"/>
+    <TabPane fx:id="settingsTabs" tabClosingPolicy="UNAVAILABLE" VBox.vgrow="ALWAYS">
         <tabs>
             <Tab text="Connection">
                 <ScrollPane fitToWidth="true">
                     <content>
                         <VBox spacing="6">
-                            <Label text="Profile name"/>
-                            <TextField fx:id="profileName"/>
                             <Label text="Target name"/>
                             <TextField fx:id="name"/>
                             <Label text="Host"/>
@@ -50,6 +53,15 @@
                         </VBox>
                     </content>
                 </ScrollPane>
+            </Tab>
+            <Tab text="X11">
+                <VBox spacing="6">
+                    <Label text="Local display override"/>
+                    <TextField fx:id="x11Display" promptText="Use the local display"/>
+                    <Label text="Local xauth executable"/>
+                    <TextField fx:id="xauthPath" promptText="Use the local xauth"/>
+                    <CheckBox fx:id="trustedX11" text="Use trusted X11 forwarding"/>
+                </VBox>
             </Tab>
             <Tab text="Forwardings">
                 <VBox spacing="6">

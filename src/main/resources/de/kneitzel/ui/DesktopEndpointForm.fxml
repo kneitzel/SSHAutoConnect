@@ -1,0 +1,36 @@
+<?xml version="1.0"?>
+<?import de.neitzel.fx.view.BindingList?>
+<?import de.neitzel.fx.view.DirectBinding?>
+<?import javafx.scene.control.CheckBox?>
+<?import javafx.scene.control.Label?>
+<?import javafx.scene.control.TextField?>
+<?import javafx.scene.layout.VBox?>
+<VBox xmlns:fx="http://javafx.com/fxml/1" spacing="6" prefWidth="360">
+    <fx:define>
+        <BindingList>
+            <DirectBinding control="desktopName" property="text" path="name" direction="both"/>
+            <DirectBinding control="desktopHost" property="text" path="host" direction="both"/>
+            <DirectBinding control="desktopPort" property="text" path="port" direction="both"/>
+            <DirectBinding control="desktopViaSsh" property="selected" path="viaSsh" direction="both"/>
+            <DirectBinding control="windowsHost" property="text" path="windowsHost" direction="both"/>
+            <DirectBinding control="desktopUsername" property="text" path="username" direction="both"/>
+            <DirectBinding control="desktopDomain" property="text" path="domain" direction="both"/>
+        </BindingList>
+    </fx:define>
+    <Label text="Endpoint name"/>
+    <TextField fx:id="desktopName"/>
+    <Label text="Destination host"/>
+    <TextField fx:id="desktopHost"/>
+    <Label text="Destination port"/>
+    <TextField fx:id="desktopPort"/>
+    <CheckBox fx:id="desktopViaSsh" text="Connect through this profile’s SSH target"/>
+    <VBox fx:id="rdpFields" spacing="6">
+        <Label text="Windows certificate name"/>
+        <TextField fx:id="windowsHost" promptText="Defaults to destination host"/>
+        <Label text="Windows username (optional)"/>
+        <TextField fx:id="desktopUsername"/>
+        <Label text="Windows domain or computer name (optional)"/>
+        <TextField fx:id="desktopDomain"/>
+    </VBox>
+    <Label fx:id="desktopValidation" wrapText="true"/>
+</VBox>

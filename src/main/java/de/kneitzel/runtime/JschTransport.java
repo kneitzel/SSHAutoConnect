@@ -6,17 +6,20 @@ import de.kneitzel.*;
 import de.kneitzel.model.NamedCommand;
 
 import java.io.*;
+import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.*;
+import java.nio.file.Path;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.*;
 
 /** Implements SSH sessions, forwarding, commands and SFTP using JSch. */
 public final class JschTransport implements SshTransport {
+    /** Local listener address shared by configured mappings and desktop forwards. */
+    private static final String LOOPBACK = "127.0.0.1";
     /** Authenticated session used to open channels for this target. */
     private final Session session;
-    /** Transfer channel that cancellation may close to unblock I/O. */
-    private volatile ChannelSftp activeTransfer;
+    /** File operations on the authenticated SSH session. */
+    private final SftpFiles files;
     /** Serializes host-key trust checks and updates within this process. */
     private static final Object HOST_LOCK = new Object();
 
@@ -27,6 +30,7 @@ public final class JschTransport implements SshTransport {
      */
     private JschTransport(Session session) {
         this.session = session;
+        this.files = new SftpFiles(session);
     }
 
     /**
@@ -70,13 +74,96 @@ public final class JschTransport implements SshTransport {
     }
 
     @Override
+    public SshShell openShell(int columns, int rows) throws Exception {
+        ChannelShell channel = (ChannelShell) session.openChannel("shell");
+        InputStream output = null;
+        try {
+            channel.setPtyType("xterm-256color", columns, rows, 0, 0);
+            output = channel.getInputStream();
+            OutputStream input = channel.getOutputStream();
+            channel.connect(10000);
+            return new Shell(channel, session, output, input);
+        } catch (Exception e) {
+            channel.disconnect();
+            try {
+                if (output != null) output.close();
+            } catch (IOException cleanup) {
+                e.addSuppressed(cleanup);
+            }
+            throw e;
+        }
+    }
+
+    /**
+     * Exposes a connected JSch channel through the shell boundary.
+     *
+     * @param channel shell and PTY channel
+     * @param session owning transport session
+     * @param output stream carrying remote terminal output
+     * @param input stream carrying local terminal input
+     */
+    private record Shell(ChannelShell channel, Session session, InputStream output, OutputStream input)
+            implements SshShell {
+        @Override
+        public boolean connected() {
+            return channel.isConnected();
+        }
+
+        @Override
+        public boolean transportConnected() {
+            return session.isConnected();
+        }
+
+        @Override
+        public int exitStatus() {
+            return channel.getExitStatus();
+        }
+
+        @Override
+        public void resize(int columns, int rows) {
+            channel.setPtySize(columns, rows, 0, 0);
+        }
+
+        @Override
+        public void close() {
+            channel.disconnect();
+        }
+    }
+
+    @Override
     public void forward(PortMapping m) throws Exception {
-        session.setPortForwardingL("127.0.0.1", m.getLocalPort(), "localhost", m.getRemotePort());
+        session.setPortForwardingL(LOOPBACK, m.getLocalPort(), "localhost", m.getRemotePort());
     }
 
     @Override
     public void stopForward(PortMapping m) throws Exception {
-        session.delPortForwardingL("127.0.0.1", m.getLocalPort());
+        session.delPortForwardingL(LOOPBACK, m.getLocalPort());
+    }
+
+    @Override
+    public synchronized DesktopForward openDesktopForward(String host, int port) throws JSchException {
+        if (!session.isConnected()) throw new JSchException("SSH session is disconnected");
+        int localPort = session.setPortForwardingL(LOOPBACK, 0, host, port);
+        return new DesktopForward() {
+            /** Records successful release so that later close calls are harmless. */
+            private boolean released;
+
+            @Override
+            public InetSocketAddress address() {
+                return new InetSocketAddress(LOOPBACK, localPort);
+            }
+
+            @Override
+            public synchronized void close() throws IOException {
+                if (released) return;
+                try {
+                    session.delPortForwardingL(LOOPBACK, localPort);
+                } catch (JSchException e) {
+                    if (session.isConnected()) throw new IOException("Could not close desktop forward", e);
+                }
+                released = true;
+            }
+        };
     }
 
     @Override
@@ -138,67 +225,40 @@ public final class JschTransport implements SshTransport {
             DoubleConsumer progress,
             BooleanSupplier overwrite)
             throws Exception {
-        ChannelSftp channel = (ChannelSftp) session.openChannel("sftp");
-        Path temporary = null;
-        activeTransfer = channel;
-        try {
-            if (cancel.get()) throw new IOException("Transfer cancelled");
-            channel.connect(15000);
-            boolean exists;
-            if (upload) {
-                try {
-                    channel.lstat(remote);
-                    exists = true;
-                } catch (SftpException e) {
-                    if (e.id != ChannelSftp.SSH_FX_NO_SUCH_FILE) throw e;
-                    exists = false;
-                }
-            } else exists = Files.exists(local);
-            if (exists && !overwrite.getAsBoolean()) throw new IOException("Overwrite cancelled");
-            SftpProgressMonitor monitor =
-                    new SftpProgressMonitor() {
-                        long total, done;
+        progress.accept(0);
+        if (!transferFile(new FileTransfer(upload, local, remote), cancel, progress, overwrite))
+            throw new IOException("Overwrite cancelled");
+        progress.accept(1);
+    }
 
-                        public void init(int op, String src, String dst, long max) {
-                            total = max;
-                            progress.accept(0);
-                        }
+    @Override
+    public RemoteDirectory listFiles(String path, AtomicBoolean cancel) throws Exception {
+        return files.list(path, cancel);
+    }
 
-                        public boolean count(long n) {
-                            done += n;
-                            progress.accept(total > 0 ? Math.min(1d, (double) done / total) : -1d);
-                            return !cancel.get() && !Thread.currentThread().isInterrupted();
-                        }
+    @Override
+    public void cancelListing(AtomicBoolean cancel) {
+        files.cancelListing(cancel);
+    }
 
-                        public void end() {
-                            if (!cancel.get()) progress.accept(1);
-                        }
-                    };
-            if (upload) channel.put(local.toString(), remote, monitor, ChannelSftp.OVERWRITE);
-            else {
-                Path parent = local.toAbsolutePath().getParent();
-                temporary = Files.createTempFile(parent, ".ssh-download-", ".tmp");
-                channel.get(remote, temporary.toString(), monitor, ChannelSftp.OVERWRITE);
-                if (!cancel.get())
-                    Files.move(temporary, local, StandardCopyOption.REPLACE_EXISTING);
-            }
-            if (cancel.get())
-                throw new IOException("Transfer cancelled; a remote upload may be incomplete");
-        } finally {
-            channel.disconnect();
-            if (activeTransfer == channel) activeTransfer = null;
-            if (temporary != null) Files.deleteIfExists(temporary);
-        }
+    @Override
+    public boolean transferFile(FileTransfer file, AtomicBoolean cancel, DoubleConsumer progress,
+                                BooleanSupplier overwrite) throws Exception {
+        return files.transfer(file, cancel, progress, overwrite);
     }
 
     @Override
     public void cancelTransfer() {
-        ChannelSftp channel = activeTransfer;
-        if (channel != null) channel.disconnect();
+        files.cancel(null);
     }
 
     @Override
-    public void close() {
+    public void cancelTransfer(AtomicBoolean cancel) {
+        files.cancel(cancel);
+    }
+
+    @Override
+    public synchronized void close() {
         session.disconnect();
     }
 

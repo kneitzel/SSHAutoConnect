@@ -1,0 +1,141 @@
+diff --git a/jeditermfx-app/pom.xml b/jeditermfx-app/pom.xml
+index 2bcbe65..98d94bd 100755
+--- a/jeditermfx-app/pom.xml
++++ b/jeditermfx-app/pom.xml
+@@ -4,7 +4,7 @@
+     <parent>
+         <groupId>com.techsenger.jeditermfx</groupId>
+         <artifactId>jeditermfx</artifactId>
+-        <version>1.1.0</version>
++        <version>1.1.1-SNAPSHOT</version>
+     </parent>
+ 
+     <groupId>com.techsenger.jeditermfx</groupId>
+diff --git a/jeditermfx-core/pom.xml b/jeditermfx-core/pom.xml
+index 01934b7..84d1173 100755
+--- a/jeditermfx-core/pom.xml
++++ b/jeditermfx-core/pom.xml
+@@ -4,7 +4,7 @@
+     <parent>
+         <groupId>com.techsenger.jeditermfx</groupId>
+         <artifactId>jeditermfx</artifactId>
+-        <version>1.1.0</version>
++        <version>1.1.1-SNAPSHOT</version>
+     </parent>
+ 
+     <groupId>com.techsenger.jeditermfx</groupId>
+diff --git a/jeditermfx-core/src/main/java/com/techsenger/jeditermfx/core/TerminalKeyEncoder.java b/jeditermfx-core/src/main/java/com/techsenger/jeditermfx/core/TerminalKeyEncoder.java
+index 80bc03e..2d54b7d 100644
+--- a/jeditermfx-core/src/main/java/com/techsenger/jeditermfx/core/TerminalKeyEncoder.java
++++ b/jeditermfx-core/src/main/java/com/techsenger/jeditermfx/core/TerminalKeyEncoder.java
+@@ -149,11 +149,13 @@ public class TerminalKeyEncoder {
+         int code = modifiersToCode(modifiers);
+         if (code > 0 && bytes.length > 2) {
+             // SS3 needs to become CSI.
+-            if (bytes[0] == ESC && bytes[1] == 'O') bytes[1] = '[';
++            boolean applicationSequence = bytes[0] == ESC && bytes[1] == 'O';
+             // If the control sequence has no parameters, it needs a default parameter.
+             // Either way it also needs a semicolon separator.
+             String prefix = bytes.length == 3 ? "1;" : ";";
+-            return insertCodeAt(bytes, (prefix + code).getBytes(), bytes.length - 1);
++            byte[] result = insertCodeAt(bytes, (prefix + code).getBytes(), bytes.length - 1);
++            if (applicationSequence) result[1] = '[';
++            return result;
+         }
+         return bytes;
+     }
+diff --git a/jeditermfx-core/src/main/java/com/techsenger/jeditermfx/core/emulator/JediEmulator.java b/jeditermfx-core/src/main/java/com/techsenger/jeditermfx/core/emulator/JediEmulator.java
+index 40953df..15c59e1 100644
+--- a/jeditermfx-core/src/main/java/com/techsenger/jeditermfx/core/emulator/JediEmulator.java
++++ b/jeditermfx-core/src/main/java/com/techsenger/jeditermfx/core/emulator/JediEmulator.java
+@@ -32,6 +32,9 @@ import java.util.List;
+ 
+ public class JediEmulator extends DataStreamIteratingEmulator {
+ 
++    /** Secondary device attributes for VT100-family emulation without a firmware version. */
++    private static final byte[] SECONDARY_DEVICE_ATTRIBUTES = {Ascii.ESC, '[', '>', '0', ';', '0', ';', '0', 'c'};
++
+     private static final Logger logger = LoggerFactory.getLogger(JediEmulator.class);
+ 
+     private static int logThrottlerCounter = 0;
+@@ -444,7 +447,7 @@ public class JediEmulator extends DataStreamIteratingEmulator {
+             case 'c': //Send Device Attributes (Primary DA)
+                 if (args.startsWithMoreMark()) { //Send Device Attributes (Secondary DA)
+                     if (args.getArg(0, 0) == 0) { //apply on to VT220 but xterm extends this to VT100
+-                        sendDeviceAttributes();
++                        myTerminal.deviceAttributes(SECONDARY_DEVICE_ATTRIBUTES);
+                         return true;
+                     }
+                     return false;
+diff --git a/jeditermfx-core/src/test/java/com/techsenger/jeditermfx/core/EmulatorTest.java b/jeditermfx-core/src/test/java/com/techsenger/jeditermfx/core/EmulatorTest.java
+index e6bb654..be7b057 100644
+--- a/jeditermfx-core/src/test/java/com/techsenger/jeditermfx/core/EmulatorTest.java
++++ b/jeditermfx-core/src/test/java/com/techsenger/jeditermfx/core/EmulatorTest.java
+@@ -87,6 +87,19 @@ public class EmulatorTest extends EmulatorTestAbstract {
+         assertEquals("\033]11;rgb:1010/0f0f/0e0e\u001B\\", session.getTerminal().getOutputAndClear());
+     }
+ 
++    /**
++     * Checks the two identification replies when a multiplexer sends both requests together.
++     * @throws IOException if the test terminal cannot process the requests
++     */
++    @Test
++    public void testPrimaryAndSecondaryDeviceAttributes() throws IOException {
++        TestSession session = new TestSession(10, 10);
++        session.process(csi("c") + csi(">c"));
++        assertEquals(csi("?6c") + csi(">0;0;0c"), session.getTerminal().getOutputAndClear());
++        session.process(csi("0c") + csi(">0c") + csi(">1c"));
++        assertEquals(csi("?6c") + csi(">0;0;0c"), session.getTerminal().getOutputAndClear());
++    }
++
+     @Test
+     public void testResetToInitialState() throws IOException {
+         TestSession session = new TestSession(20, 4);
+diff --git a/jeditermfx-core/src/test/java/com/techsenger/jeditermfx/core/TerminalKeyEncoderTest.java b/jeditermfx-core/src/test/java/com/techsenger/jeditermfx/core/TerminalKeyEncoderTest.java
+index e439e45..fb586f7 100644
+--- a/jeditermfx-core/src/test/java/com/techsenger/jeditermfx/core/TerminalKeyEncoderTest.java
++++ b/jeditermfx-core/src/test/java/com/techsenger/jeditermfx/core/TerminalKeyEncoderTest.java
+@@ -41,6 +41,17 @@ public class TerminalKeyEncoderTest {
+         assertKeyCode(KeyEvent.VK_F1, InputEvent.CTRL_MASK, prependEsc("[1;5P"));
+     }
+ 
++    /** A modified key must not rewrite the encoder's cached application-mode sequence. */
++    @Test
++    public void controlUpPreservesApplicationArrow() {
++        var encoder = new TerminalKeyEncoder();
++        encoder.arrowKeysApplicationSequences();
++        assertArrayEquals(prependEsc("[1;5A").getBytes(Charsets.UTF_8),
++                encoder.getCode(KeyEvent.VK_UP, InputEvent.CTRL_MASK));
++        assertArrayEquals(prependEsc("OA").getBytes(Charsets.UTF_8),
++                encoder.getCode(KeyEvent.VK_UP, 0));
++    }
++
+     @Test
+     public void controlF11() {
+         assertKeyCode(KeyEvent.VK_F11, InputEvent.CTRL_MASK, prependEsc("[23;5~"));
+diff --git a/jeditermfx-ui/pom.xml b/jeditermfx-ui/pom.xml
+index da0373f..3b9e347 100755
+--- a/jeditermfx-ui/pom.xml
++++ b/jeditermfx-ui/pom.xml
+@@ -4,7 +4,7 @@
+     <parent>
+         <groupId>com.techsenger.jeditermfx</groupId>
+         <artifactId>jeditermfx</artifactId>
+-        <version>1.1.0</version>
++        <version>1.1.1-SNAPSHOT</version>
+     </parent>
+ 
+     <groupId>com.techsenger.jeditermfx</groupId>
+diff --git a/pom.xml b/pom.xml
+index c3a7fcb..c6963e4 100644
+--- a/pom.xml
++++ b/pom.xml
+@@ -9,7 +9,7 @@
+ 
+     <groupId>com.techsenger.jeditermfx</groupId>
+     <artifactId>jeditermfx</artifactId>
+-    <version>1.1.0</version>
++    <version>1.1.1-SNAPSHOT</version>
+     <packaging>pom</packaging>
+     <name>JediTermFX</name>
+     <description>Terminal emulator for JavaFX</description>

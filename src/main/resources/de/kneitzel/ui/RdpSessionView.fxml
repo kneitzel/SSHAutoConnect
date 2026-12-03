@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<?import de.neitzel.fx.rdp.RdpDesktopView?>
+<?import javafx.geometry.Insets?>
+<?import javafx.scene.control.*?>
+<?import javafx.scene.layout.*?>
+
+<fx:root type="BorderPane" xmlns="http://javafx.com/javafx" xmlns:fx="http://javafx.com/fxml/1">
+    <top>
+        <VBox spacing="7">
+            <padding><Insets top="7" right="8" bottom="7" left="8"/></padding>
+            <HBox spacing="8" alignment="CENTER_LEFT">
+                <Button fx:id="fullScreen" text="Full Screen" onAction="#toggleFullScreen"/>
+                <Button fx:id="disconnect" text="Cancel" onAction="#disconnect"/>
+                <Label fx:id="status" wrapText="true"/>
+            </HBox>
+            <FlowPane fx:id="login" hgap="8" vgap="7" rowValignment="BOTTOM">
+                <VBox spacing="3">
+                    <Label text="Windows account"/>
+                    <TextField fx:id="username" accessibleText="Windows account" prefColumnCount="14"/>
+                </VBox>
+                <VBox spacing="3">
+                    <Label text="Domain or computer"/>
+                    <TextField fx:id="domain" accessibleText="Domain or computer" prefColumnCount="14"/>
+                </VBox>
+                <VBox spacing="3">
+                    <Label text="Password"/>
+                    <PasswordField fx:id="password" accessibleText="Password" prefColumnCount="14" onAction="#connect"/>
+                </VBox>
+                <VBox spacing="3">
+                    <Label text="Keyboard layout"/>
+                    <ComboBox fx:id="layout" accessibleText="Keyboard layout"/>
+                </VBox>
+                <Button fx:id="connect" text="Connect to Windows" onAction="#connect"/>
+            </FlowPane>
+        </VBox>
+    </top>
+    <center>
+        <RdpDesktopView fx:id="desktop" accessibleText="Windows desktop"/>
+    </center>
+</fx:root>

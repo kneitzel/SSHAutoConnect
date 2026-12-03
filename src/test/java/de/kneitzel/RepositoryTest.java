@@ -38,6 +38,86 @@ class RepositoryTest {
     }
 
     /**
+     * Upgrades version 1 in memory before the next save, preserving all old identities and settings.
+     *
+     * @throws Exception if the fixture cannot be read or saved
+     */
+    @Test
+    void migratesVersionOneOnlyOnSave() throws Exception {
+        var source = config();
+        var profile = source.getProfiles().getFirst();
+        var target = profile.sshTarget();
+        target.setAutoConnect(true);
+        target.setSaveCredentials(true);
+        target.setEncryptedCredentials(new SecretEnvelope(1, "key", "nonce", "ciphertext"));
+        var mapping = new PortMapping();
+        target.getPortMappings().add(mapping);
+        var command = new NamedCommand();
+        command.setName("Start service");
+        command.setCommand("start");
+        target.getCommands().add(command);
+        var assignment = new CommandAssignment(command.getId(), CommandEvent.BEFORE_FORWARDING_START);
+        mapping.getAssignments().add(assignment);
+        var gson = new com.google.gson.Gson();
+        var v1 = gson.toJsonTree(source).getAsJsonObject();
+        v1.addProperty("schemaVersion", 1);
+        var storedProfile = v1.getAsJsonArray("profiles").get(0).getAsJsonObject();
+        storedProfile.remove("desktopEndpoints");
+        var storedTarget = storedProfile.getAsJsonArray("targets").get(0).getAsJsonObject();
+        storedTarget.remove("x11Display");
+        storedTarget.remove("xauthPath");
+        storedTarget.remove("trustedX11");
+        Path file = temp.resolve("config.json");
+        Files.writeString(file, v1.toString());
+
+        var repository = new ConfigurationRepository(file);
+        var loaded = repository.load();
+        assertEquals(2, loaded.getSchemaVersion());
+        assertEquals(v1.toString(), Files.readString(file));
+        assertEquals(gson.toJsonTree(source), gson.toJsonTree(loaded));
+        repository.save(loaded);
+        assertEquals(gson.toJsonTree(source), gson.toJsonTree(repository.load()));
+        assertTrue(Files.readString(file).contains("\"schemaVersion\": 2"));
+    }
+
+    /**
+     * Persists direct and tunneled endpoints and rejects invalid desktop routes.
+     *
+     * @throws Exception if the fixture cannot be saved or read
+     */
+    @Test
+    void validatesAndPersistsDesktopEndpoints() throws Exception {
+        var settings = config();
+        Profile mixed = settings.getProfiles().getFirst();
+        var vnc = new DesktopEndpoint("vnc", "Lab", DesktopProtocol.VNC, "localhost", 5900,
+                mixed.sshTarget().getId(), null, null, null);
+        mixed.getDesktopEndpoints().add(vnc);
+        var desktop = new Profile();
+        desktop.setName("Desktop only");
+        var rdp = new DesktopEndpoint("rdp", "Office", DesktopProtocol.RDP, "10.0.0.5",
+                3389, null, "office.example.test", "user", "OFFICE");
+        desktop.getDesktopEndpoints().add(rdp);
+        settings.getProfiles().add(desktop);
+        var repository = new ConfigurationRepository(temp.resolve("config.json"));
+        repository.save(settings);
+        AppConfig loaded = repository.load();
+        assertEquals(vnc, loaded.getProfiles().getFirst().getDesktopEndpoints().getFirst());
+        assertEquals(rdp, loaded.getProfiles().getLast().getDesktopEndpoints().getFirst());
+        assertNull(loaded.getProfiles().getLast().sshTarget());
+
+        assertThrows(IllegalArgumentException.class,
+                () -> Configurations.validateDesktopEndpoint(vnc, new SshConfig()));
+        assertThrows(IllegalArgumentException.class,
+                () -> Configurations.validateDesktopEndpoint(new DesktopEndpoint("id", "VNC",
+                        DesktopProtocol.VNC, "localhost", 5900, null, null, null, null), null));
+        assertThrows(IllegalArgumentException.class,
+                () -> Configurations.validateDesktopEndpoint(new DesktopEndpoint("id", "RDP",
+                        DesktopProtocol.RDP, "localhost", 65536, null, "localhost", null, null), null));
+        mixed.getDesktopEndpoints().add(rdp);
+        assertThrows(IllegalArgumentException.class, () -> Configurations.validate(settings));
+    }
+
+    /**
      * Persisting and loading through the repository preserves stable identities.
      *
      * @throws Exception if preparing, reading or updating the test fixture fails
