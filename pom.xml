@@ -331,7 +331,7 @@
                                 <condition property="jpackage.executable" value="${java.home}/bin/jpackage.exe" else="${java.home}/bin/jpackage">
                                     <os family="windows" />
                                 </condition>
-                                <delete dir="${project.build.directory}/dist/image" />
+                                <delete dir="${project.build.directory}/app" />
                                 <exec executable="${jpackage.executable}" failonerror="true">
                                     <arg value="--type" />
                                     <arg value="app-image" />
@@ -354,7 +354,7 @@
                                     <arg value="--icon" />
                                     <arg value="${jpackage.icon}" />
                                     <arg value="--dest" />
-                                    <arg value="${project.build.directory}/dist/image" />
+                                    <arg value="${project.build.directory}/app" />
                                     <arg line="${jpackage.platform.args}" />
                                 </exec>
                             </target>
