@@ -6,7 +6,7 @@
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <junit.version>6.1.3</junit.version>
     <sshj.version>0.41.2</sshj.version>
-    <weirdx.version>1.0.33-SNAPSHOT</weirdx.version>
+    <weirdx.version>2.0.0-SNAPSHOT</weirdx.version>
 
     <compiler.plugin>3.16.0</compiler.plugin>
     <surefire.plugin>3.6.1</surefire.plugin>
