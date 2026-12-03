@@ -17,7 +17,7 @@ final class Build {
     /** Public source for the terminal library fork. */
     private static final String JEDITERM_SOURCE = "https://gitea.neitzel.de/konrad/JediTermFX.git";
     /** JediTermFX fork revision for the 1.1.2-SNAPSHOT dependency. */
-    private static final String JEDITERM_REVISION = "15f1eb212df3a7b2180cd92f6da135b9239015b4";
+    private static final String JEDITERM_REVISION = "c974e1e36da9e1d010e94d4c1dcaa26005bf7e2b";
     /** Path to the app checkout's Maven Wrapper jar. */
     private static final String WRAPPER_JAR = ".mvn/wrapper/maven-wrapper.jar";
     /** Maven's local repository option, shared by all three builds. */
