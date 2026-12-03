@@ -10,6 +10,7 @@ import de.kneitzel.security.Credentials;
 
 import org.junit.jupiter.api.*;
 
+import java.net.InetSocketAddress;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.*;
@@ -24,12 +25,23 @@ class CoordinatorTest {
 
     /** Controlled SSH session that records requested forwarding and command operations. */
     static class Fake implements SshTransport {
+        /** The lifecycle fixture has no forwarding sockets. */
+        @Override
+        public DesktopForward openDesktopForward(String host, int port) throws Exception {
+            throw new UnsupportedOperationException();
+        }
+
+        /** The lifecycle fixture does not open interactive channels. */
+        @Override
+        public SshShell openShell(int columns, int rows) {
+            throw new UnsupportedOperationException();
+        }
 
         /** Creates the Fake fixture. */
         Fake() {}
 
         /** Whether the simulated transport currently reports a live connection. */
-        boolean connected = true;
+        volatile boolean connected = true;
         /** Local ports configured to fail during fake forwarding setup. */
         Set<Integer> failPorts = new HashSet<>();
         /** Ordered transport operations observed by the test. */
@@ -87,6 +99,14 @@ class CoordinatorTest {
                     ? CommandResult.failed("exit failed")
                     : new CommandResult(CommandResult.Outcome.SUCCEEDED, 0, "done");
         }
+
+        @Override
+        public RemoteDirectory listFiles(String path, AtomicBoolean cancel) {
+            return new RemoteDirectory(path == null ? "/" : path, List.of());
+        }
+
+        @Override
+        public void cancelListing(AtomicBoolean cancel) {}
 
         /**
          * Simulates transfer progress and observes the supplied cancellation signal.
@@ -147,6 +167,52 @@ class CoordinatorTest {
      */
     static void await(CompletableFuture<?> future) throws Exception {
         future.get(5, TimeUnit.SECONDS);
+    }
+
+    /**
+     * Cancelling during allocation releases a listener that finishes opening after cancellation.
+     *
+     * @throws Exception if the test cannot observe the forwarding lifecycle
+     */
+    @Test
+    void cancellationReleasesAForwardAllocatedLate() throws Exception {
+        var target = new SshConfig();
+        var opening = new CountDownLatch(1);
+        var finish = new CountDownLatch(1);
+        var closed = new CountDownLatch(1);
+        var transport = new Fake() {
+            /** Opens the listener only after the test has cancelled the attempt. */
+            @Override
+            public DesktopForward openDesktopForward(String host, int port) throws Exception {
+                opening.countDown();
+                if (!finish.await(5, TimeUnit.SECONDS)) throw new TimeoutException();
+                return new DesktopForward() {
+                    @Override
+                    public InetSocketAddress address() {
+                        return new InetSocketAddress("127.0.0.1", 54321);
+                    }
+
+                    @Override
+                    public void close() {
+                        closed.countDown();
+                    }
+                };
+            }
+        };
+        try (var coordinator = new TargetCoordinator(target, (settings, credentials) -> transport, s -> {})) {
+            await(coordinator.connect(Credentials.EMPTY));
+            var endpoint = new DesktopEndpoint("rdp", "Desktop", DesktopProtocol.RDP,
+                    "windows", 3389, target.getId(), "windows", null, null);
+            var future = coordinator.openDesktopForward(endpoint);
+            try {
+                assertTrue(opening.await(3, TimeUnit.SECONDS));
+                assertTrue(future.cancel(false));
+            } finally {
+                finish.countDown();
+            }
+            assertTrue(closed.await(3, TimeUnit.SECONDS));
+            assertTrue(coordinator.connected());
+        }
     }
 
     /**

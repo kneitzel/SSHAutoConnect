@@ -1,27 +1,38 @@
 # SSH Auto Connect
 
 JavaFX desktop manager for independent SSH profiles, local forwarding, named remote
-commands, single-file SFTP transfers and external terminals. NeitzelLib supplies
-FXML Component bindings, native configuration paths and Open/Quit tray lifecycle.
+commands, a dockable SFTP file browser, embedded terminals, X11 forwarding, and RDP and VNC desktops.
+NeitzelLib supplies docking, FXML Component bindings, native configuration paths
+and Open/Quit tray lifecycle.
 
-Use Java 25 and the included Maven 3.9.11 wrapper:
+From a clean checkout, use JDK 25 and Git to verify and package the app:
 
 ```sh
-./mvnw install
-./mvnw javafx:run
+java scripts/Build.java clean verify
 ```
 
-Desktop tests need a display; on Linux use `xvfb-run ./mvnw verify`. The optional
+The build fetches pinned NeitzelLib and JediTermFX commits, applies the
+checked-in terminal fork patch, then installs their snapshots and runs the
+included Maven 3.9.11 wrapper. It uses `.build/maven-repository` by default.
+To use a different local cache, pass `-Dmaven.repo.local=/path/to/cache`.
+After bootstrapping, you can invoke Maven directly with the same cache:
+
+```sh
+./mvnw -Dmaven.repo.local=.build/maven-repository javafx:run
+```
+
+Desktop tests need a display. On Linux use
+`xvfb-run java scripts/Build.java clean verify`. The optional
 native credential-store test creates and removes a synthetic keychain entry:
 
 ```sh
-./mvnw verify -Dssh.native.credentials=true
+java scripts/Build.java verify -Dssh.native.credentials=true
 ```
 
-Ordinary verification reports that one test as skipped. The native test requires
-an accessible OS credential store. Surefire failures fail the build. SSH/SFTP
-integration tests use temporary files and a loopback Apache SSHD server; they do
-not use your SSH targets or credentials.
+Ordinary verification skips the native test, which requires an accessible OS
+credential store. The SSH command timeout test uses POSIX shell commands and
+is skipped on Windows. Surefire failures fail the build. SSH/SFTP integration
+tests use temporary files and a loopback Apache SSHD server with synthetic credentials.
 
 ## Configuration and first run
 
@@ -33,11 +44,21 @@ Configuration is a versioned `config.json` in the native application directory:
 | Windows | `%APPDATA%/SSHAutoConnect`, with the user's roaming-directory fallback |
 | Linux | `$XDG_CONFIG_HOME/SSHAutoConnect` or `~/.config/SSHAutoConnect` |
 
-Create a profile, edit its target, then Connect. Profiles and targets have stable
-IDs; renames preserve identity. The format already contains a target collection,
-while this release exposes exactly one target per profile. Multiple profiles can
-connect concurrently. Forwardings bind to local loopback and connect to the remote
-server's localhost. Auto-connect means startup connection, with no automatic retry.
+Create a profile and use **Enable SSH target** if it needs SSH. The
+**Desktop endpoints** tab stores named RDP and VNC settings. RDP can connect
+directly or through the profile's SSH target and can use a separate Windows
+certificate name. VNC uses the profile's SSH target. A profile containing only
+direct RDP endpoints needs no SSH target. The **X11** tab stores the local
+display, xauth path and trusted forwarding preference for the X11 Terminal.
+
+Version 1 configuration opens in memory with its original profile and target
+IDs, mappings, commands and saved credentials. A successful save writes
+version 2. Renaming a profile, target or endpoint preserves its ID.
+
+Use **Connect** for SSH. Multiple SSH profiles can connect concurrently.
+Configured mappings bind to local loopback and connect to the remote host's
+localhost. Desktop forwarding leases are separate loopback listeners on
+automatically allocated ports. Auto-connect runs at startup with no automatic retry.
 
 If `~/.sshAutoConnect-configs.json` exists and no new configuration exists, review
 its entries before accepting migration. Correct or explicitly exclude each invalid
@@ -103,10 +124,117 @@ for manual Run and cleanup. The Component's presentation model stays fixed; edit
 instances are reused to bound NeitzelLib's model-cache retention by peak editor
 count. Runtime state and plaintext credentials are not part of that draft model.
 
-Transfers have progress, cancellation and overwrite confirmation, one at a time
-per target. Downloads use a temporary file to preserve an existing destination on
-failure. Interrupted uploads may leave partial remote files. External terminals
-remain independent after the application's session disconnects.
+## SFTP file transfers
+
+Connect a profile and open **Files** on the Connection tab. Browse local and
+remote directories with **Up**, **Refresh**, the address fields or a double-click
+on a folder. Drag the Files tab out to float it, or use its context menu to
+return it to the main window.
+
+Select one or more files and drag them between the panes. Local files can also
+be dragged in from the operating system's file manager. Drop on a directory row
+to transfer into that directory, or into the list to use the current directory.
+**Upload selected** and **Download selected** use the current directory in the
+opposite pane. The existing **Upload** and **Download** dialogs use the same
+per-connection queue.
+
+Transfers stage each file beside its destination and ask before replacing a
+regular file. Select a transfer row and use **Cancel batch** to cancel its batch.
+Closing Files cancels its pending directory listing and transfer batches.
+An overwrite prompt remains available when the Files pane moves to another
+window. The result reports any temporary file that could not be removed. If an
+upload's publication is unconfirmed, refresh to check the destination before
+retrying. Remote replacement requires the server's atomic rename extension.
+On volumes without hard links, such as exFAT, the app copies the completed
+staging file into an exclusively opened new file. Local overwrites still
+require atomic replacement. Directory and symbolic-link transfers are outside
+the Files workflow.
+
+## Embedded SSH terminals
+
+Connect a profile, then choose **New terminal** on the Connection tab. Each
+terminal opens its own `xterm-256color` PTY on that profile's SSH connection.
+Drag its tab out to float it, or use **Full Screen** to give it a dedicated
+window. On macOS, each full-screen window uses a native Space. Switch between
+them using the macOS Spaces controls. **Exit Full Screen** returns to the
+floating window. Drag the tab back or choose **Return to main** to redock it.
+Closing a terminal ends its shell. Disconnecting the profile closes its
+embedded terminals.
+
+## X11 forwarding
+
+Select an SSH profile and open **X11 Terminal** on the Connection tab. It starts
+an independent OpenSSH login in a dockable terminal with its own PTY. OpenSSH
+handles host-key verification and interactive authentication. Closing the tab
+ends its OpenSSH session and forwarding. The profile's regular **Connect** and
+**Disconnect** actions control its separate JSch session.
+
+The local machine needs OpenSSH, an X server, and an executable `xauth`. On macOS,
+SSHAutoConnect uses XQuartz via its launchd display socket. The terminal checks
+the profile's **Local display override** first, then the application's
+`DISPLAY`, then the display exported by launchd on macOS. By default it uses
+XQuartz's `/opt/X11/bin/xauth` on macOS or finds `xauth` on the local command
+path. Set **Local xauth executable** to an absolute path to override this.
+The remote `sshd` needs `X11Forwarding yes` and working `xauth`. Run the remote
+X11 application from the X11 Terminal. Its windows open in the local X server.
+
+Forwarding is untrusted by default. **Use trusted X11 forwarding** gives remote
+X11 clients broader access to the local display when explicitly enabled for a
+profile. OpenSSH manages the Xauthority cookies and shows authentication or
+server refusal messages in the terminal. The packaged client was verified on
+Apple Silicon macOS with OpenSSH 10.5p1 and XQuartz 2.8.6 against Debian 13
+OpenSSH 10.0p2.
+
+If the terminal reports a missing display or xauth, start the local X server
+and check the profile's display and executable settings. If OpenSSH reports
+that the server refused X11 forwarding, check the Debian server's
+`X11Forwarding` setting and xauth installation. Windows can run the
+application, while **X11 Terminal** requires a Unix OpenSSH client.
+
+## Windows Remote Desktop
+
+Choose a saved RDP endpoint on the **Connection** tab and click **Open RDP**.
+Enter the Windows credentials in the new tab. Direct endpoints work without an
+SSH target. For a routed endpoint, connect its SSH target first. The RDP
+attempt owns its loopback forward and closes it on cancel, failure or disconnect.
+
+The tab fits the desktop to its available space. Click inside the desktop to
+send keyboard and pointer input. Drag the tab out to float it, or use **Full
+Screen** to give it a dedicated window. On macOS this uses a native Space.
+The same session stays active when exiting full screen or returning the tab to
+the main window.
+
+The client uses the classic bitmap desktop and NLA with NTLMv2. The Windows
+certificate name comes from the endpoint settings, including when TCP goes
+through a loopback listener. A certificate with the wrong name is rejected
+before sign-in. If the certificate name matches but its chain is untrusted,
+compare the displayed SHA-256 fingerprint with a trusted source before
+approving it for that connection. Windows passwords are entered per attempt.
+The packaged macOS client was verified against Windows 11 Pro in WinBoat
+using NLA over SSH. A direct application profile was checked through a
+separate relay to the WinBoat listener.
+
+The build provisions the matching NeitzelLib snapshot for the RDP and docking
+modules.
+
+## VNC over SSH
+
+Connect the profile's SSH target, select a VNC endpoint in the **Connection**
+tab, and click **Open VNC**. Enter the VNC password in the desktop tab.
+Each attempt owns its SSH forward. Cancel, disconnect, SSH loss and tab close
+release the corresponding listener and clear the desktop.
+
+Click inside the desktop to send input. The image scales to fit and the
+pointer follows the scaled image. Drag the tab to float it, or use **Full
+Screen** to enter a dedicated native Space on macOS. **Exit Full Screen**
+returns to the floating window with the same connection.
+
+The app uses XPipe Vernacular 1.21 from Maven Central. For TigerVNC, use
+`VncAuth` on an endpoint reachable through SSH, preferably on the SSH
+server's loopback interface. Vernacular prefers `None` if the server advertises
+it. This release offers Hextile, RRE, CopyRect and Raw for this viewer, with
+desktop-size notifications. VeNCrypt, Tight and ZRLE are unavailable in
+Vernacular 1.21. The packaged app was tested with TigerVNC 1.15.0 over SSH.
 
 ## Tray and distribution
 
@@ -116,22 +244,17 @@ tray or required startup interaction keeps the application accessible. Open/Quit
 are available in the tray, and Quit is also in the JavaFX window. Native macOS Quit
 uses the same unsaved-edit and cleanup path.
 
-Build the self-contained application on the target platform using JDK 25 and
-the included Maven wrapper. App-image generation runs in the normal `package`
-phase, so `mvn package`, `mvn verify` and `mvn install` all build the app without
-selecting a profile:
+Build the self-contained application on the target platform. App-image
+generation runs in Maven's normal `package` phase. The packaging scripts
+provision the snapshots and run Maven `install`.
 
 ```sh
-./mvnw install
-# Equivalent convenience entry point:
 ./scripts/package-app
 ```
 
 On Windows, run from PowerShell in the project directory:
 
 ```powershell
-.\mvnw.cmd install
-# Or:
 .\scripts\package-app.ps1
 ```
 
@@ -144,7 +267,7 @@ This requires no WiX, dpkg-deb, fakeroot or other installer tooling.
 For a JAR-only build, explicitly skip app-image creation:
 
 ```sh
-./mvnw install -Djpackage.skip=true
+java scripts/Build.java install -Djpackage.skip=true
 ```
 
 | Build platform | Launchable application |
@@ -166,7 +289,7 @@ Additional Maven options are forwarded by both wrappers.
 
 Rebuilding refreshes the packaging input and `target/dist/image` output directory,
 so repeated builds work without `clean`. To remove artifacts from older packaging
-configurations, run `./mvnw clean install` (on Windows use `.\mvnw.cmd`).
+configurations, run `java scripts/Build.java clean install`.
 The app retains its explicit macOS bundle identifier `de.kneitzel.SSHAutoConnect`,
 platform icons, version metadata and bundled license. Local macOS app images are
 not Developer ID signed or notarized.
@@ -175,6 +298,8 @@ The shaded executable JAR and Graal native profiles have been retired. Linux
 external terminals use the configured executable (default `xterm`); Windows uses
 `wt.exe`; macOS uses Terminal.
 
-Implementation evidence and remaining platform qualification are recorded in the
-workspace's SSHAutoConnect efforts. Windows/Linux native app-image builds, tray,
-terminal and key-store behavior require validation on those platforms.
+The ordinary Maven images were built and launched on Apple Silicon macOS,
+Debian 13 x86-64, and Windows 11 Pro x86-64. The live SSH, SFTP, X11, RDP and
+VNC interoperability run used the macOS image. The Linux and Windows results
+cover the packaged launchers and Maven tests. The workspace qualification
+report records the test environments and remaining checks.

@@ -65,9 +65,15 @@ public class ConfigurationRepository {
             if (!root.getAsJsonObject().get("schemaVersion").isJsonPrimitive()
                     || !root.getAsJsonObject().getAsJsonPrimitive("schemaVersion").isNumber())
                 throw new IllegalArgumentException("Schema version must be an integer");
-            root.getAsJsonObject().get("schemaVersion").getAsBigDecimal().intValueExact();
+            int version = root.getAsJsonObject().get("schemaVersion").getAsBigDecimal().intValueExact();
+            if (version != 1 && version != AppConfig.VERSION)
+                throw new IllegalArgumentException("Unsupported configuration version");
             checkStoredIds(root);
             AppConfig config = gson.fromJson(root, AppConfig.class);
+            if (version == 1) {
+                Configurations.validateVersionOneProfiles(config);
+                config.setSchemaVersion(AppConfig.VERSION);
+            }
             Configurations.validate(config);
             return config;
         } catch (IOException | RuntimeException e) {
@@ -86,7 +92,7 @@ public class ConfigurationRepository {
         JsonObject object = element.getAsJsonObject();
         for (String key :
                 java.util.List.of(
-                        "profiles", "targets", "portMappings", "commands", "assignments")) {
+                        "profiles", "targets", "desktopEndpoints", "portMappings", "commands", "assignments")) {
             if (!object.has(key)) continue;
             JsonElement children = object.get(key);
             if (!children.isJsonArray())

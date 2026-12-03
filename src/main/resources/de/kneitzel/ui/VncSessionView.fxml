@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<?import de.kneitzel.ui.VncDesktopView?>
+<?import javafx.geometry.Insets?>
+<?import javafx.scene.control.*?>
+<?import javafx.scene.layout.*?>
+
+<fx:root type="BorderPane" xmlns="http://javafx.com/javafx" xmlns:fx="http://javafx.com/fxml/1">
+    <top>
+        <VBox spacing="7">
+            <padding><Insets top="7" right="8" bottom="7" left="8"/></padding>
+            <HBox spacing="8" alignment="CENTER_LEFT">
+                <Button fx:id="fullScreen" text="Full Screen" onAction="#toggleFullScreen"/>
+                <Button fx:id="disconnect" text="Cancel" onAction="#disconnect"/>
+                <Label fx:id="status" wrapText="true"/>
+            </HBox>
+            <HBox fx:id="login" spacing="8" alignment="CENTER_LEFT">
+                <PasswordField fx:id="password" promptText="VNC password" accessibleText="VNC password"
+                               prefColumnCount="18" onAction="#connect"/>
+                <Button text="Connect to VNC" onAction="#connect"/>
+            </HBox>
+        </VBox>
+    </top>
+    <center>
+        <VncDesktopView fx:id="desktop" accessibleText="VNC desktop"/>
+    </center>
+</fx:root>

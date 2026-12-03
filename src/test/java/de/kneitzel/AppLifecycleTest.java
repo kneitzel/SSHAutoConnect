@@ -4,10 +4,14 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import de.kneitzel.config.*;
 import de.kneitzel.model.*;
+import de.kneitzel.runtime.*;
 import de.kneitzel.security.*;
 import de.kneitzel.ui.*;
+import de.neitzel.fx.docking.*;
 import de.neitzel.fx.tray.TraySupport;
 
+import javafx.application.Platform;
+import javafx.event.ActionEvent;
 import javafx.scene.control.*;
 import javafx.scene.image.*;
 import javafx.stage.*;
@@ -15,9 +19,12 @@ import javafx.stage.*;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.net.InetAddress;
+import java.net.ServerSocket;
 import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.*;
 
 /** Exercises profile editing, persistence and tray startup through the real application. */
@@ -63,9 +70,33 @@ class AppLifecycleTest {
      * @throws Exception if the fixture cannot be initialized or the desktop operation fails
      */
     private ConfigurationRepository start(boolean trayOnly) throws Exception {
-        ConfigurationRepository repo = new ConfigurationRepository(temp.resolve("config.json"));
+        return start(trayOnly, (target, credentials) -> new CoordinatorTest.Fake());
+    }
+
+    /**
+     * Starts the application with an injectable transport fixture.
+     *
+     * @param trayOnly whether the fixture requests tray-only startup
+     * @param factory opens the scenario's transport
+     * @return repository used by the running application
+     * @throws Exception if the fixture cannot be initialized
+     */
+    private ConfigurationRepository start(boolean trayOnly, SshTransport.Factory factory) throws Exception {
         AppConfig config = RepositoryTest.config();
         config.setStartInTray(trayOnly);
+        return start(config, factory);
+    }
+
+    /**
+     * Starts the production application with a custom saved profile.
+     *
+     * @param config profile and startup settings for the fixture
+     * @param factory opens the scenario's SSH transport when requested
+     * @return repository used by the running application
+     * @throws Exception if the fixture cannot be initialized
+     */
+    private ConfigurationRepository start(AppConfig config, SshTransport.Factory factory) throws Exception {
+        ConfigurationRepository repo = new ConfigurationRepository(temp.resolve("config.json"));
         repo.save(config);
         TraySupport.Backend backend =
                 (image, label, open, quit) -> CompletableFuture.completedFuture(null);
@@ -76,7 +107,7 @@ class AppLifecycleTest {
                                     repo,
                                     new CredentialProtection(new CredentialProtectionTest.Store()),
                                     temp.resolve("no-legacy"),
-                                    (t, c) -> new CoordinatorTest.Fake(),
+                                    factory,
                                     backend);
                     stage = new Stage();
                     app.start(stage);
@@ -122,10 +153,86 @@ class AppLifecycleTest {
      */
     private static Stage editor() {
         return Window.getWindows().stream()
-                .filter(w -> w instanceof Stage s && "Edit SSH profile".equals(s.getTitle()))
+                .filter(w -> w instanceof Stage s && "Edit profile".equals(s.getTitle()))
                 .map(w -> (Stage) w)
                 .findFirst()
                 .orElseThrow();
+    }
+
+    /**
+     * Loads the production docking shell and opens a session view only once for a given ID.
+     *
+     * @throws Exception if the application fixture cannot start
+     */
+    @Test
+    void applicationOpensLiveContentInTheWorkspace() throws Exception {
+        start(false);
+        Fx.call(() -> {
+            assertInstanceOf(DockPane.class, stage.getScene().lookup("#sessionDock"));
+            DockableId id = new DockableId("test-session");
+            TextArea content = new TextArea("Session state");
+            Dockable session = new Dockable(id, content);
+            session.setTitle("Session");
+            assertInstanceOf(ActionResult.Applied.class, app.openSessionView(id, () -> session));
+            button(stage, "Connection").fire();
+            app.openSessionView(id, () -> fail("An open session should keep its original view"));
+            assertSame(stage.getScene(), content.getScene());
+            assertEquals("Session state", content.getText());
+            return null;
+        });
+    }
+
+    /**
+     * Opens a desktop-only profile and cancels, retries, and closes its real direct TCP session.
+     *
+     * @throws Exception if the fixture cannot be initialized or the RDP connection misses a deadline
+     */
+    @Test
+    @Timeout(20)
+    void directRdpTabCancelsAndRetriesWithoutAnSshTarget() throws Exception {
+        try (var windows = new ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"))) {
+            windows.setSoTimeout(5_000);
+            var config = RepositoryTest.config();
+            var profile = config.getProfiles().getFirst();
+            profile.getTargets().clear();
+            profile.getDesktopEndpoints().add(new DesktopEndpoint(UUID.randomUUID().toString(),
+                    "Windows fixture", DesktopProtocol.RDP, "127.0.0.1", windows.getLocalPort(),
+                    null, "win-fixture.example.test", "tester", "WIN-FIXTURE"));
+            start(config, (target, credentials) -> fail("Direct RDP must not open SSH"));
+            Tab tab = Fx.call(() -> {
+                assertTrue(button(stage, "Connect").isDisabled());
+                assertFalse(button(stage, "Open RDP").isDisabled());
+                button(stage, "Open RDP").fire();
+                return stage.getScene().getRoot().lookupAll(".tab-pane").stream()
+                        .filter(TabPane.class::isInstance).map(TabPane.class::cast)
+                        .flatMap(pane -> pane.getTabs().stream())
+                        .filter(candidate -> candidate.getContent() instanceof RdpSessionView)
+                        .findFirst().orElseThrow();
+            });
+            for (boolean closeTab : List.of(false, true)) {
+                Fx.call(() -> {
+                    var pass = (PasswordField) tab.getContent().lookup("#password");
+                    pass.setText("test fixture only");
+                    button(stage, "Connect to Windows").fire();
+                    assertTrue(pass.getText().isEmpty());
+                    return null;
+                });
+                try (var peer = windows.accept()) {
+                    peer.setSoTimeout(3_000);
+                    assertEquals(3, peer.getInputStream().read(), "RDP TPKT connection request");
+                    Fx.call(() -> {
+                        if (closeTab) tab.getContextMenu().getItems().get(2).fire();
+                        else button(stage, "Cancel").fire();
+                        return null;
+                    });
+                    assertTrue(peer.getInputStream().readAllBytes().length > 0);
+                }
+                if (!closeTab) {
+                    waitUntil(() -> Fx.call(() -> ((Label) tab.getContent().lookup("#status"))
+                            .getText().equals("Connection cancelled.")));
+                }
+            }
+        }
     }
 
     /**
@@ -170,13 +277,440 @@ class AppLifecycleTest {
                                                 .noneMatch(
                                                         w ->
                                                                 w instanceof Stage s
-                                                                        && "Edit SSH profile"
+                                                                        && "Edit profile"
                                                                                 .equals(
                                                                                         s
                                                                                                 .getTitle()))));
         assertEquals(
                 "saved-host",
                 repo.load().getProfiles().getFirst().getTargets().getFirst().getHostname());
+    }
+
+    /**
+     * Opens the production Files Dockable and exercises its bound actions and lifetime.
+     * @throws Exception if a fixture operation misses its deadline
+     */
+    @Test
+    @Timeout(25)
+    void filesDockableFloatsAndSupportsOverwriteCancellationAndReopening() throws Exception {
+        Path source = Files.writeString(temp.resolve("fixture.txt"), "file");
+        List<FileTransfer> requested = new CopyOnWriteArrayList<>();
+        var blockTransfer = new AtomicBoolean();
+        var entered = new CompletableFuture<Void>();
+        var delayedListing = new CompletableFuture<Void>();
+        var releaseListing = new CountDownLatch(1);
+        var listingReleased = new CompletableFuture<Void>();
+        var listingSignal = new java.util.concurrent.atomic.AtomicReference<AtomicBoolean>();
+        var fake = new CoordinatorTest.Fake() {
+            @Override
+            public RemoteDirectory listFiles(String path, AtomicBoolean cancel) {
+                if ("/slow".equals(path)) {
+                    listingSignal.set(cancel);
+                    delayedListing.complete(null);
+                    try {
+                        releaseListing.await(8, TimeUnit.SECONDS);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                    listingReleased.complete(null);
+                    return new RemoteDirectory(path, List.of(new FileEntry("stale", false, true, 0)));
+                }
+                return new RemoteDirectory(path == null ? "/" : path, List.of(
+                        new FileEntry("folder", true, false, 0), new FileEntry("remote.txt", false, true, 4)));
+            }
+
+            @Override
+            public void cancelListing(AtomicBoolean cancel) {
+                if (cancel == listingSignal.get() && cancel.get()) releaseListing.countDown();
+            }
+
+            @Override
+            public boolean transferFile(FileTransfer file, AtomicBoolean cancel, DoubleConsumer progress,
+                                        BooleanSupplier overwrite) throws Exception {
+                requested.add(file);
+                if (blockTransfer.get()) {
+                    entered.complete(null);
+                    while (!cancel.get()) Thread.sleep(5);
+                    throw new CancellationException("Transfer cancelled");
+                }
+                if (file.remote().equals("/folder") || (!file.local().equals(source) && file.upload()))
+                    throw new IllegalArgumentException("Only regular files can be transferred");
+                return overwrite.getAsBoolean();
+            }
+        };
+        start(false, (target, credentials) -> fake);
+        Fx.call(() -> {
+            Platform.runLater(() -> {
+                var dialog = Window.getWindows().stream().filter(w -> w instanceof Stage s
+                        && s.getTitle() != null && s.getTitle().startsWith("Authenticate:"))
+                        .findFirst().orElseThrow();
+                var pane = (DialogPane) dialog.getScene().getRoot();
+                ((Button) pane.lookupButton(ButtonType.OK)).fire();
+            });
+            button(stage, "Connect").fire();
+            return null;
+        });
+        waitUntil(() -> Fx.call(() -> !button(stage, "Files").isDisabled()));
+        Tab tab = Fx.call(() -> {
+            button(stage, "Files").fire();
+            var tabs = (TabPane) stage.getScene().lookup(".tab-pane");
+            Tab files = tabs.getTabs().stream().filter(item -> item.getContent() instanceof FilesView)
+                    .findFirst().orElseThrow();
+            var view = (FilesView) files.getContent();
+            var address = (TextField) view.lookup("#localAddress");
+            address.setText(temp.toString());
+            address.fireEvent(new ActionEvent());
+            return files;
+        });
+        var view = (FilesView) tab.getContent();
+        ListView<?> local = Fx.call(() -> (ListView<?>) view.lookup("#localFiles"));
+        ListView<?> remote = Fx.call(() -> (ListView<?>) view.lookup("#remoteFiles"));
+        waitUntil(() -> Fx.call(() -> local.getItems().stream().anyMatch(
+                item -> ((FileEntry) item).name().equals("fixture.txt")) && remote.getItems().size() == 2));
+        Stage floating = Fx.call(() -> {
+            ContextMenu menu = tab.getContextMenu();
+            menu.getOnShowing().handle(null);
+            menu.getItems().get(3).fire();
+            assertNotSame(stage, view.getScene().getWindow());
+            return (Stage) view.getScene().getWindow();
+        });
+
+        Fx.call(() -> {
+            local.getSelectionModel().select(local.getItems().indexOf(
+                    new FileEntry("fixture.txt", false, true, 4)));
+            assertFalse(button(floating, "Upload selected").isDisabled());
+            button(floating, "Upload selected").fire();
+            return null;
+        });
+        answerOverwrite(ButtonType.NO);
+        ListView<?> transfers = Fx.call(() -> (ListView<?>) view.lookup("#transfers"));
+        waitUntil(() -> Fx.call(() -> transfers.getItems().getFirst().toString().contains("Skipped")));
+        assertEquals(new FileTransfer(true, source, "/fixture.txt"), requested.getFirst());
+
+        Fx.call(() -> {
+            remote.getSelectionModel().select(1);
+            assertFalse(button(floating, "Download selected").isDisabled());
+            button(floating, "Download selected").fire();
+            return null;
+        });
+        waitUntil(() -> Fx.call(() -> overwriteDialog().isPresent()));
+        Fx.call(() -> {
+            ContextMenu menu = tab.getContextMenu();
+            menu.getOnShowing().handle(null);
+            menu.getItems().get(4).fire();
+            assertSame(stage, view.getScene().getWindow());
+            assertFalse(floating.isShowing());
+            return null;
+        });
+        answerOverwrite(ButtonType.YES);
+        waitUntil(() -> Fx.call(() -> transfers.getItems().get(1).toString().contains("Complete")));
+        assertEquals(new FileTransfer(false, temp.resolve("remote.txt"), "/remote.txt"), requested.get(1));
+
+        Stage activeWindow = Fx.call(() -> {
+            ContextMenu menu = tab.getContextMenu();
+            menu.getOnShowing().handle(null);
+            menu.getItems().get(3).fire();
+            return (Stage) view.getScene().getWindow();
+        });
+        Fx.call(() -> {
+            remote.getSelectionModel().clearAndSelect(0);
+            button(activeWindow, "Download selected").fire();
+            return null;
+        });
+        waitUntil(() -> Fx.call(() -> transfers.getItems().getLast().toString()
+                .contains("Only regular files can be transferred")));
+
+        blockTransfer.set(true);
+        Fx.call(() -> {
+            remote.getSelectionModel().clearAndSelect(1);
+            button(activeWindow, "Download selected").fire();
+            return null;
+        });
+        entered.get(5, TimeUnit.SECONDS);
+        Fx.call(() -> {
+            assertFalse(button(activeWindow, "Cancel batch").isDisabled());
+            button(activeWindow, "Cancel batch").fire();
+            return null;
+        });
+        waitUntil(() -> Fx.call(() -> transfers.getItems().getLast().toString().contains("Cancelled")));
+        Fx.call(() -> {
+            var address = (TextField) view.lookup("#remoteAddress");
+            address.setText("/slow");
+            address.fireEvent(new ActionEvent());
+            return null;
+        });
+        delayedListing.get(5, TimeUnit.SECONDS);
+        ListView<?> replacement;
+        try {
+            Fx.call(() -> {
+                tab.getContextMenu().getItems().get(2).fire();
+                return null;
+            });
+            waitUntil(() -> Fx.call(() -> !activeWindow.isShowing()));
+            listingReleased.get(3, TimeUnit.SECONDS);
+            assertTrue(listingSignal.get().get());
+            replacement = Fx.call(() -> {
+                button(stage, "Files").fire();
+                return (ListView<?>) stage.getScene().lookup("#remoteFiles");
+            });
+            assertNotSame(remote, replacement);
+            waitUntil(() -> Fx.call(() -> replacement.getItems().size() == 2));
+        } finally {
+            releaseListing.countDown();
+        }
+        assertEquals(2, Fx.call(() -> replacement.getItems().size()));
+
+        int previousRequests = requested.size();
+        Fx.call(() -> {
+            var address = (TextField) stage.getScene().lookup("#localAddress");
+            address.setText(temp.toString());
+            address.fireEvent(new ActionEvent());
+            replacement.getSelectionModel().clearAndSelect(1);
+            return null;
+        });
+        waitUntil(() -> Fx.call(() -> !button(stage, "Download selected").isDisabled()));
+        Fx.call(() -> {
+            button(stage, "Download selected").fire();
+            return null;
+        });
+        waitUntil(() -> requested.size() > previousRequests);
+        fake.close();
+        waitUntil(() -> Fx.call(() -> {
+            var remoteStatus = (Label) stage.getScene().lookup("#remoteStatus");
+            var replacementTransfers = (ListView<?>) stage.getScene().lookup("#transfers");
+            return remoteStatus.getText().equals("SSH disconnected")
+                    && replacementTransfers.getItems().getLast().toString().contains("Cancelled");
+        }));
+    }
+
+    /**
+     * Answers the next overwrite prompt regardless of the Files view's current docking host.
+     *
+     * @param answer replacement decision
+     * @throws Exception if the prompt did not appear
+     */
+    private static void answerOverwrite(ButtonType answer) throws Exception {
+        waitUntil(() -> Fx.call(() -> overwriteDialog().isPresent()));
+        Fx.call(() -> {
+            Stage dialog = overwriteDialog().orElseThrow();
+            ((Button) ((DialogPane) dialog.getScene().getRoot()).lookupButton(answer)).fire();
+            return null;
+        });
+    }
+
+    /**
+     * Locates the transfer confirmation among the currently visible stages.
+     * @return the active overwrite prompt, if any
+     */
+    private static Optional<Stage> overwriteDialog() {
+        return Window.getWindows().stream().filter(window -> window instanceof Stage candidate
+                && "Overwrite file?".equals(candidate.getTitle())).map(Stage.class::cast).findFirst();
+    }
+
+    /**
+     * Disconnects dependent views and prevents new ones from opening during cleanup.
+     * @throws Exception if the application fixture or SSH transition misses its deadline
+     */
+    @Test
+    @Timeout(20)
+    void disconnectClosesOnlyViewsThatDependOnTheSshTarget() throws Exception {
+        AppConfig config = RepositoryTest.config();
+        Profile profile = config.getProfiles().getFirst();
+        SshConfig target = profile.sshTarget();
+        target.setPrivateKeyPath(temp.toString());
+        target.setAutoConnect(true);
+        var direct = new DesktopEndpoint("direct", "Direct", DesktopProtocol.RDP,
+                "127.0.0.1", 3389, null, "direct.example.test", null, null);
+        var forwarded = new DesktopEndpoint("forwarded-rdp", "Forwarded RDP", DesktopProtocol.RDP,
+                "127.0.0.1", 3389, target.getId(), "forwarded.example.test", null, null);
+        profile.getDesktopEndpoints().addAll(List.of(
+                forwarded,
+                new DesktopEndpoint("forwarded-vnc", "Forwarded VNC", DesktopProtocol.VNC,
+                        "127.0.0.1", 5900, target.getId(), null, null, null),
+                direct));
+        start(config, (settings, credentials) -> new CoordinatorTest.Fake());
+        waitUntil(() -> Fx.call(() -> !button(stage, "Files").isDisabled()));
+        TabPane pane = Fx.call(() -> {
+            button(stage, "Files").fire();
+            button(stage, "Connection").fire();
+            button(stage, "New terminal").fire();
+            button(stage, "Connection").fire();
+            button(stage, "Open RDP").fire();
+            button(stage, "Connection").fire();
+            button(stage, "Open VNC").fire();
+            button(stage, "Connection").fire();
+            var rdp = (ComboBox<?>) stage.getScene().lookup("#rdpEndpoint");
+            rdp.getSelectionModel().select(rdp.getItems().indexOf(direct));
+            button(stage, "Open RDP").fire();
+            button(stage, "Connection").fire();
+            var tabs = (TabPane) stage.getScene().lookup(".tab-pane");
+            assertEquals(6, tabs.getTabs().size());
+            button(stage, "Disconnect").fire();
+            assertTrue(button(stage, "Disconnect").isDisabled());
+            assertTrue(button(stage, "Connect").isDisabled());
+            assertFalse(button(stage, "Open RDP").isDisabled());
+            rdp.getSelectionModel().select(rdp.getItems().indexOf(forwarded));
+            for (String action : List.of("Files", "New terminal", "Open RDP", "Open VNC")) {
+                Button open = button(stage, action);
+                assertTrue(open.isDisabled(), action);
+                open.getOnAction().handle(new ActionEvent());
+            }
+            return tabs;
+        });
+        waitUntil(() -> Fx.call(() -> pane.getTabs().size() == 2));
+        assertTrue(Fx.call(() -> pane.getTabs().stream().anyMatch(tab -> tab.getText().contains("Direct"))));
+        waitUntil(() -> Fx.call(() -> !button(stage, "Open RDP").isDisabled()));
+        Fx.call(() -> {
+            button(stage, "Open RDP").fire();
+            assertEquals(3, pane.getTabs().size());
+            return null;
+        });
+    }
+
+    /**
+     * Uses bound settings forms to save desktop-only and mixed profiles, then cancels an edit.
+     *
+     * @throws Exception if the profile settings cannot be saved or read back
+     */
+    @Test
+    @Timeout(25)
+    void editsDesktopAndX11SettingsThroughTheProfileEditor() throws Exception {
+        ConfigurationRepository repo = start(false);
+        Fx.call(() -> {
+            button(stage, "Edit").fire();
+            var window = editor();
+            showSettings(window, "X11");
+            field(window, "x11Display").setText(":42");
+            field(window, "xauthPath").setText("/opt/X11/bin/xauth");
+            ((CheckBox) window.getScene().lookup("#trustedX11")).setSelected(true);
+            showSettings(window, "Desktop endpoints");
+            changeEndpoint(window, "Add VNC", "Add VNC endpoint", dialog -> {
+                assertEquals("5900", field(dialog, "desktopPort").getText());
+                assertTrue(((CheckBox) dialog.getScene().lookup("#desktopViaSsh")).isSelected());
+                field(dialog, "desktopName").setText("Lab");
+                field(dialog, "desktopHost").setText("localhost");
+            }, ButtonType.OK);
+            button(window, "Save").fire();
+            return null;
+        });
+        waitUntil(AppLifecycleTest::profileEditorClosed);
+        Profile mixed = repo.load().getProfiles().getFirst();
+        assertEquals(mixed.sshTarget().getId(), mixed.getDesktopEndpoints().getFirst().sshTargetId());
+        assertEquals(":42", mixed.sshTarget().getX11Display());
+        assertEquals("/opt/X11/bin/xauth", mixed.sshTarget().getXauthPath());
+        assertTrue(mixed.sshTarget().isTrustedX11());
+        Fx.call(() -> {
+            button(stage, "New profile").fire();
+            var window = editor();
+            field(window, "profileName").setText("Remote desktop");
+            ((CheckBox) window.getScene().getRoot().lookupAll(".check-box").stream()
+                    .filter(n -> n instanceof CheckBox c && c.getText().equals("Enable SSH target"))
+                    .findFirst().orElseThrow()).setSelected(false);
+            changeEndpoint(window, "Add RDP", "Add RDP endpoint", dialog -> {
+                assertEquals("3389", field(dialog, "desktopPort").getText());
+                field(dialog, "desktopName").setText("Windows");
+                field(dialog, "desktopHost").setText("10.0.0.5");
+                field(dialog, "windowsHost").setText("win.example.test");
+                field(dialog, "desktopUsername").setText("alice");
+                field(dialog, "desktopDomain").setText("WIN");
+                field(dialog, "desktopPort").setText("99999");
+                ((Button) ((DialogPane) dialog.getScene().getRoot()).lookupButton(ButtonType.OK)).fire();
+                assertTrue(dialog.isShowing());
+                assertEquals("Port must be 1–65535",
+                        ((Label) dialog.getScene().lookup("#desktopValidation")).getText());
+                field(dialog, "desktopPort").setText("3390");
+            }, ButtonType.OK);
+            button(window, "Save").fire();
+            return null;
+        });
+        waitUntil(AppLifecycleTest::profileEditorClosed);
+        Profile desktop = repo.load().getProfiles().getLast();
+        assertNull(desktop.sshTarget());
+        var saved = desktop.getDesktopEndpoints().getFirst();
+        assertEquals(3390, saved.port());
+        assertEquals("win.example.test", saved.windowsHost());
+        assertEquals("alice", saved.username());
+        waitUntil(() -> Fx.call(() -> button(stage, "Connect").isDisabled()));
+
+        Fx.call(() -> {
+            button(stage, "Edit").fire();
+            var window = editor();
+            var list = (ListView<?>) window.getScene().getRoot().lookup(".list-view");
+            list.getSelectionModel().selectFirst();
+            changeEndpoint(window, "Edit endpoint", "Edit RDP endpoint", dialog -> {
+                assertEquals("win.example.test", field(dialog, "windowsHost").getText());
+                field(dialog, "windowsHost").setText("discarded.example.test");
+            }, ButtonType.CANCEL);
+            button(window, "Cancel").fire();
+            return null;
+        });
+        assertEquals(saved, repo.load().getProfiles().getLast().getDesktopEndpoints().getFirst());
+    }
+
+    /**
+     * Checks whether the editor finished applying the saved configuration.
+     * @return whether the profile editor has closed after saving
+     */
+    private static boolean profileEditorClosed() {
+        return Fx.call(() -> Window.getWindows().stream().noneMatch(
+                w -> w instanceof Stage s && "Edit profile".equals(s.getTitle())));
+    }
+
+    /**
+     * Selects a named settings tab so its controls are visible.
+     *
+     * @param window profile editor
+     * @param title name of the tab to select
+     */
+    private static void showSettings(Stage window, String title) {
+        var tabs = (TabPane) window.getScene().lookup("#settingsTabs");
+        tabs.getSelectionModel().select(tabs.getTabs().stream()
+                .filter(tab -> tab.getText().equals(title)).findFirst().orElseThrow());
+        window.getScene().getRoot().applyCss();
+        window.getScene().getRoot().layout();
+    }
+
+    /**
+     * Drives a modal endpoint dialog through the actual bound fields.
+     *
+     * @param editor profile editor containing the action
+     * @param action visible button that opens the endpoint dialog
+     * @param title title of the expected dialog
+     * @param input function that fills or inspects fields
+     * @param finish dialog button used to close it
+     */
+    private static void changeEndpoint(Stage editor, String action, String title, Consumer<Stage> input,
+                                       ButtonType finish) {
+        var complete = new CompletableFuture<Void>();
+        Platform.runLater(() -> {
+            Stage dialog = null;
+            try {
+                dialog = Window.getWindows().stream()
+                        .filter(w -> w instanceof Stage s && title.equals(s.getTitle()))
+                        .map(Stage.class::cast).findFirst().orElseThrow();
+                input.accept(dialog);
+                var pane = (DialogPane) dialog.getScene().getRoot();
+                ((Button) pane.lookupButton(finish)).fire();
+                complete.complete(null);
+            } catch (Throwable failure) {
+                if (dialog != null) dialog.hide();
+                complete.completeExceptionally(failure);
+            }
+        });
+        button(editor, action).fire();
+        assertTrue(complete.isDone(), "Endpoint dialog must load");
+        complete.join();
+    }
+
+    /**
+     * Looks up a bound text field in a settings window.
+     *
+     * @param window settings window to search
+     * @param id field declared in FXML
+     * @return text field
+     */
+    private static TextField field(Stage window, String id) {
+        return (TextField) window.getScene().lookup("#" + id);
     }
 
     /**

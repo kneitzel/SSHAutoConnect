@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<?import javafx.geometry.Insets?>
+<?import javafx.scene.control.Button?>
+<?import javafx.scene.control.Label?>
+<?import javafx.scene.control.ListView?>
+<?import javafx.scene.control.SplitPane?>
+<?import javafx.scene.control.TextField?>
+<?import javafx.scene.layout.BorderPane?>
+<?import javafx.scene.layout.HBox?>
+<?import javafx.scene.layout.VBox?>
+
+<fx:root type="BorderPane" xmlns="http://javafx.com/javafx" xmlns:fx="http://javafx.com/fxml/1">
+    <padding><Insets top="12" right="12" bottom="12" left="12"/></padding>
+    <center>
+        <SplitPane fx:id="browsers" dividerPositions="0.5">
+            <VBox spacing="6" minWidth="170">
+                <padding><Insets top="8" right="8" bottom="8" left="8"/></padding>
+                <Label text="Local files"/>
+                <HBox spacing="6">
+                    <Button fx:id="localUp" text="Up" onAction="#upLocal" accessibleText="Local parent directory"/>
+                    <TextField fx:id="localAddress" onAction="#openLocal" accessibleText="Local directory" HBox.hgrow="ALWAYS"/>
+                    <Button text="Refresh" onAction="#refreshLocal" accessibleText="Refresh local files"/>
+                </HBox>
+                <ListView fx:id="localFiles" accessibleText="Local files" VBox.vgrow="ALWAYS"/>
+                <Label fx:id="localStatus" wrapText="true"/>
+                <Button fx:id="upload" text="Upload selected" onAction="#uploadSelected"
+                        disable="${!filesState.uploadAvailable}"/>
+            </VBox>
+            <VBox spacing="6" minWidth="170">
+                <padding><Insets top="8" right="8" bottom="8" left="8"/></padding>
+                <Label text="Remote files"/>
+                <HBox spacing="6">
+                    <Button fx:id="remoteUp" text="Up" onAction="#upRemote" accessibleText="Remote parent directory"/>
+                    <TextField fx:id="remoteAddress" onAction="#openRemote" accessibleText="Remote directory" HBox.hgrow="ALWAYS"/>
+                    <Button text="Refresh" onAction="#refreshRemote" accessibleText="Refresh remote files"/>
+                </HBox>
+                <ListView fx:id="remoteFiles" accessibleText="Remote files" VBox.vgrow="ALWAYS"/>
+                <Label fx:id="remoteStatus" wrapText="true"/>
+                <Button fx:id="download" text="Download selected" onAction="#downloadSelected"
+                        disable="${!filesState.downloadAvailable}"/>
+            </VBox>
+        </SplitPane>
+    </center>
+    <bottom>
+        <VBox spacing="6">
+            <padding><Insets top="10"/></padding>
+            <HBox spacing="10" alignment="CENTER_LEFT">
+                <Label text="Transfers"/>
+                <Button text="Cancel batch" onAction="#cancelBatch" disable="${!filesState.cancelAvailable}"/>
+            </HBox>
+            <ListView fx:id="transfers" accessibleText="Transfers" prefHeight="112" minHeight="70"/>
+        </VBox>
+    </bottom>
+</fx:root>

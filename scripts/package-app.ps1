@@ -10,6 +10,7 @@ try {
     if ($SkipTests) { $mavenOptions += '-DskipTests' }
     if ($MavenArguments) { $mavenOptions += $MavenArguments }
     $mavenOptions += 'install'
-    & ./mvnw.cmd @mavenOptions
+    $java = if ($env:JAVA_HOME) { Join-Path $env:JAVA_HOME 'bin/java.exe' } else { 'java' }
+    & $java scripts/Build.java @mavenOptions
     if ($LASTEXITCODE -ne 0) { throw 'Maven application packaging failed' }
 } finally { Pop-Location }

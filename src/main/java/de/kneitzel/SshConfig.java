@@ -35,6 +35,12 @@ public class SshConfig {
     private boolean autoConnect;
     /** Terminal command configured for interactive SSH on supported desktops. */
     private String xtermCommand = "xterm";
+    /** Optional local display override for the X11 terminal. */
+    private String x11Display = "";
+    /** Optional absolute path to the local xauth executable. */
+    private String xauthPath = "";
+    /** Whether this profile explicitly requests trusted X11 forwarding. */
+    private boolean trustedX11;
     /** Initial remote directory for uploads. */
     private String uploadDirectory = "/tmp/";
     /** Local forwarding rules in configured order. */

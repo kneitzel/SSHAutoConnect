@@ -1,0 +1,25 @@
+<?xml version="1.0"?>
+<?import de.neitzel.fx.docking.DockGroupDefinition?>
+<?import de.neitzel.fx.docking.DockLayout?>
+<?import de.neitzel.fx.docking.DockPane?>
+<?import javafx.scene.control.SplitPane?>
+<?import javafx.scene.layout.BorderPane?>
+<?import javafx.scene.layout.StackPane?>
+<BorderPane xmlns:fx="http://javafx.com/fxml/1">
+    <center>
+        <SplitPane dividerPositions="0.27">
+            <items>
+                <StackPane fx:id="profileListHost"/>
+                <DockPane fx:id="sessionDock">
+                    <initialLayout>
+                        <DockLayout>
+                            <center>
+                                <DockGroupDefinition destinationId="sessions"/>
+                            </center>
+                        </DockLayout>
+                    </initialLayout>
+                </DockPane>
+            </items>
+        </SplitPane>
+    </center>
+</BorderPane>

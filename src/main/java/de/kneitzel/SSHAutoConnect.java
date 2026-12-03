@@ -5,10 +5,13 @@ import de.kneitzel.model.*;
 import de.kneitzel.runtime.*;
 import de.kneitzel.security.*;
 import de.kneitzel.ui.*;
+import de.neitzel.fx.docking.*;
 import de.neitzel.fx.tray.TraySupport;
 
 import javafx.application.*;
+import javafx.beans.binding.Bindings;
 import javafx.collections.*;
+import javafx.fxml.FXMLLoader;
 import javafx.geometry.Insets;
 import javafx.scene.Scene;
 import javafx.scene.image.Image;
@@ -16,13 +19,20 @@ import javafx.scene.control.*;
 import javafx.scene.layout.*;
 import javafx.stage.*;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.*;
 
 /** JavaFX application; persisted settings, editor drafts and active sessions are separate. */
 public class SSHAutoConnect extends Application {
+    /** Main docking destination shared by connection and session views. */
+    private static final DockTarget SESSION_AREA = DockTarget.area("sessions");
+    /** Identifies the reusable connection controls in the workspace. */
+    private static final DockableId CONNECTION_VIEW = new DockableId("connection");
     /** Runs blocking configuration, connection and transfer work off the FX thread. */
     private final ExecutorService background = Executors.newVirtualThreadPerTaskExecutor();
     /** Checks established SSH sessions for loss of connectivity. */
@@ -45,9 +55,35 @@ public class SSHAutoConnect extends Application {
     private final Map<String, Credentials> credentials = new HashMap<>();
     /** Owns active connection lifecycles by target identity. */
     private final Map<String, TargetCoordinator> coordinators = new HashMap<>();
+    /** Tracks targets whose dependent views and SSH transport are still closing. */
+    private final ObservableMap<String, CompletableFuture<Void>> disconnectingTargets =
+            FXCollections.observableHashMap();
+    /** Links open terminal Dockables to the SSH target that owns their channels. */
+    private final Map<DockableId, TargetCoordinator> terminalOwners = new HashMap<>();
+    /** Terminal views still available to the docking workspace. */
+    private final Set<SshTerminalView> openTerminals = new HashSet<>();
+    /** Terminal shutdown operations still running after their Dockables close. */
+    private final Set<CompletableFuture<Void>> terminalCleanup = new HashSet<>();
+    /** Desktop views associated with their dockable session IDs. */
+    private final Map<DockableId, DesktopSessionView> desktopViews = new HashMap<>();
+    /** Desktop sessions and forwarding listeners still being closed. */
+    private final Set<CompletableFuture<Void>> desktopCleanup = new HashSet<>();
+    /** Distinguishes multiple open desktop sessions for one profile. */
+    private long desktopNumber;
+    /** Files views remain associated with the connection that opened them. */
+    private final Map<TargetCoordinator, OpenFiles> fileViews = new HashMap<>();
+    /**
+     * Identifies the Files Dockable owned by a connection.
+     *
+     * @param id identity in the docking workspace
+     * @param view browser and transfer history for the connection
+     */
+    private record OpenFiles(DockableId id, FilesView view) {}
+    /** Gives each terminal session a distinct window identity. */
+    private long terminalNumber;
     /** Most recent coordinator snapshots used to render connection details. */
     private final Map<String, TargetCoordinator.Snapshot> states = new HashMap<>();
-    /** Editor components retained by target identity. */
+    /** Editor components retained by profile identity. */
     private final Map<String, SshConfigForm> forms = new HashMap<>();
     // Reuse released editor Components to bound NeitzelLib's global model cache by peak editor
     // count.
@@ -55,14 +91,16 @@ public class SSHAutoConnect extends Application {
     private final Deque<SshConfigForm> freeForms = new ArrayDeque<>();
     /** Window containing the profile list and session controls. */
     private Stage stage;
+    /** Manages session views in the main window and floating windows. */
+    private DockingManager docking;
     /** Window containing the active profile draft. */
     private Stage editor;
     /** Pending action for committing the editor draft. */
     private Runnable editorSave;
     /** Pending action for abandoning the editor draft. */
     private Runnable editorDiscard;
-    /** Component displaying the current target draft. */
-    private SshConfigForm openForm;
+    /** Tests whether the current profile editor contains unsaved changes. */
+    private BooleanSupplier editorDirty;
     /** Manages access to the application while its window is hidden. */
     private TraySupport tray;
     /** Last accepted application configuration. */
@@ -85,10 +123,24 @@ public class SSHAutoConnect extends Application {
     private final TextArea details = new TextArea();
     /** Displays operation results and errors. */
     private final Label status = new Label("Loading configuration…");
+    /** RDP endpoint to open from the selected profile. */
+    private final ComboBox<DesktopEndpoint> rdpEndpoint = new ComboBox<>();
+    /** Opens the chosen Windows endpoint in a Dockable. */
+    private final Button openRdp = new Button("Open RDP");
+    /** VNC endpoint to open from the selected profile. */
+    private final ComboBox<DesktopEndpoint> vncEndpoint = new ComboBox<>();
+    /** Opens the chosen VNC endpoint in a Dockable. */
+    private final Button openVnc = new Button("Open VNC");
     /** Selector for a named command on the current target. */
     private final ComboBox<NamedCommand> command = new ComboBox<>();
     /** Starts the selected target's SSH session. */
     private final Button connect = new Button("Connect");
+    /** Opens a terminal on the selected authenticated SSH connection. */
+    private final Button embeddedTerminal = new Button("New terminal");
+    /** Starts a separate OpenSSH login with X11 forwarding. */
+    private final Button x11Terminal = new Button("X11 Terminal");
+    /** Browses the selected authenticated SSH connection. */
+    private final Button files = new Button("Files");
     /** Requests cleanup and closure of the selected session. */
     private final Button disconnect = new Button("Disconnect");
     /** Resumes incomplete setup operations on a connected target. */
@@ -156,6 +208,8 @@ public class SSHAutoConnect extends Application {
         Platform.setImplicitExit(false);
         command.setPrefWidth(260);
         command.setPromptText("Select a command");
+        configureDesktopControl(rdpEndpoint, openRdp, "rdpEndpoint", "Select a Windows endpoint");
+        configureDesktopControl(vncEndpoint, openVnc, "vncEndpoint", "Select a VNC endpoint");
         stage.setTitle("SSH Auto Connect");
         stage.getIcons().add(new Image(SSHAutoConnect.class.getResource("/icon.png").toExternalForm()));
         details.setEditable(false);
@@ -193,6 +247,9 @@ public class SSHAutoConnect extends Application {
                                     autoConnect();
                                 }));
         connect.setOnAction(e -> connectSelected(false));
+        embeddedTerminal.setOnAction(e -> openSelectedTerminal());
+        x11Terminal.setOnAction(e -> openSelectedX11Terminal());
+        files.setOnAction(e -> openSelectedFiles());
         disconnect.setOnAction(e -> disconnectSelected());
         retry.setOnAction(
                 e -> {
@@ -218,6 +275,12 @@ public class SSHAutoConnect extends Application {
         Button upload = button("Upload", () -> transfer(true)),
                 download = button("Download", () -> transfer(false)),
                 terminal = button("External terminal", this::terminal);
+        var noSshTarget = Bindings.createBooleanBinding(
+                () -> selected() == null || selected().sshTarget() == null,
+                profiles.getSelectionModel().selectedItemProperty());
+        upload.disableProperty().bind(noSshTarget);
+        download.disableProperty().bind(noSshTarget);
+        terminal.disableProperty().bind(noSshTarget);
         Label terminalNote =
                 new Label(
                         "External terminals authenticate independently and remain open after"
@@ -228,20 +291,41 @@ public class SSHAutoConnect extends Application {
                         10,
                         new HBox(6, connect, disconnect, retry),
                         new HBox(6, command, run, cancel),
-                        new HBox(6, upload, download, terminal),
+                        new HBox(6, files, upload, download),
+                        new HBox(6, embeddedTerminal, x11Terminal, terminal),
+                        new HBox(6, rdpEndpoint, openRdp),
+                        new HBox(6, vncEndpoint, openVnc),
                         terminalNote,
                         details);
         VBox.setVgrow(details, Priority.ALWAYS);
         right.setPadding(new Insets(12));
-        SplitPane split = new SplitPane(profiles, right);
-        split.setDividerPositions(.27);
-        BorderPane root = new BorderPane(split);
-        root.setTop(new ToolBar(add, edit, delete, settings, saveReview, quit));
+        FXMLLoader loader = new FXMLLoader(SSHAutoConnect.class.getResource("/de/kneitzel/ui/MainShell.fxml"));
+        BorderPane root;
+        try {
+            root = loader.load();
+        } catch (IOException e) {
+            throw new UncheckedIOException("Could not load the connection workspace", e);
+        }
+        StackPane profileListHost = (StackPane) loader.getNamespace().get("profileListHost");
+        profileListHost.getChildren().add(profiles);
+        DockPane sessionDock = (DockPane) loader.getNamespace().get("sessionDock");
+        Button connection = button("Connection", () -> showConnection(right));
+        root.setTop(new ToolBar(add, edit, delete, settings, connection, saveReview, quit));
         root.setBottom(status);
         BorderPane.setMargin(status, new Insets(8));
         stage.setScene(new Scene(root, 1080, 680));
         root.setDisable(true);
+        // The split pane skin inserts its items into the Scene.
         stage.show();
+        DockingOptions dockingOptions = new DockingOptions();
+        dockingOptions.setMainWindowCloseMode(MainWindowCloseMode.APPLICATION_COORDINATED);
+        dockingOptions.setFallbackTarget(SESSION_AREA);
+        dockingOptions.setFloatingWindowCustomizer(window -> {
+            window.setTitle("SSH Auto Connect");
+            window.getIcons().addAll(stage.getIcons());
+        });
+        docking = DockingManager.attach(stage, sessionDock, dockingOptions);
+        showConnection(right);
         stage.setOnCloseRequest(
                 e -> {
                     e.consume();
@@ -355,6 +439,266 @@ public class SSHAutoConnect extends Application {
     }
 
     /**
+     * Opens a session view or activates the existing Dockable with the same ID.
+     *
+     * @param id identity of the view for the duration of the session
+     * @param factory creates the content and its resource callbacks for a new view
+     * @return docking outcome, including a diagnostic for a rejected open
+     */
+    ActionResult openSessionView(DockableId id, Supplier<? extends Dockable> factory) {
+        return docking.open(id, factory, SESSION_AREA);
+    }
+
+    /** Opens another interactive terminal on the selected authenticated target. */
+    private void openSelectedTerminal() {
+        var target = selectedCoordinator();
+        var profile = selected();
+        if (profile == null || !canOpenSshView(target)) return;
+        openTerminal(profile.getName(), "Terminal", target, target::openShell, "Connected");
+    }
+
+    /** Opens an independent OpenSSH login for X11 forwarding on the selected profile. */
+    private void openSelectedX11Terminal() {
+        Profile profile = selected();
+        if (profile == null || profile.sshTarget() == null || closing) return;
+        SshConfig settings = Configurations.copy(profile.sshTarget(), SshConfig.class);
+        String mode = settings.isTrustedX11() ? "trusted" : "untrusted";
+        openTerminal(profile.getName(), "X11 Terminal", null,
+                (columns, rows) -> CompletableFuture.supplyAsync(() -> {
+                    try {
+                        return X11Terminal.open(settings, columns, rows);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        throw new CompletionException(e);
+                    } catch (IOException e) {
+                        throw new CompletionException(e);
+                    }
+                }, background), "OpenSSH · " + mode + " X11 forwarding requested");
+    }
+
+    /**
+     * Creates a dockable terminal using the given shell factory.
+     *
+     * @param profile profile display name
+     * @param kind terminal type shown in the title
+     * @param target underlying JSch connection to track, or null for an independent client
+     * @param opener starts this terminal's shell
+     * @param readyMessage initial status after the connector attaches
+     */
+    private void openTerminal(String profile, String kind, TargetCoordinator target,
+                              SshTerminalView.ShellOpener opener, String readyMessage) {
+        long number = ++terminalNumber;
+        String title = profile + " — " + kind + " " + number;
+        DockableId id = new DockableId("terminal-" + number);
+        ActionResult result = openSessionView(id, () -> {
+            var view = new SshTerminalView(opener, readyMessage, () ->
+                    SessionFullScreen.toggle(docking, id, title));
+            Dockable dockable = new Dockable(id, view);
+            dockable.setTitle(title);
+            dockable.setFocusTarget(view::focusTarget);
+            dockable.setOnDiscarded(() -> releaseTerminal(view));
+            dockable.setOnClosed(() -> {
+                terminalOwners.remove(id);
+                releaseTerminal(view);
+            });
+            return dockable;
+        });
+        if (result instanceof ActionResult.Applied) {
+            if (target != null) terminalOwners.put(id, target);
+            docking.findDockable(id).ifPresent(dockable -> {
+                var view = (SshTerminalView) dockable.getContent();
+                openTerminals.add(view);
+                Platform.runLater(() -> view.start(title));
+            });
+        } else if (result instanceof ActionResult.Rejected rejected) {
+            status.setText(docking.describeFailure(rejected.failure()));
+        }
+    }
+
+    /**
+     * Releases a view and retains its cleanup future until the shell actually closes.
+     *
+     * @param view terminal whose Dockable is closing
+     */
+    private void releaseTerminal(SshTerminalView view) {
+        openTerminals.remove(view);
+        CompletableFuture<Void> cleanup = view.close();
+        terminalCleanup.add(cleanup);
+        cleanup.whenComplete((unused, failure) ->
+                Platform.runLater(() -> terminalCleanup.remove(cleanup)));
+    }
+
+    /**
+     * Configures a protocol selector and its open action.
+     *
+     * @param selector desktop endpoints for the selected profile
+     * @param open action button for the selector
+     * @param id selector identity in the connection view
+     * @param prompt selector placeholder
+     */
+    private void configureDesktopControl(ComboBox<DesktopEndpoint> selector, Button open,
+                                         String id, String prompt) {
+        selector.setPromptText(prompt);
+        selector.setPrefWidth(260);
+        selector.setId(id);
+        var routeClosing = Bindings.createBooleanBinding(
+                () -> isDesktopRouteClosing(selector.getValue()), selector.valueProperty(),
+                disconnectingTargets);
+        open.disableProperty().bind(
+                selector.valueProperty().isNull().or(selector.disableProperty()).or(routeClosing));
+        open.setOnAction(event -> openSelectedDesktop(selector.getValue()));
+    }
+
+    /**
+     * Opens a desktop session for an endpoint belonging to the selected profile.
+     *
+     * @param endpoint endpoint selected in the connection view
+     */
+    private void openSelectedDesktop(DesktopEndpoint endpoint) {
+        Profile profile = selected();
+        if (profile == null || endpoint == null || !profile.getDesktopEndpoints().contains(endpoint)
+                || closing || recovery || migration || isDesktopRouteClosing(endpoint)) return;
+        long number = ++desktopNumber;
+        var protocol = endpoint.protocol();
+        String title = profile.getName() + " — " + endpoint.name() + " · " + protocol + " " + number;
+        DockableId id = new DockableId(protocol.name().toLowerCase(Locale.ROOT) + "-" + number);
+        ActionResult result = openSessionView(id, () -> {
+            Supplier<TargetCoordinator> route = () -> coordinators.get(endpoint.sshTargetId());
+            Runnable fullScreen = () -> SessionFullScreen.toggle(docking, id, title);
+            DesktopSessionView view = switch (protocol) {
+                case RDP -> new RdpSessionView(endpoint, route, fullScreen, this::trackDesktopCleanup);
+                case VNC -> new VncSessionView(endpoint, route, fullScreen, this::trackDesktopCleanup);
+            };
+            Dockable dockable = new Dockable(id, view);
+            dockable.setTitle(title);
+            dockable.setFocusTarget(view::focusTarget);
+            dockable.setOnDiscarded(view::close);
+            dockable.setOnClosed(() -> {
+                desktopViews.remove(id);
+                view.close();
+            });
+            return dockable;
+        });
+        if (result instanceof ActionResult.Applied)
+            docking.findDockable(id).ifPresent(dockable ->
+                    desktopViews.put(id, (DesktopSessionView) dockable.getContent()));
+        else if (result instanceof ActionResult.Rejected rejected)
+            status.setText(docking.describeFailure(rejected.failure()));
+    }
+
+    /**
+     * Checks whether a saved desktop endpoint depends on an SSH target that is closing.
+     * @param endpoint selected desktop endpoint, or null if nothing is selected
+     * @return whether the endpoint's route is still being disconnected
+     */
+    private boolean isDesktopRouteClosing(DesktopEndpoint endpoint) {
+        return endpoint != null && disconnectingTargets.containsKey(endpoint.sshTargetId());
+    }
+
+    /**
+     * Checks whether an SSH connection can accept new Files or terminal work.
+     * @param target selected SSH target, if available
+     * @return whether the target has a live connection and its views can be opened
+     */
+    private boolean canOpenSshView(TargetCoordinator target) {
+        return target != null && target.connected() && !closing
+                && !disconnectingTargets.containsKey(target.targetId());
+    }
+
+    /**
+     * Tracks desktop cleanup so application quit can wait for owned forwards to close.
+     *
+     * @param cleanup completion of the attempt's cleanup
+     */
+    private void trackDesktopCleanup(CompletableFuture<Void> cleanup) {
+        desktopCleanup.add(cleanup);
+        cleanup.whenComplete((unused, failure) -> Platform.runLater(() -> {
+            desktopCleanup.remove(cleanup);
+            if (failure != null)
+                System.getLogger(SSHAutoConnect.class.getName()).log(System.Logger.Level.WARNING,
+                        "Could not finish desktop session cleanup", failure);
+        }));
+    }
+
+    /**
+     * Updates an endpoint selector while preserving a still-available choice.
+     *
+     * @param profile currently selected profile, or null
+     * @param protocol desktop protocol offered by the selector
+     * @param selector controls for that protocol
+     */
+    private void refreshDesktopEndpoints(Profile profile, DesktopProtocol protocol,
+                                         ComboBox<DesktopEndpoint> selector) {
+        List<DesktopEndpoint> endpoints = profile == null ? List.of()
+                : profile.getDesktopEndpoints().stream()
+                        .filter(endpoint -> endpoint.protocol() == protocol).toList();
+        if (!selector.getItems().equals(endpoints)) {
+            DesktopEndpoint previous = selector.getValue();
+            selector.getItems().setAll(endpoints);
+            if (endpoints.isEmpty()) {
+                selector.getSelectionModel().clearSelection();
+                selector.setValue(null);
+            } else {
+                DesktopEndpoint selected = previous == null ? endpoints.getFirst()
+                        : endpoints.stream().filter(endpoint -> endpoint.id().equals(previous.id()))
+                                .findFirst().orElse(endpoints.getFirst());
+                selector.getSelectionModel().select(selected);
+            }
+        }
+        selector.setDisable(endpoints.isEmpty() || recovery || migration || closing);
+    }
+
+    /** Opens the Files browser on the selected SSH session. */
+    private void openSelectedFiles() {
+        var target = selectedCoordinator();
+        var profile = selected();
+        if (profile == null || !canOpenSshView(target)) return;
+        var id = new DockableId("files-" + profile.sshTarget().getId());
+        var result = openSessionView(id, () -> {
+            var view = new FilesView(target);
+            var dockable = new Dockable(id, view);
+            dockable.setTitle(profile.getName() + " — Files");
+            dockable.setOnDiscarded(view::close);
+            dockable.setOnClosed(() -> {
+                fileViews.remove(target);
+                view.close();
+            });
+            return dockable;
+        });
+        if (result instanceof ActionResult.Applied)
+            docking.findDockable(id).ifPresent(dockable ->
+                    fileViews.put(target, new OpenFiles(id, (FilesView) dockable.getContent())));
+        else if (result instanceof ActionResult.Rejected rejected)
+            status.setText(docking.describeFailure(rejected.failure()));
+    }
+
+    /**
+     * Releases a Files view when its owning connection is retired.
+     *
+     * @param target owning connection
+     */
+    private void closeFilesView(TargetCoordinator target) {
+        OpenFiles open = fileViews.get(target);
+        if (open != null) docking.requestTabClose(open.id());
+    }
+
+    /**
+     * Opens the existing SSH controls without creating a second copy.
+     *
+     * @param controls the connection panel for the selected profile
+     */
+    private void showConnection(VBox controls) {
+        ActionResult result = openSessionView(CONNECTION_VIEW, () -> {
+            Dockable connection = new Dockable(CONNECTION_VIEW, controls);
+            connection.setTitle("Connection");
+            connection.setMainWindowOnly(true);
+            return connection;
+        });
+        if (result instanceof ActionResult.Rejected rejected)
+            status.setText(docking.describeFailure(rejected.failure()));
+    }
+
+    /**
      * Builds a button wired to the supplied action.
      *
      * @param text label displayed on the button
@@ -382,14 +726,16 @@ public class SSHAutoConnect extends Application {
      * @return selected target's coordinator or null if unavailable
      */
     private TargetCoordinator selectedCoordinator() {
-        Profile p = selected();
-        return p == null ? null : coordinators.get(p.getTargets().getFirst().getId());
+        SshConfig target = selected() == null ? null : selected().sshTarget();
+        return target == null ? null : coordinators.get(target.getId());
     }
 
     /** Starts sessions for configured targets that opt into startup connections. */
     private void autoConnect() {
-        for (Profile p : config.getProfiles())
-            if (p.getTargets().getFirst().isAutoConnect()) connect(p.getTargets().getFirst(), true);
+        for (Profile p : config.getProfiles()) {
+            SshConfig target = p.sshTarget();
+            if (target != null && target.isAutoConnect()) connect(target, true);
+        }
     }
 
     /**
@@ -399,7 +745,7 @@ public class SSHAutoConnect extends Application {
      */
     private void connectSelected(boolean automatic) {
         Profile p = selected();
-        if (p != null) connect(p.getTargets().getFirst(), automatic);
+        if (p != null && p.sshTarget() != null) connect(p.sshTarget(), automatic);
     }
 
     /**
@@ -409,13 +755,18 @@ public class SSHAutoConnect extends Application {
      * @param automatic whether startup initiated the connection
      */
     private void connect(SshConfig target, boolean automatic) {
+        if (disconnectingTargets.containsKey(target.getId())) return;
         if (recovery || migration || closing) {
             Fx.error("Resolve configuration recovery or accept migration first");
             return;
         }
         TargetCoordinator old = coordinators.get(target.getId());
         if (old != null && (old.connected() || old.busy())) return;
-        if (old != null) old.close();
+        if (old != null) {
+            closeFilesView(old);
+            old.close();
+        }
+        var owner = new AtomicReference<TargetCoordinator>();
         TargetCoordinator c =
                 new TargetCoordinator(
                         target,
@@ -423,9 +774,12 @@ public class SSHAutoConnect extends Application {
                         snapshot ->
                                 Platform.runLater(
                                         () -> {
-                                            states.put(target.getId(), snapshot);
-                                            refresh();
+                                            if (coordinators.get(target.getId()) == owner.get()) {
+                                                states.put(target.getId(), snapshot);
+                                                refresh();
+                                            }
                                         }));
+        owner.set(c);
         coordinators.put(target.getId(), c);
         obtainCredentials(
                 target,
@@ -531,8 +885,67 @@ public class SSHAutoConnect extends Application {
         TargetCoordinator c = selectedCoordinator();
         if (c != null
                 && (!c.transferring()
-                        || Fx.confirm("Disconnect?", "Cancel the active transfer and disconnect?")))
-            observe(c.disconnect(config.getCleanupTimeoutSeconds()));
+                        || Fx.confirm("Disconnect?", "Cancel pending transfers and disconnect?")))
+            observe(disconnectTarget(c));
+    }
+
+    /**
+     * Releases the target's terminal and desktop sessions and disconnects its transport.
+     *
+     * @param target the SSH target to disconnect
+     * @return completion of the target cleanup
+     */
+    private CompletableFuture<Void> disconnectTarget(TargetCoordinator target) {
+        String targetId = target.targetId();
+        var pending = disconnectingTargets.get(targetId);
+        if (pending != null) return pending;
+        var completion = new CompletableFuture<Void>();
+        disconnectingTargets.put(targetId, completion);
+        List<CompletableFuture<?>> cleanup = new ArrayList<>();
+        var views = terminalOwners.entrySet().stream()
+                .filter(entry -> entry.getValue() == target)
+                .map(Map.Entry::getKey)
+                .toList();
+        for (DockableId id : views) cleanup.add(docking.requestTabClose(id).toCompletableFuture());
+        OpenFiles open = fileViews.get(target);
+        if (open != null) {
+            open.view().disconnected();
+            cleanup.add(docking.requestTabClose(open.id()).toCompletableFuture());
+        }
+        var routedDesktops = desktopViews.entrySet().stream()
+                .filter(entry -> entry.getValue().usesSshTarget(targetId))
+                .map(Map.Entry::getKey)
+                .toList();
+        for (DockableId id : routedDesktops) {
+            cleanup.add(desktopViews.get(id).sshDisconnected(target));
+            cleanup.add(docking.requestTabClose(id).toCompletableFuture());
+        }
+        cleanup.add(target.disconnect(config.getCleanupTimeoutSeconds()));
+        refresh();
+        CompletableFuture.allOf(cleanup.toArray(CompletableFuture[]::new))
+                .whenComplete((unused, failure) -> Platform.runLater(() -> {
+                    disconnectingTargets.remove(targetId);
+                    refresh();
+                    if (failure == null) completion.complete(null);
+                    else completion.completeExceptionally(failure);
+                }));
+        return completion;
+    }
+
+    /**
+     * Releases a removed SSH target after the replacement profile has been saved.
+     *
+     * @param target original target removed by the profile edit
+     */
+    private void retireTarget(SshConfig target) {
+        String id = target.getId();
+        TargetCoordinator coordinator = coordinators.remove(id);
+        states.remove(id);
+        credentials.remove(id);
+        if (coordinator != null) {
+            observe(disconnectTarget(coordinator).whenComplete(
+                    (unused, error) -> Platform.runLater(coordinator::close)));
+        }
     }
 
     /**
@@ -556,19 +969,30 @@ public class SSHAutoConnect extends Application {
     /** Synchronizes displayed actions and details with the current selection and session. */
     private void refresh() {
         Profile p = selected();
+        SshConfig configured = p == null ? null : p.sshTarget();
         TargetCoordinator c = selectedCoordinator();
         boolean connected = c != null && c.connected(), busy = c != null && c.busy();
-        connect.setDisable(p == null || connected || busy || recovery || migration || closing);
-        disconnect.setDisable(c == null || (!connected && !busy) || closing);
-        retry.setDisable(!connected || busy || closing);
-        run.setDisable(!connected || busy || closing);
+        boolean disconnecting = configured != null && disconnectingTargets.containsKey(configured.getId());
+        connect.setDisable(configured == null || connected || busy || disconnecting || recovery || migration || closing);
+        embeddedTerminal.setDisable(!canOpenSshView(c));
+        files.setDisable(embeddedTerminal.isDisabled());
+        x11Terminal.setDisable(configured == null || recovery || migration || closing);
+        refreshDesktopEndpoints(p, DesktopProtocol.RDP, rdpEndpoint);
+        refreshDesktopEndpoints(p, DesktopProtocol.VNC, vncEndpoint);
+        desktopViews.values().forEach(DesktopSessionView::checkRoute);
+        fileViews.forEach((owner, open) -> {
+            if (!owner.connected()) open.view().disconnected();
+        });
+        disconnect.setDisable(c == null || (!connected && !busy) || disconnecting || closing);
+        retry.setDisable(!connected || busy || disconnecting || closing);
+        run.setDisable(!connected || busy || disconnecting || closing);
         cancel.setDisable(!busy || closing);
         List<NamedCommand> commands =
-                p == null
+                configured == null
                         ? List.of()
                         : c != null && connected
                                 ? c.settings().getCommands()
-                                : p.getTargets().getFirst().getCommands();
+                                : configured.getCommands();
         String chosen = command.getValue() == null ? null : command.getValue().getId();
         command.getItems().setAll(commands);
         if (chosen != null)
@@ -579,21 +1003,27 @@ public class SSHAutoConnect extends Application {
         if (command.getValue() == null && !commands.isEmpty())
             command.getSelectionModel().selectFirst();
         if (p == null) {
-            details.setText("Create a profile to configure an SSH target.");
+            details.setText("Create a profile to configure SSH or remote desktops.");
             return;
         }
-        SshConfig t = c != null && c.connected() ? c.settings() : p.getTargets().getFirst();
+        StringBuilder text = new StringBuilder(p.getName()).append("\n");
+        if (!p.getDesktopEndpoints().isEmpty()) {
+            text.append("\nRemote desktops:\n");
+            for (DesktopEndpoint endpoint : p.getDesktopEndpoints()) {
+                text.append(endpoint).append(" — ").append(endpoint.host()).append(":")
+                        .append(endpoint.port())
+                        .append(endpoint.sshTargetId() == null ? " (direct)" : " (via SSH)").append("\n");
+            }
+            text.append("\n");
+        }
+        if (configured == null) {
+            details.setText(text.toString());
+            return;
+        }
+        SshConfig t = c != null && c.connected() ? c.settings() : configured;
         TargetCoordinator.Snapshot s = states.get(t.getId());
-        StringBuilder text =
-                new StringBuilder(
-                        p.getName()
-                                + "\n"
-                                + t.getUsername()
-                                + "@"
-                                + t.getHostname()
-                                + ":"
-                                + t.getPort()
-                                + "\n");
+        text.append(t.getUsername()).append("@").append(t.getHostname())
+                .append(":").append(t.getPort()).append("\n");
         if (s != null) {
             text.append(s.state())
                     .append(s.busy() ? " — working" : "")
@@ -677,7 +1107,11 @@ public class SSHAutoConnect extends Application {
             editor.toFront();
             return;
         }
-        SshConfig target = profile.getTargets().getFirst();
+        SshConfig target = profile.sshTarget();
+        if (target == null) {
+            openEditor(profile, isNew, Credentials.EMPTY);
+            return;
+        }
         // Editing must remain possible without unlocking saved credentials. Blank fields retain
         // ciphertext.
         Consumer<Credentials> open =
@@ -708,18 +1142,33 @@ public class SSHAutoConnect extends Application {
      */
     private void openEditor(Profile profile, boolean isNew, Credentials initial) {
         if (editor != null || closing || saving) return;
-        SshConfig target = profile.getTargets().getFirst();
+        SshConfig previousTarget = profile.sshTarget();
+        SshConfig target = previousTarget == null ? new SshConfig() : previousTarget;
         SshConfigForm form =
                 forms.computeIfAbsent(
-                        target.getId(),
+                        profile.getId(),
                         id -> freeForms.isEmpty() ? SshConfigForm.create() : freeForms.pop());
         form.load(profile.getName(), target, initial);
-        openForm = form;
         Stage window = new Stage();
         editor = window;
         window.initOwner(stage);
         window.initModality(Modality.WINDOW_MODAL);
-        window.setTitle("Edit SSH profile");
+        window.setTitle("Edit profile");
+        CheckBox sshEnabled = new CheckBox("Enable SSH target");
+        sshEnabled.setSelected(previousTarget != null);
+        var endpoints = new DesktopEndpointsForm(
+                profile.getDesktopEndpoints(), target, sshEnabled.selectedProperty());
+        var tabs = form.getSettingsTabs();
+        var sshTabs = List.copyOf(tabs.getTabs());
+        var desktopTab = new Tab("Desktop endpoints", endpoints);
+        tabs.getTabs().add(desktopTab);
+        for (Tab tab : sshTabs) tab.disableProperty().bind(sshEnabled.selectedProperty().not());
+        sshEnabled.selectedProperty().addListener((property, before, enabled) -> {
+            if (!enabled) tabs.getSelectionModel().select(desktopTab);
+        });
+        tabs.getSelectionModel().select(sshEnabled.isSelected() ? sshTabs.getFirst() : desktopTab);
+        editorDirty = () -> sshEnabled.isSelected() != (previousTarget != null)
+                || form.dirty() || !endpoints.values().equals(profile.getDesktopEndpoints());
         Button save = new Button(migration ? "Apply to migration review" : "Save"),
                 discard = new Button("Cancel");
         Label note =
@@ -727,32 +1176,42 @@ public class SSHAutoConnect extends Application {
                         "Changes apply after reconnecting. Blank locked credentials retain their"
                                 + " encrypted values.");
         note.setWrapText(true);
-        editorDiscard =
+        note.visibleProperty().bind(sshEnabled.selectedProperty());
+        note.managedProperty().bind(note.visibleProperty());
+        Runnable releaseEditor =
                 () -> {
                     form.clearSecrets();
                     window.hide();
+                    tabs.getTabs().remove(desktopTab);
+                    for (Tab tab : sshTabs) tab.disableProperty().unbind();
                     editor = null;
-                    openForm = null;
-                    quitAfterSave = false;
+                    editorDirty = null;
                     editorSave = null;
                     editorDiscard = null;
+                };
+        editorDiscard =
+                () -> {
+                    releaseEditor.run();
+                    quitAfterSave = false;
                     if (isNew) {
-                        forms.remove(target.getId());
+                        forms.remove(profile.getId());
                         freeForms.push(form);
                     }
                 };
         editorSave =
                 () -> {
                     try {
-                        SshConfig value = form.value();
-                        Credentials entered = form.credentials();
+                        SshConfig value = sshEnabled.isSelected() ? form.value() : null;
+                        Credentials entered = value == null ? Credentials.EMPTY : form.credentials();
                         AppConfig candidate = Configurations.copy(config, AppConfig.class);
                         Profile edited = Configurations.copy(profile, Profile.class);
                         edited.setName(form.profileName());
-                        edited.setTargets(new ArrayList<>(List.of(value)));
+                        edited.getTargets().clear();
+                        if (value != null) edited.getTargets().add(value);
+                        edited.setDesktopEndpoints(endpoints.values());
                         if (isNew) candidate.getProfiles().add(edited);
                         else candidate.getProfiles().set(index(candidate, profile.getId()), edited);
-                        if (!value.isSaveCredentials()) value.setEncryptedCredentials(null);
+                        if (value != null && !value.isSaveCredentials()) value.setEncryptedCredentials(null);
                         if (migration) {
                             AppConfig entry = new AppConfig();
                             entry.getProfiles().add(edited);
@@ -760,36 +1219,33 @@ public class SSHAutoConnect extends Application {
                         } else Configurations.validate(candidate);
                         Runnable done =
                                 () -> {
-                                    if (!entered.equals(Credentials.EMPTY)
-                                            || value.getEncryptedCredentials() == null)
+                                    if (value != null && (!entered.equals(Credentials.EMPTY)
+                                            || value.getEncryptedCredentials() == null))
                                         credentials.put(value.getId(), entered);
                                     config = candidate;
                                     profiles.setItems(
                                             FXCollections.observableArrayList(
                                                     config.getProfiles()));
                                     profiles.getSelectionModel().select(edited);
-                                    form.markSaved();
-                                    form.clearSecrets();
-                                    window.hide();
-                                    editor = null;
-                                    openForm = null;
-                                    editorSave = null;
-                                    editorDiscard = null;
+                                    releaseEditor.run();
+                                    if (value == null && previousTarget != null) retireTarget(previousTarget);
                                     refresh();
                                     if (quitAfterSave) {
                                         quitAfterSave = false;
                                         shutdown();
                                         return;
                                     }
-                                    TargetCoordinator c = coordinators.get(value.getId());
+                                    TargetCoordinator c = value == null ? null : coordinators.get(value.getId());
                                     if (c != null
                                             && c.connected()
+                                            && (!Configurations.same(previousTarget, value)
+                                                || !entered.equals(initial))
                                             && Fx.confirm(
                                                     "Reconnect?",
                                                     "Saved changes apply after reconnecting."
                                                             + " Reconnect now?"))
                                         observe(
-                                                c.disconnect(config.getCleanupTimeoutSeconds())
+                                                disconnectTarget(c)
                                                         .thenRun(
                                                                 () ->
                                                                         Platform.runLater(
@@ -809,7 +1265,7 @@ public class SSHAutoConnect extends Application {
                         CompletableFuture.runAsync(
                                         () -> {
                                             try {
-                                                if (value.isSaveCredentials()
+                                                if (value != null && value.isSaveCredentials()
                                                         && (changed
                                                                 || value.getEncryptedCredentials()
                                                                         == null)) {
@@ -865,7 +1321,7 @@ public class SSHAutoConnect extends Application {
                 };
         save.setOnAction(e -> editorSave.run());
         discard.setOnAction(e -> editorDiscard.run());
-        VBox body = new VBox(10, form, note, new HBox(8, save, discard));
+        VBox body = new VBox(10, sshEnabled, form, note, new HBox(8, save, discard));
         body.setPadding(new Insets(12));
         VBox.setVgrow(form, Priority.ALWAYS);
         window.setScene(new Scene(body, 680, 630));
@@ -901,7 +1357,7 @@ public class SSHAutoConnect extends Application {
             if (quit) shutdown();
             return;
         }
-        if (!openForm.dirty()) {
+        if (!editorDirty.getAsBoolean()) {
             editorDiscard.run();
             if (quit) shutdown();
             return;
@@ -913,7 +1369,7 @@ public class SSHAutoConnect extends Application {
                         ButtonType.YES,
                         ButtonType.NO,
                         ButtonType.CANCEL);
-        dialog.setHeaderText("Unsaved SSH profile");
+        dialog.setHeaderText("Unsaved profile");
         ButtonType answer = dialog.showAndWait().orElse(ButtonType.CANCEL);
         if (answer == ButtonType.NO) {
             editorDiscard.run();
@@ -939,12 +1395,12 @@ public class SSHAutoConnect extends Application {
                                                 + " is preserved."
                                         : "Delete this profile and disconnect its session?")))
             return;
-        SshConfig target = p.getTargets().getFirst();
-        TargetCoordinator c = coordinators.get(target.getId());
+        SshConfig target = p.sshTarget();
+        TargetCoordinator c = target == null ? null : coordinators.get(target.getId());
         CompletableFuture<Void> stopped =
                 c == null
                         ? CompletableFuture.completedFuture(null)
-                        : c.disconnect(config.getCleanupTimeoutSeconds());
+                        : disconnectTarget(c);
         stopped.whenComplete(
                 (unused, error) ->
                         Platform.runLater(
@@ -961,11 +1417,13 @@ public class SSHAutoConnect extends Application {
                                     Runnable done =
                                             () -> {
                                                 config = candidate;
-                                                credentials.remove(target.getId());
                                                 if (c != null) c.close();
-                                                coordinators.remove(target.getId());
-                                                states.remove(target.getId());
-                                                SshConfigForm form = forms.remove(target.getId());
+                                                if (target != null) {
+                                                    credentials.remove(target.getId());
+                                                    coordinators.remove(target.getId());
+                                                    states.remove(target.getId());
+                                                }
+                                                SshConfigForm form = forms.remove(p.getId());
                                                 if (form != null) {
                                                     form.clearSecrets();
                                                     freeForms.push(form);
@@ -1062,7 +1520,7 @@ public class SSHAutoConnect extends Application {
      */
     private void transfer(boolean upload) {
         TargetCoordinator c = selectedCoordinator();
-        if (c == null || !c.connected()) {
+        if (!canOpenSshView(c)) {
             Fx.error("Connect this target first");
             return;
         }
@@ -1081,53 +1539,57 @@ public class SSHAutoConnect extends Application {
                                 : c.settings().getUploadDirectory());
         remote.setHeaderText("Remote file path");
         Optional<String> path = remote.showAndWait();
-        if (path.isEmpty() || path.get().isBlank()) return;
+        if (path.isEmpty() || path.get().isBlank() || !canOpenSshView(c)) return;
         Stage progressWindow = new Stage();
         progressWindow.initOwner(stage);
         progressWindow.setTitle(upload ? "Uploading" : "Downloading");
         ProgressBar progress = new ProgressBar(0);
         progress.setPrefWidth(360);
-        Label result = new Label("Transferring…");
+        Label result = new Label("Queued");
+        result.setWrapText(true);
+        var prompt = new OverwritePrompt();
         Button cancelTransfer = new Button("Cancel transfer");
-        cancelTransfer.setOnAction(e -> c.cancelTransfer());
         VBox body = new VBox(12, progress, result, cancelTransfer);
         body.setPadding(new Insets(15));
         progressWindow.setScene(new Scene(body));
-        progressWindow.setOnCloseRequest(
-                e -> {
-                    e.consume();
-                    c.cancelTransfer();
-                });
         progressWindow.show();
-        c.transfer(
-                        upload,
-                        file.toPath(),
-                        path.get(),
-                        value -> Platform.runLater(() -> progress.setProgress(value)),
-                        () ->
-                                Fx.confirm(
-                                        "Overwrite file?",
-                                        "Destination already exists. Replace it?"))
-                .whenComplete(
-                        (unused, error) ->
-                                Platform.runLater(
-                                        () -> {
-                                            result.setText(
-                                                    error == null
-                                                            ? "Transfer complete"
-                                                            : Fx.message(error));
-                                            cancelTransfer.setText("Close");
-                                            cancelTransfer.setOnAction(e -> progressWindow.close());
-                                            progressWindow.setOnCloseRequest(null);
-                                        }));
+        var batch = c.transferFiles(List.of(new FileTransfer(upload, file.toPath(), path.get())),
+                update -> Platform.runLater(() -> {
+                    progress.setProgress(update.progress());
+                    result.setText(switch (update.state()) {
+                        case COPYING -> "Transferring…";
+                        case COMPLETE -> "Transfer complete";
+                        case SKIPPED, CANCELLED, UNCONFIRMED, FAILED -> update.detail();
+                    });
+                }),
+                item -> Fx.call(() -> prompt.confirm(
+                        upload ? item.remote() : item.local().toString(),
+                        () -> canOpenSshView(c))));
+        Runnable cancel = () -> {
+            batch.cancel();
+            prompt.dismiss();
+            cancelTransfer.setDisable(true);
+        };
+        cancelTransfer.setOnAction(e -> cancel.run());
+        progressWindow.setOnCloseRequest(e -> {
+            e.consume();
+            cancel.run();
+        });
+        batch.getCompletion().whenComplete((unused, error) -> Platform.runLater(() -> {
+            if (error != null) result.setText(Fx.message(error));
+            cancelTransfer.setText("Close");
+            cancelTransfer.setDisable(false);
+            cancelTransfer.setOnAction(e -> progressWindow.close());
+            progressWindow.setOnCloseRequest(null);
+        }));
     }
 
     /** Launches an interactive terminal for the selected target. */
     private void terminal() {
         Profile p = selected();
-        if (p == null) return;
+        if (p == null || p.sshTarget() == null) return;
         TargetCoordinator c = selectedCoordinator();
-        SshConfig target = c != null && c.connected() ? c.settings() : p.getTargets().getFirst();
+        SshConfig target = c != null && c.connected() ? c.settings() : p.sshTarget();
         observe(
                 CompletableFuture.runAsync(
                         () -> {
@@ -1167,14 +1629,32 @@ public class SSHAutoConnect extends Application {
     private void shutdown() {
         closing = true;
         stage.show();
+        docking.requestManagerClose().whenComplete((result, error) -> Platform.runLater(() -> {
+            if (error != null || !(result instanceof CloseResult.Closed closed)) {
+                closing = false;
+                status.setText(error == null ? "Workspace close cancelled" : Fx.message(error));
+                return;
+            }
+            if (!closed.cleanupFailures().isEmpty())
+                System.getLogger(SSHAutoConnect.class.getName())
+                        .log(System.Logger.Level.WARNING, "One or more session views could not be fully closed");
+            disconnectAndExit();
+        }));
+    }
+
+    /** Finishes target cleanup after the docking manager closes all of its views. */
+    private void disconnectAndExit() {
         stage.getScene().getRoot().setDisable(true);
         status.setText("Disconnecting and cleaning up…");
         if (tray != null) tray.close();
-        CompletableFuture<?>[] tasks =
-                coordinators.values().stream()
-                        .map(c -> c.disconnect(config.getCleanupTimeoutSeconds()))
-                        .toArray(CompletableFuture[]::new);
-        CompletableFuture.allOf(tasks)
+        List<CompletableFuture<Void>> tasks = new ArrayList<>(terminalCleanup);
+        tasks.addAll(desktopCleanup);
+        tasks.addAll(disconnectingTargets.values());
+        for (TargetCoordinator target : coordinators.values()) {
+            if (!disconnectingTargets.containsKey(target.targetId()))
+                tasks.add(target.disconnect(config.getCleanupTimeoutSeconds()));
+        }
+        CompletableFuture.allOf(tasks.toArray(CompletableFuture[]::new))
                 .orTimeout(config.getCleanupTimeoutSeconds() + 2L, TimeUnit.SECONDS)
                 .whenComplete(
                         (unused, error) ->
@@ -1188,6 +1668,8 @@ public class SSHAutoConnect extends Application {
     @Override
     public void stop() {
         if (tray != null) tray.close();
+        List.copyOf(openTerminals).forEach(this::releaseTerminal);
+        List.copyOf(desktopViews.values()).forEach(DesktopSessionView::close);
         coordinators.values().forEach(TargetCoordinator::close);
         credentials.clear();
         forms.values().forEach(SshConfigForm::clearSecrets);

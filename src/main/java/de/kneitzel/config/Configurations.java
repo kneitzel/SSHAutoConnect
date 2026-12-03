@@ -28,6 +28,32 @@ public final class Configurations {
     }
 
     /**
+     * Compares saved and edited SSH settings for a reconnect decision.
+     *
+     * @param before original target settings
+     * @param after validated target settings
+     * @return whether the persisted settings are equivalent
+     */
+    public static boolean same(SshConfig before, SshConfig after) {
+        return GSON.toJsonTree(before).equals(GSON.toJsonTree(after));
+    }
+
+    /**
+     * Checks the profile shape that was required by the original schema.
+     *
+     * @param config source document as read, before changing its version
+     */
+    static void validateVersionOneProfiles(AppConfig config) {
+        require(config.getProfiles() != null, "Profiles missing");
+        for (Profile profile : config.getProfiles()) {
+            require(profile != null && profile.getTargets() != null && profile.getTargets().size() == 1,
+                    "Version 1 requires one SSH target per profile");
+            require(profile.getDesktopEndpoints() != null && profile.getDesktopEndpoints().isEmpty(),
+                    "Desktop endpoints require configuration version 2");
+        }
+    }
+
+    /**
      * Checks schema, stable identities, references and target settings before persistence.
      *
      * @param config configuration document or target settings to use
@@ -46,55 +72,94 @@ public final class Configurations {
             id(ids, p.getId());
             text(p.getName(), "Profile name");
             require(names.add(p.getName().strip()), "Duplicate profile name: " + p.getName());
-            require(
-                    p.getTargets() != null && p.getTargets().size() == 1,
-                    "This version requires one target per profile");
-            SshConfig t = p.getTargets().getFirst();
-            require(t != null, "Null target");
-            id(ids, t.getId());
-            text(t.getName(), "Target name");
-            text(t.getHostname(), "Hostname");
-            text(t.getUsername(), "Username");
-            port(t.getPort());
-            require(
-                    !t.getHostname().startsWith("-") && !t.getUsername().startsWith("-"),
-                    "Host/user must not start with '-' ");
-            require(
-                    t.getCommands() != null
-                            && t.getPortMappings() != null
-                            && t.getAssignments() != null,
-                    "Missing target lists");
-            Set<String> commands = new HashSet<>();
-            Set<String> commandNames = new HashSet<>();
-            for (NamedCommand c : t.getCommands()) {
-                require(c != null, "Null command");
-                id(ids, c.getId());
-                commands.add(c.getId());
-                text(c.getName(), "Command name");
-                text(c.getCommand(), "Command text");
-                require(commandNames.add(c.getName().strip()), "Duplicate command name");
-                require(
-                        c.getTimeoutSeconds() > 0 && c.getTimeoutSeconds() <= 3600,
-                        "Command timeout must be 1–3600 seconds");
+            require(p.getTargets() != null && p.getTargets().size() <= 1,
+                    "A profile can have at most one SSH target");
+            require(p.getDesktopEndpoints() != null, "Desktop endpoints missing");
+            require(!p.getTargets().isEmpty() || !p.getDesktopEndpoints().isEmpty(),
+                    "Add an SSH target or a desktop endpoint");
+            if (!p.getTargets().isEmpty()) validateTarget(ids, p.getTargets().getFirst());
+            Set<String> endpointNames = new HashSet<>();
+            for (DesktopEndpoint endpoint : p.getDesktopEndpoints()) {
+                validateDesktopEndpoint(endpoint, p.sshTarget());
+                id(ids, endpoint.id());
+                require(endpointNames.add(endpoint.name().strip()),
+                        "Duplicate desktop endpoint name: " + endpoint.name());
             }
-            assignments(ids, commands, t.getAssignments(), true);
-            Set<Integer> ports = new HashSet<>();
-            for (PortMapping m : t.getPortMappings()) {
-                require(m != null, "Null mapping");
-                id(ids, m.getId());
-                port(m.getLocalPort());
-                port(m.getRemotePort());
-                require(ports.add(m.getLocalPort()), "Duplicate local forwarding port");
-                assignments(ids, commands, m.getAssignments(), false);
-            }
-            SecretEnvelope e = t.getEncryptedCredentials();
-            if (e != null) {
-                require(t.isSaveCredentials(), "Stored credentials require opt-in");
-                require(e.version() == 1, "Unsupported credential envelope");
-                text(e.keyId(), "Credential key ID");
-                text(e.nonce(), "Credential nonce");
-                text(e.ciphertext(), "Credential ciphertext");
-            }
+        }
+    }
+
+    /**
+     * Validates protocol settings and the optional route against the profile's target.
+     *
+     * @param endpoint endpoint to validate
+     * @param target the owning profile's enabled SSH target, or null
+     */
+    public static void validateDesktopEndpoint(DesktopEndpoint endpoint, SshConfig target) {
+        require(endpoint != null, "Desktop endpoint missing");
+        text(endpoint.name(), "Desktop endpoint name");
+        text(endpoint.host(), "Desktop host");
+        port(endpoint.port());
+        require(endpoint.protocol() != null, "Desktop protocol is required");
+        if (endpoint.sshTargetId() != null)
+            require(target != null && endpoint.sshTargetId().equals(target.getId()),
+                    "Desktop endpoint " + endpoint.name() + " needs this profile's SSH target");
+        if (endpoint.protocol() == DesktopProtocol.RDP)
+            text(endpoint.windowsHost(), "Windows certificate name");
+        else
+            require(endpoint.sshTargetId() != null, "VNC requires an SSH route");
+    }
+
+    /**
+     * Validates an SSH target, its credentials, and its command and forwarding identities.
+     *
+     * @param ids stable identifiers already encountered in the document
+     * @param t SSH target to validate
+     */
+    private static void validateTarget(Set<String> ids, SshConfig t) {
+        require(t != null, "Null target");
+        id(ids, t.getId());
+        text(t.getName(), "Target name");
+        text(t.getHostname(), "Hostname");
+        text(t.getUsername(), "Username");
+        port(t.getPort());
+        require(
+                !t.getHostname().startsWith("-") && !t.getUsername().startsWith("-"),
+                "Host/user must not start with '-' ");
+        require(
+                t.getCommands() != null
+                        && t.getPortMappings() != null
+                        && t.getAssignments() != null,
+                "Missing target lists");
+        Set<String> commands = new HashSet<>();
+        Set<String> commandNames = new HashSet<>();
+        for (NamedCommand c : t.getCommands()) {
+            require(c != null, "Null command");
+            id(ids, c.getId());
+            commands.add(c.getId());
+            text(c.getName(), "Command name");
+            text(c.getCommand(), "Command text");
+            require(commandNames.add(c.getName().strip()), "Duplicate command name");
+            require(
+                    c.getTimeoutSeconds() > 0 && c.getTimeoutSeconds() <= 3600,
+                    "Command timeout must be 1–3600 seconds");
+        }
+        assignments(ids, commands, t.getAssignments(), true);
+        Set<Integer> ports = new HashSet<>();
+        for (PortMapping m : t.getPortMappings()) {
+            require(m != null, "Null mapping");
+            id(ids, m.getId());
+            port(m.getLocalPort());
+            port(m.getRemotePort());
+            require(ports.add(m.getLocalPort()), "Duplicate local forwarding port");
+            assignments(ids, commands, m.getAssignments(), false);
+        }
+        SecretEnvelope e = t.getEncryptedCredentials();
+        if (e != null) {
+            require(t.isSaveCredentials(), "Stored credentials require opt-in");
+            require(e.version() == 1, "Unsupported credential envelope");
+            text(e.keyId(), "Credential key ID");
+            text(e.nonce(), "Credential nonce");
+            text(e.ciphertext(), "Credential ciphertext");
         }
     }
 

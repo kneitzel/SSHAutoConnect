@@ -9,6 +9,7 @@ import de.neitzel.fx.view.*;
 import de.neitzel.injection.ApplicationContext;
 
 import jakarta.inject.Singleton;
+import lombok.Getter;
 
 import javafx.beans.property.*;
 import javafx.fxml.FXML;
@@ -37,6 +38,8 @@ public class SshConfigForm extends VBox implements HasViewModel {
     @FXML private PasswordField password;
     /** Private-key passphrase entry for the current draft. */
     @FXML private PasswordField passphrase;
+    /** Area shared by SSH settings and any profile-level settings tabs. */
+    @FXML @Getter private TabPane settingsTabs;
     /** Ordered local forwardings displayed in the editor. */
     @FXML private ListView<PortMapping> mappings;
     /** Named commands displayed in the editor. */
@@ -115,6 +118,9 @@ public class SshConfigForm extends VBox implements HasViewModel {
         set("username", config.getUsername());
         set("privateKeyPath", config.getPrivateKeyPath());
         set("xtermCommand", config.getXtermCommand());
+        set("x11Display", Objects.toString(config.getX11Display(), ""));
+        set("xauthPath", Objects.toString(config.getXauthPath(), ""));
+        set("trustedX11", config.isTrustedX11());
         set("uploadDirectory", config.getUploadDirectory());
         set("autoConnect", config.isAutoConnect());
         set("saveCredentials", config.isSaveCredentials());
@@ -159,6 +165,9 @@ public class SshConfigForm extends VBox implements HasViewModel {
         result.setUsername(d.getUsername().strip());
         result.setPrivateKeyPath(d.getPrivateKeyPath());
         result.setXtermCommand(d.getXtermCommand());
+        result.setX11Display(d.getX11Display().strip());
+        result.setXauthPath(d.getXauthPath().strip());
+        result.setTrustedX11(d.isTrustedX11());
         result.setUploadDirectory(d.getUploadDirectory());
         result.setAutoConnect(d.isAutoConnect());
         result.setSaveCredentials(d.isSaveCredentials());
