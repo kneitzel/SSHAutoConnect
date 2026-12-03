@@ -1,29 +1,146 @@
+diff --git a/jeditermfx-app/assembly.xml b/jeditermfx-app/assembly.xml
+index 8f0913e..4b9a69b 100644
+--- a/jeditermfx-app/assembly.xml
++++ b/jeditermfx-app/assembly.xml
+@@ -20,9 +20,9 @@
+             <outputDirectory>lib</outputDirectory>
+             <useTransitiveDependencies>false</useTransitiveDependencies>
+             <includes>
+-                <include>com.techsenger.jeditermfx:jeditermfx-core</include>
+-                <include>com.techsenger.jeditermfx:jeditermfx-ui</include>
+-                <include>com.techsenger.jeditermfx:jeditermfx-app</include>
++                <include>${project.groupId}:jeditermfx-core</include>
++                <include>${project.groupId}:jeditermfx-ui</include>
++                <include>${project.groupId}:jeditermfx-app</include>
+                 <include>org.jetbrains:annotations</include>
+                 <include>net.java.dev.jna:jna</include>
+                 <include>net.java.dev.jna:jna-platform</include>
+@@ -39,4 +39,4 @@
+             </includes>
+         </dependencySet>
+     </dependencySets>
+-</assembly>
+\ No newline at end of file
++</assembly>
 diff --git a/jeditermfx-app/pom.xml b/jeditermfx-app/pom.xml
-index 2bcbe65..98d94bd 100755
+index 2bcbe65..89f0cc1 100755
 --- a/jeditermfx-app/pom.xml
 +++ b/jeditermfx-app/pom.xml
-@@ -4,7 +4,7 @@
+@@ -2,12 +2,11 @@
+          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+     <modelVersion>4.0.0</modelVersion>
      <parent>
-         <groupId>com.techsenger.jeditermfx</groupId>
+-        <groupId>com.techsenger.jeditermfx</groupId>
++        <groupId>de.neitzel.jediterm</groupId>
          <artifactId>jeditermfx</artifactId>
 -        <version>1.1.0</version>
-+        <version>1.1.1-SNAPSHOT</version>
++        <version>1.1.2-SNAPSHOT</version>
      </parent>
  
-     <groupId>com.techsenger.jeditermfx</groupId>
+-    <groupId>com.techsenger.jeditermfx</groupId>
+     <artifactId>jeditermfx-app</artifactId>
+     <packaging>jar</packaging>
+     <name>JediTermFX - App</name>
+@@ -15,25 +14,32 @@
+ 
+     <properties>
+         <javafx.classifier>linux</javafx.classifier>
+-        <assembly.plugin.skip>false</assembly.plugin.skip>
++        <maven.deploy.skip>true</maven.deploy.skip>
+     </properties>
+ 
+     <profiles>
+         <profile>
+-            <id>release</id>
++            <id>mac-x86</id>
++            <activation>
++                <os>
++                    <family>mac</family>
++                    <arch>x86_64</arch>
++                </os>
++            </activation>
+             <properties>
+-                <assembly.plugin.skip>true</assembly.plugin.skip>
++                <javafx.classifier>mac</javafx.classifier>
+             </properties>
+         </profile>
+         <profile>
+-            <id>mac</id>
++            <id>mac-aarch64</id>
+             <activation>
+                 <os>
+                     <family>mac</family>
++                    <arch>aarch64</arch>
+                 </os>
+             </activation>
+             <properties>
+-                <javafx.classifier>mac</javafx.classifier>
++                <javafx.classifier>mac-aarch64</javafx.classifier>
+             </properties>
+         </profile>
+         <profile>
+@@ -51,11 +57,11 @@
+ 
+     <dependencies>
+         <dependency>
+-            <groupId>com.techsenger.jeditermfx</groupId>
++            <groupId>${project.groupId}</groupId>
+             <artifactId>jeditermfx-core</artifactId>
+         </dependency>
+         <dependency>
+-            <groupId>com.techsenger.jeditermfx</groupId>
++            <groupId>${project.groupId}</groupId>
+             <artifactId>jeditermfx-ui</artifactId>
+         </dependency>
+         <dependency>
+@@ -116,10 +122,6 @@
+             <groupId>org.apache.logging.log4j</groupId>
+             <artifactId>log4j-api</artifactId>
+         </dependency>
+-        <dependency>
+-            <groupId>org.junit.jupiter</groupId>
+-            <artifactId>junit-jupiter-api</artifactId>
+-        </dependency>
+     </dependencies>
+ 
+     <build>
+@@ -131,9 +133,6 @@
+                 <version>${javafx.plugin.version}</version>
+                 <configuration>
+                     <mainClass>com.techsenger.jeditermfx.app.JediTermFxMain</mainClass>
+-                    <options>
+-                        <option>-Xrunjdwp:transport=dt_socket,address=7700,server=y,suspend=n</option>
+-                    </options>
+                 </configuration>
+             </plugin>
+             <plugin>
+@@ -147,7 +146,6 @@
+                     <finalName>jeditermfx-app-${project.version}</finalName>
+                     <outputDirectory>target</outputDirectory>
+                     <appendAssemblyId>false</appendAssemblyId>
+-                    <skipAssembly>${assembly.plugin.skip}</skipAssembly>
+                 </configuration>
+                 <executions>
+                     <execution>
 diff --git a/jeditermfx-core/pom.xml b/jeditermfx-core/pom.xml
-index 01934b7..84d1173 100755
+index 01934b7..f12f96e 100755
 --- a/jeditermfx-core/pom.xml
 +++ b/jeditermfx-core/pom.xml
-@@ -4,7 +4,7 @@
+@@ -2,12 +2,11 @@
+          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+     <modelVersion>4.0.0</modelVersion>
      <parent>
-         <groupId>com.techsenger.jeditermfx</groupId>
+-        <groupId>com.techsenger.jeditermfx</groupId>
++        <groupId>de.neitzel.jediterm</groupId>
          <artifactId>jeditermfx</artifactId>
 -        <version>1.1.0</version>
-+        <version>1.1.1-SNAPSHOT</version>
++        <version>1.1.2-SNAPSHOT</version>
      </parent>
  
-     <groupId>com.techsenger.jeditermfx</groupId>
+-    <groupId>com.techsenger.jeditermfx</groupId>
+     <artifactId>jeditermfx-core</artifactId>
+     <packaging>jar</packaging>
+     <name>JediTermFX - Core</name>
 diff --git a/jeditermfx-core/src/main/java/com/techsenger/jeditermfx/core/TerminalKeyEncoder.java b/jeditermfx-core/src/main/java/com/techsenger/jeditermfx/core/TerminalKeyEncoder.java
 index 80bc03e..2d54b7d 100644
 --- a/jeditermfx-core/src/main/java/com/techsenger/jeditermfx/core/TerminalKeyEncoder.java
@@ -114,28 +231,200 @@ index e439e45..fb586f7 100644
      public void controlF11() {
          assertKeyCode(KeyEvent.VK_F11, InputEvent.CTRL_MASK, prependEsc("[23;5~"));
 diff --git a/jeditermfx-ui/pom.xml b/jeditermfx-ui/pom.xml
-index da0373f..3b9e347 100755
+index da0373f..5333185 100755
 --- a/jeditermfx-ui/pom.xml
 +++ b/jeditermfx-ui/pom.xml
-@@ -4,7 +4,7 @@
+@@ -2,12 +2,11 @@
+          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+     <modelVersion>4.0.0</modelVersion>
      <parent>
-         <groupId>com.techsenger.jeditermfx</groupId>
+-        <groupId>com.techsenger.jeditermfx</groupId>
++        <groupId>de.neitzel.jediterm</groupId>
          <artifactId>jeditermfx</artifactId>
 -        <version>1.1.0</version>
-+        <version>1.1.1-SNAPSHOT</version>
++        <version>1.1.2-SNAPSHOT</version>
      </parent>
  
-     <groupId>com.techsenger.jeditermfx</groupId>
+-    <groupId>com.techsenger.jeditermfx</groupId>
+     <artifactId>jeditermfx-ui</artifactId>
+     <packaging>jar</packaging>
+     <name>JediTermFX - UI</name>
+@@ -15,7 +14,7 @@
+ 
+     <dependencies>
+         <dependency>
+-            <groupId>com.techsenger.jeditermfx</groupId>
++            <groupId>${project.groupId}</groupId>
+             <artifactId>jeditermfx-core</artifactId>
+         </dependency>
+         <dependency>
 diff --git a/pom.xml b/pom.xml
-index c3a7fcb..c6963e4 100644
+index c3a7fcb..f915af0 100644
 --- a/pom.xml
 +++ b/pom.xml
-@@ -9,7 +9,7 @@
- 
-     <groupId>com.techsenger.jeditermfx</groupId>
+@@ -1,15 +1,9 @@
+ <?xml version="1.0" encoding="UTF-8"?>
+ <project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+     <modelVersion>4.0.0</modelVersion>
+-    <parent>
+-        <groupId>com.techsenger.maven-root</groupId>
+-        <artifactId>maven-root</artifactId>
+-        <version>1.4.0</version>
+-    </parent>
+-
+-    <groupId>com.techsenger.jeditermfx</groupId>
++    <groupId>de.neitzel.jediterm</groupId>
      <artifactId>jeditermfx</artifactId>
 -    <version>1.1.0</version>
-+    <version>1.1.1-SNAPSHOT</version>
++    <version>1.1.2-SNAPSHOT</version>
      <packaging>pom</packaging>
      <name>JediTermFX</name>
      <description>Terminal emulator for JavaFX</description>
+@@ -25,25 +19,12 @@
+         </license>
+     </licenses>
+ 
+-    <url>https://github.com/techsenger/jeditermfx</url>
+-
+-    <scm>
+-        <connection>scm:git:https://github.com/techsenger/jeditermfx.git</connection>
+-        <developerConnection>scm:git:https://github.com/techsenger/jeditermfx.git</developerConnection>
+-        <url>https://github.com/techsenger/jeditermfx</url>
+-    </scm>
+-
+-    <issueManagement>
+-        <system>GitHub</system>
+-        <url>https://github.com/techsenger/jeditermfx/issues</url>
+-    </issueManagement>
+-
+-    <developers>
+-        <developer>
+-            <id>pcastornii</id>
+-            <name>Pavel Castornii</name>
+-        </developer>
+-    </developers>
++    <distributionManagement>
++        <repository>
++            <id>gitea</id>
++            <url>https://gitea.neitzel.de/api/packages/konrad/maven</url>
++        </repository>
++    </distributionManagement>
+ 
+     <repositories>
+         <repository>
+@@ -53,35 +34,38 @@
+     </repositories>
+ 
+     <properties>
+-        <checkstyle.plugin.skip>true</checkstyle.plugin.skip>
++        <maven.compiler.release>11</maven.compiler.release>
++        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
++
+         <!-- dependencies -->
++        <annotations.version>24.0.1</annotations.version>
++        <javafx.version>19.0.2.1</javafx.version>
+         <jna.version>5.13.0</jna.version>
+-        <purejavacomm.version>0.0.11.1</purejavacomm.version>
++        <junit.jupiter.version>5.10.2</junit.jupiter.version>
+         <kotlin.version>1.9.22</kotlin.version>
+-        <annotations.version>24.0.1</annotations.version>
++        <log4j.version>2.21.1</log4j.version>
+         <pty4j.version>0.12.25</pty4j.version>
+-        <javafx.version>19.0.2.1</javafx.version>
+-        <publishing.plugin.exclusions>jeditermfx-app</publishing.plugin.exclusions>
++        <purejavacomm.version>0.0.11.1</purejavacomm.version>
++        <slf4j.version>2.0.9</slf4j.version>
++
++        <!-- plugins -->
++        <assembly.plugin.version>3.7.1</assembly.plugin.version>
++        <compiler.plugin.version>3.10.1</compiler.plugin.version>
++        <deploy.plugin.version>3.2.0</deploy.plugin.version>
++        <javafx.plugin.version>0.0.8</javafx.plugin.version>
++        <surefire.plugin.version>3.2.3</surefire.plugin.version>
+     </properties>
+ 
+     <dependencyManagement>
+         <dependencies>
+-            <dependency>
+-                <groupId>com.techsenger.osp-bom</groupId>
+-                <artifactId>osp-bom</artifactId>
+-                <version>1.4.0</version>
+-                <scope>import</scope>
+-                <type>pom</type>
+-            </dependency>
+-
+             <!--### JediTermFX ###-->
+             <dependency>
+-                <groupId>com.techsenger.jeditermfx</groupId>
++                <groupId>${project.groupId}</groupId>
+                 <artifactId>jeditermfx-core</artifactId>
+                 <version>${project.version}</version>
+             </dependency>
+             <dependency>
+-                <groupId>com.techsenger.jeditermfx</groupId>
++                <groupId>${project.groupId}</groupId>
+                 <artifactId>jeditermfx-ui</artifactId>
+                 <version>${project.version}</version>
+             </dependency>
+@@ -142,9 +126,61 @@
+                 <version>${jna.version}</version>
+                 <scope>runtime</scope>
+             </dependency>
++
++            <!--### Logging ###-->
++            <dependency>
++                <groupId>org.slf4j</groupId>
++                <artifactId>slf4j-api</artifactId>
++                <version>${slf4j.version}</version>
++            </dependency>
++            <dependency>
++                <groupId>org.apache.logging.log4j</groupId>
++                <artifactId>log4j-api</artifactId>
++                <version>${log4j.version}</version>
++            </dependency>
++            <dependency>
++                <groupId>org.apache.logging.log4j</groupId>
++                <artifactId>log4j-core</artifactId>
++                <version>${log4j.version}</version>
++            </dependency>
++            <dependency>
++                <groupId>org.apache.logging.log4j</groupId>
++                <artifactId>log4j-slf4j2-impl</artifactId>
++                <version>${log4j.version}</version>
++            </dependency>
++
++            <dependency>
++                <groupId>org.junit.jupiter</groupId>
++                <artifactId>junit-jupiter-api</artifactId>
++                <version>${junit.jupiter.version}</version>
++                <scope>test</scope>
++            </dependency>
+         </dependencies>
+     </dependencyManagement>
+ 
++    <build>
++        <plugins>
++            <plugin>
++                <groupId>org.apache.maven.plugins</groupId>
++                <artifactId>maven-compiler-plugin</artifactId>
++                <version>${compiler.plugin.version}</version>
++            </plugin>
++            <plugin>
++                <groupId>org.apache.maven.plugins</groupId>
++                <artifactId>maven-deploy-plugin</artifactId>
++                <version>${deploy.plugin.version}</version>
++                <configuration>
++                    <deployAtEnd>true</deployAtEnd>
++                </configuration>
++            </plugin>
++            <plugin>
++                <groupId>org.apache.maven.plugins</groupId>
++                <artifactId>maven-surefire-plugin</artifactId>
++                <version>${surefire.plugin.version}</version>
++            </plugin>
++        </plugins>
++    </build>
++
+     <modules>
+         <module>jeditermfx-core</module>
+         <module>jeditermfx-ui</module>
