@@ -34,3 +34,11 @@ Over SSH, Rootless main and dialog windows received native mouse and key
 events, resized in both directions, and closed independently. The untrusted
 OpenSSH system path through XQuartz 2.8.6 passed native `xmessage` clicks and
 keyboard input in `xterm`.
+
+The final Windows 11 x64 app image passed 59 app tests with 6 skipped.
+With no external X server, automatic mode started the bundled WeirdX helper
+on demand. A remote Xlib client received focus, mouse, keyboard, resize, and
+close events for its separate Rootless main and dialog windows. `xmessage`
+returned `Accept` with exit code 37, `xterm` received `win42` followed by
+Enter, and `xclock` rendered and exited after its native window closed.
+Closing the X11 tab stopped the helper while the app remained open.
