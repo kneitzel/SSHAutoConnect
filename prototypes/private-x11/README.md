@@ -119,9 +119,14 @@ the child's executable path in the image, the xmessage button label and exit
 status, xterm's received text, and xclock's pixels before and after a resize.
 After opening a second profile, it records resident memory and verifies both
 helpers have no listening TCP socket. Closing the first tab reaps its child.
-A subsequent command in the other tab reaches the original display ID.
+The driver waits for the selected terminal to acknowledge input by reporting
+its remote shell PID. After closing the first tab, the second keeps that PID
+and its original WeirdX process and display ID. The driver starts a fresh
+Xlib display probe and a new xmessage in the remaining tab, clicks Accept in
+the native window, and checks that the shell still executes `id -un` afterwards.
 The second profile uses the restricted integrated backend and checks root
 image access and SECURITY discovery through the launched application. It also
 starts the Xlib main window and dialog in rootless mode and closes them
 independently through their native stages.
 Screenshots and measurements are written to `target/package-qualification/`.
+On a UI failure the driver also captures the main window when it is available.

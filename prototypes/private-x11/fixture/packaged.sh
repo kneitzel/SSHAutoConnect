@@ -6,7 +6,12 @@ artifacts=$(realpath -m "$2")
 mkdir -p "$artifacts"
 home=$(mktemp -d)
 app_pid=
+main=
 cleanup() {
+  local result=$?
+  if (( result != 0 )) && [[ -n $app_pid && -n $main ]]; then
+    timeout 3 import -window "$main" "$artifacts/failure.png" 2>/dev/null || true
+  fi
   if [[ -n $app_pid ]]; then kill "$app_pid" 2>/dev/null || true; wait "$app_pid" 2>/dev/null || true; fi
   rm -r "$home"
 }
@@ -31,18 +36,58 @@ wait_for() {
   printf 'Timed out waiting for %s\n' "$*" >&2
   return 1
 }
-main_window() { xdotool search --onlyvisible --pid "$app_pid" --name '^SSH Auto Connect$'; }
-helper_window() { xdotool search --onlyvisible --pid "$1" --name '^WeirdX private display$'; }
+main_window() { xdotool search --all --onlyvisible --pid "$app_pid" --name '^SSH Auto Connect$'; }
+helper_window() { xdotool search --all --onlyvisible --pid "$1" --name '^WeirdX private display$'; }
 helpers() { ps -o pid= -o comm= --ppid "$app_pid" | awk '$2=="WeirdXHelper"{print $1}'; }
 helper_count() { [[ $(helpers | wc -l) -eq $1 ]]; }
-click() { xdotool windowraise "$1" windowfocus "$1" mousemove --window "$1" "$2" "$3" click 1; }
-enter() { xdotool windowfocus "$main" type --clearmodifiers "$1"; xdotool key Return; }
+click() {
+  timeout 3 xdotool windowraise "$1" windowfocus --sync "$1"
+  timeout 3 xdotool mousemove --window "$1" "$2" "$3" sleep .06 mousedown 1 sleep .08 mouseup 1
+}
+enter() {
+  timeout 3 xdotool windowfocus --sync "$main"
+  xdotool type --clearmodifiers "$1"
+  xdotool key --clearmodifiers Return
+}
 remote() {
   local user=$1
   shift
   ssh -F /dev/null -n -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/fixture/known \
     -o ConnectTimeout=3 -i /fixture/key "$user@127.0.0.1" "$@"
 }
+
+# The connected WeirdX status extends into this part of the terminal header.
+# The short opening label and the connection pane leave that area blank.
+terminal_status_visible() {
+  local ink
+  ink=$(timeout 3 import -window "$main" -crop 145x12+610+73 +repage png:- |
+    convert png:- -colorspace Gray -threshold 55% -format '%[fx:1-mean]' info:) || return 1
+  awk -v ink="$ink" 'BEGIN { exit !(ink > 0.02 && ink < 0.45) }'
+}
+
+# Wait for the connector before typing, then confirm that the selected shell
+# receives input. Only the harmless PID probe is repeated.
+terminal_shell() {
+  local user=$1 marker=$2 tab_x=${3:-} attempt pid
+  for ((attempt=0;attempt<20;attempt++)); do
+    if [[ -n $tab_x ]]; then click "$main" "$tab_x" 53; fi
+    if ! terminal_status_visible; then
+      sleep .25
+      continue
+    fi
+    click "$main" 450 140
+    xdotool key --clearmodifiers ctrl+u
+    enter "printf '%s\\n' \"\$\$\" > ~/$marker"
+    if pid=$(remote "$user" "cat ~/$marker" 2>/dev/null) && [[ $pid =~ ^[0-9]+$ ]]; then
+      printf '%s\n' "$pid"
+      return
+    fi
+    sleep .25
+  done
+  printf 'No shell acknowledgement in the %s tab (%s)\n' "$user" "$marker" >&2
+  return 1
+}
+
 colored_crop() {
   import -window "$1" "$artifacts/$2.png" &&
     [[ $(convert "$artifacts/$2.png" -crop "$3" +repage -format '%k' info:) -ge 2 ]]
@@ -52,9 +97,8 @@ wait_for main_window >/dev/null
 main=$(main_window)
 sleep 1
 click "$main" 470 192
-sleep 1
+terminal_shell alice package-shell >/dev/null
 helper_count 0
-click "$main" 450 140
 enter 'xmessage -geometry 280x100+20+20 -buttons Cancel:3,Accept:37 -print "Press Accept" > ~/package-message; echo $? > ~/package-status'
 wait_for helper_count 1
 alice=$(helpers)
@@ -91,8 +135,8 @@ printf 'xclock: repaint after resize\n'
 click "$main" 50 70
 click "$main" 476 17
 click "$main" 470 192
-sleep 1
-click "$main" 450 140
+bob_shell=$(terminal_shell bob package-shell)
+helper_count 1
 enter 'display-probe "$DISPLAY" > ~/package-vendor; if command -v xwd >/dev/null && xdpyinfo -queryExtensions > ~/package-extensions && ! grep -qw SECURITY ~/package-extensions && ! xwd -root -silent >/dev/null 2>&1; then echo restricted; else echo failed; fi > ~/package-policy'
 wait_for helper_count 2
 bob=$(helpers | awk -v alice="$alice" '$1!=alice')
@@ -102,7 +146,7 @@ vendor=$(remote bob 'cat ~/package-vendor')
 wait_for remote bob 'test -s ~/package-policy'
 [[ $(remote bob 'cat ~/package-policy') == restricted ]]
 printf 'untrusted integrated profile: SECURITY management and root image denied\n'
-enter 'timeout 25 rootless-client > ~/package-rootless-events'
+enter 'timeout 25 rootless-client > ~/package-rootless-events; echo $? > ~/package-rootless-status'
 rootless_window() { xdotool search --all --onlyvisible --pid "$bob" --name "^WeirdX: Rootless $1$"; }
 wait_for rootless_window main >/dev/null
 wait_for rootless_window dialog >/dev/null
@@ -113,7 +157,7 @@ xprop -id "$rootless_dialog" WM_TRANSIENT_FOR | grep -qw "$(printf '0x%x' "$root
 ui-events "$rootless_dialog"
 wait_for remote bob "grep -qx 'close dialog' ~/package-rootless-events"
 ui-events "$rootless_main"
-wait_for remote bob "grep -qx 'close main' ~/package-rootless-events"
+wait_for remote bob "grep -qx 'close main' ~/package-rootless-events && grep -qx 0 ~/package-rootless-status"
 printf 'configured rootless profile: separate owned stages and both close requests verified\n'
 ps -o pid,rss,comm -p "$app_pid,$alice,$bob" | tee "$artifacts/memory.txt"
 for helper in "$alice" "$bob"; do
@@ -126,12 +170,28 @@ import -window "$main" "$artifacts/tabs.png"
 click "$main" 587 53
 wait_for helper_count 1
 [[ $(helpers) == "$bob" ]]
-click "$main" 478 53
-
-click "$main" 450 140
+[[ $(terminal_shell bob package-survived-shell 478) == "$bob_shell" ]]
+printf 'Surviving Bob tab accepted an SSH command in the original shell.\n'
 enter 'display-probe "$DISPLAY" > ~/package-survived'
 wait_for remote bob 'test -s ~/package-survived'
 [[ $(remote bob 'cat ~/package-survived') == "$vendor" ]]
+
+enter 'xmessage -title Package-survivor -geometry 280x100+20+20 -buttons Cancel:3,Accept:37 -print "Surviving X11 tab" > ~/package-survivor-choice; echo $? > ~/package-survivor-status'
+survivor_window() { xdotool search --all --onlyvisible --pid "$bob" --name '^WeirdX: Package-survivor$'; }
+wait_for survivor_window >/dev/null
+survivor=$(survivor_window)
+wait_for colored_crop "$survivor" xmessage-survived 35x10+67+84
+click "$survivor" 90 87
+wait_for remote bob 'test -s ~/package-survivor-status'
+[[ $(remote bob 'cat ~/package-survivor-choice ~/package-survivor-status') == $'Accept\n37' ]]
+[[ $(helpers) == "$bob" ]]
+printf 'Surviving Bob display served a fresh X11 probe and xmessage accepted native input.\n'
+
+click "$main" 450 140
+enter 'id -un > ~/package-survivor-user'
+wait_for remote bob 'test -s ~/package-survivor-user'
+[[ $(remote bob 'cat ~/package-survivor-user') == bob ]]
+printf 'Surviving Bob tab accepted another SSH command after the X11 client exited.\n'
 click "$main" 551 17
 stopped() { ! kill -0 "$app_pid" 2>/dev/null; }
 wait_for stopped
