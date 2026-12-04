@@ -276,6 +276,12 @@ Build the self-contained application on the target platform. App-image
 generation runs in Maven's normal `package` phase. The packaging scripts run
 Maven `install` with the isolated cache.
 
+The **Native builds** GitHub Actions workflow runs tests, starts the packaged
+launcher and uploads its archive for macOS ARM64, Linux x64 and Windows x64.
+It runs on pull requests targeting `main`, on pushes to `main` and on demand.
+Download the archives from the workflow run's **Artifacts** section.
+[Native builds on GitHub Actions](https://github.com/kneitzel/SSHAutoConnect/actions/workflows/native-build.yml)
+
 ```sh
 ./scripts/package-app
 ```
