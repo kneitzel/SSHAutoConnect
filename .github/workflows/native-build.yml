@@ -6,12 +6,13 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: native-${{ github.ref }}
+  group: native-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -37,7 +38,7 @@ jobs:
             launcher: target/app/SSHAutoConnect/SSHAutoConnect.exe
     env:
       APP_LAUNCHER: ${{ matrix.launcher }}
-      APP_ARCHIVE: target/SSHAutoConnect-${{ matrix.platform }}.${{ matrix.extension }}
+      APP_ARCHIVE: target/SSHAutoConnect-${{ github.ref_type == 'tag' && format('{0}-', github.ref_name) || '' }}${{ matrix.platform }}.${{ matrix.extension }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -49,6 +50,8 @@ jobs:
           java-version: '25'
           java-package: jdk+jmods
           overwrite-settings: false
+          cache: maven
+          cache-path: .build/maven-repository
 
       - name: Test and package on macOS and Windows
         if: runner.os != 'Linux'
