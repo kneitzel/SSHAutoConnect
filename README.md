@@ -5,18 +5,16 @@ commands, a dockable SFTP file browser, embedded terminals, X11 forwarding, and 
 NeitzelLib supplies docking, FXML Component bindings, native configuration paths
 and Open/Quit tray lifecycle.
 
-Use JDK 25 and Git to verify and package the app.
+Use JDK 25 to verify and package the app.
 
 ```sh
 java scripts/Build.java clean verify
 ```
 
-The build fetches pinned source revisions of NeitzelLib and JediTermFX,
-builds them in disposable checkouts and installs their snapshots into the
-isolated `.build/maven-repository` cache. The optional X11 server is built
-and installed separately.
+Maven resolves NeitzelLib 1.0.10 and JediTermFX 2.0.0 from Gitea. The build
+script uses the isolated `.build/maven-repository` cache. [Gitea Maven package registry](https://gitea.neitzel.de/konrad/-/packages?type=maven)
 To use a different local cache, pass `-Dmaven.repo.local=/path/to/cache`.
-After bootstrapping, you can invoke Maven directly with the same cache:
+You can invoke Maven directly with the same cache:
 
 ```sh
 ./mvnw -Dmaven.repo.local=.build/maven-repository javafx:run
@@ -187,10 +185,9 @@ trusted integrated backend.
 
 ### Optional private display server
 
-Build the [separate SSHAutoConnect-WeirdX module](https://github.com/kneitzel/WeirdX)
-with `./mvnw clean verify` in the WeirdX checkout. Its app image is under
-`sshautoconnect-weirdx/target/app/`. Keep the whole image together. On macOS,
-install `SSHAutoConnect-WeirdX.app` in Applications. On any supported platform,
+Download the archive for your platform and unpack it as a separate application.
+Keep the whole image together. [SSHAutoConnect-WeirdX 2.0.0](https://github.com/kneitzel/WeirdX/releases/tag/v2.0.0)
+On macOS, install `SSHAutoConnect-WeirdX.app` in Applications. On any supported platform,
 set the `SSHAUTOCONNECT_WEIRDX` environment variable or the
 `sshautoconnect.weirdx.launcher` Java system property to the absolute path of
 its executable. The app also looks for `SSHAutoConnect-WeirdX` or
@@ -248,9 +245,6 @@ The packaged macOS client was verified against Windows 11 Pro in WinBoat
 using NLA over SSH. A direct application profile was checked through a
 separate relay to the WinBoat listener.
 
-The build provisions the matching NeitzelLib snapshot for the RDP and docking
-modules.
-
 ## VNC over SSH
 
 Connect the profile's SSH target, select a VNC endpoint in the **Connection**
@@ -279,8 +273,8 @@ are available in the tray, and Quit is also in the JavaFX window. Native macOS Q
 uses the same unsaved-edit and cleanup path.
 
 Build the self-contained application on the target platform. App-image
-generation runs in Maven's normal `package` phase. The packaging scripts
-provision the snapshots and run Maven `install`.
+generation runs in Maven's normal `package` phase. The packaging scripts run
+Maven `install` with the isolated cache.
 
 ```sh
 ./scripts/package-app
