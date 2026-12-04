@@ -15,7 +15,7 @@ The build fetches pinned source revisions of NeitzelLib, JediTermFX and WeirdX,
 builds them in disposable checkouts and installs their snapshots into the
 isolated `.build/maven-repository` cache. The build obtains the WeirdX commit
 from the checkout named by `WEIRDX_CHECKOUT`, a sibling WeirdX checkout, or
-the Gitea fork, in that order. Each source supplies the same pinned revision.
+the GitHub fork, in that order. Each source supplies the same pinned revision.
 To use a different local cache, pass `-Dmaven.repo.local=/path/to/cache`.
 After bootstrapping, you can invoke Maven directly with the same cache:
 
@@ -334,3 +334,7 @@ Debian 13 x86-64, and Windows 11 Pro x86-64. The live SSH, SFTP, X11, RDP and
 VNC interoperability run used the macOS image. The Linux and Windows results
 cover the packaged launchers and Maven tests. The workspace qualification
 report records the test environments and remaining checks.
+
+## License
+
+This project is licensed under the [MIT License](LICENSE.md). Earlier versions were published under the Unlicense. The bundled WeirdX helper retains its GPL-2.0-or-later license and notices.

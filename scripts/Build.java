@@ -15,11 +15,11 @@ final class Build {
     /** NeitzelLib revision used by the docking and RDP integration. */
     private static final String NEITZEL_REVISION = "21d240def46fc768e40d3f78ca5e0d0e3f924f3d";
     /** Public source for the terminal library fork. */
-    private static final String JEDITERM_SOURCE = "https://gitea.neitzel.de/konrad/JediTermFX.git";
+    private static final String JEDITERM_SOURCE = "https://github.com/kneitzel/JediTermFX.git";
     /** JediTermFX fork revision for the 2.0.0-SNAPSHOT dependency. */
     private static final String JEDITERM_REVISION = "4d7da633770613e3f28dc093be18bb1ef483de5c";
     /** Upstream location of the WeirdX pilot fork. */
-    private static final String WEIRDX_SOURCE = "https://gitea.neitzel.de/konrad/WeirdX.git";
+    private static final String WEIRDX_SOURCE = "https://github.com/kneitzel/WeirdX.git";
     /** Fixed WeirdX source revision used by the private helper and X11 setup adapter. */
     private static final String WEIRDX_REVISION = "63cfa5e65f1fc8d2e67b04b8a00e16d306acc769";
     /** Path to the app checkout's Maven Wrapper jar. */
