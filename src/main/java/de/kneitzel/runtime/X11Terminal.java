@@ -5,6 +5,7 @@ import com.pty4j.PtyProcessBuilder;
 import com.pty4j.WinSize;
 
 import de.kneitzel.SshConfig;
+import de.kneitzel.model.X11Mode;
 
 import java.io.File;
 import java.io.IOException;
@@ -49,16 +50,14 @@ public final class X11Terminal {
             throw new IOException("X11 Terminal requires Unix OpenSSH and a local X server.");
         Map<String, String> environment = new HashMap<>(System.getenv());
         boolean mac = System.getProperty("os.name").toLowerCase(Locale.ROOT).startsWith("mac");
-        Path ssh = findExecutable("ssh", environment);
-        if (ssh == null && mac && Files.isExecutable(Path.of("/usr/bin/ssh")))
-            ssh = Path.of("/usr/bin/ssh");
-        if (ssh == null)
-            throw new IOException(
-                    "OpenSSH client not found. Install ssh and make it available on PATH.");
+        Path ssh = sshExecutable(mac, environment);
+        String display = localDisplay(target, environment, mac);
+        return open(target, columns, rows, environment, mac, ssh, display);
+    }
 
-        String display = Objects.toString(target.getX11Display(), "").strip();
-        if (display.isEmpty()) display = environment.getOrDefault("DISPLAY", "");
-        if (display.isBlank() && mac) display = launchdDisplay();
+    /** Starts OpenSSH against the exact resolved display used by the automatic probe. */
+    private static SshShell open(SshConfig target, int columns, int rows, Map<String, String> environment,
+                                 boolean mac, Path ssh, String display) throws IOException {
         validateDisplay(display);
         environment.put("DISPLAY", display);
         environment.put("TERM", "xterm-256color");
@@ -78,6 +77,92 @@ public final class X11Terminal {
         } catch (IOException | RuntimeException e) {
             removeAlias(alias);
             throw e;
+        }
+    }
+
+    /** Resolves the profile override, environment or launchd display in the same order as OpenSSH. */
+    private static String localDisplay(SshConfig target, Map<String, String> environment, boolean mac)
+            throws IOException, InterruptedException {
+        String display = Objects.toString(target.getX11Display(), "").strip();
+        if (display.isEmpty()) display = environment.getOrDefault("DISPLAY", "");
+        if (display.isBlank() && mac) display = launchdDisplay();
+        return display;
+    }
+
+    /** Selects and opens the effective backend, retaining the exact probe display and authority context. */
+    public static SshShell openSelected(SshConfig target, int columns, int rows,
+                                        PrivateX11Shell.Login login)
+            throws IOException, InterruptedException {
+        Map<String, String> environment = new HashMap<>(System.getenv());
+        boolean mac = System.getProperty("os.name").toLowerCase(Locale.ROOT).startsWith("mac");
+        String resolved = target.getX11Mode() == X11Mode.AUTOMATIC && File.separatorChar == '/'
+                ? localDisplay(target, environment, mac) : "";
+        var mode = X11DisplayChoice.select(target, settings -> probe(settings, resolved, mac, environment));
+        if (Thread.currentThread().isInterrupted()) throw new InterruptedException("X11 opening cancelled");
+        if (mode == X11Mode.PRIVATE || mode == X11Mode.PRIVATE_UNTRUSTED)
+            return PrivateX11Shell.open(target, columns, rows, login, mode == X11Mode.PRIVATE_UNTRUSTED);
+        if (target.getX11Mode() != X11Mode.AUTOMATIC)
+            return open(target, columns, rows);
+        return open(target, columns, rows, environment, mac, sshExecutable(mac, environment), resolved);
+    }
+
+    /** Resolves the regular OpenSSH client from the same platform sources for both paths. */
+    private static Path sshExecutable(boolean mac, Map<String, String> environment) throws IOException {
+        Path ssh = findExecutable("ssh", environment);
+        if (ssh == null && mac && Files.isExecutable(Path.of("/usr/bin/ssh"))) ssh = Path.of("/usr/bin/ssh");
+        if (ssh == null) throw new IOException("OpenSSH client not found. Make ssh available on PATH.");
+        return ssh;
+    }
+
+    /** Uses a real Xlib client with the same DISPLAY, screen and authority environment as OpenSSH. */
+    static X11DisplayChoice.Availability probe(SshConfig target, String display, boolean mac,
+                                                Map<String, String> environment)
+            throws IOException, InterruptedException {
+        boolean explicit = target.getX11Display() != null && !target.getX11Display().isBlank();
+        if (File.separatorChar != '/') {
+            if (explicit) throw new IOException("System X11 display support requires Unix OpenSSH.");
+            return X11DisplayChoice.Availability.ABSENT;
+        }
+        if (display.isBlank()) return X11DisplayChoice.Availability.ABSENT;
+        if (!DISPLAY.matcher(display).matches()) throw new IOException("Invalid local X11 DISPLAY.");
+        boolean localSocket = display.startsWith(":") || display.startsWith("unix:") || display.startsWith("/");
+        if (!explicit && !localSocket)
+            throw new IOException("Set the display explicitly in the profile before probing a network X11 address.");
+        if (!explicit && missingSocket(display)) return X11DisplayChoice.Availability.ABSENT;
+        validateDisplay(display);
+        xauthExecutable(target.getXauthPath(), mac, environment);
+        Path client = mac && executable(Path.of("/opt/X11/bin/xdpyinfo"))
+                ? Path.of("/opt/X11/bin/xdpyinfo") : findExecutable("xdpyinfo", environment);
+        if (client == null) throw new IOException("Automatic display selection requires xdpyinfo to check X11 authorization.");
+        var builder = new ProcessBuilder(client.toString(), "-display", display)
+                .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD);
+        builder.environment().clear();
+        builder.environment().putAll(environment);
+        builder.environment().put("DISPLAY", display);
+        Process check = builder.start();
+        try {
+            if (!check.waitFor(3, TimeUnit.SECONDS)) throw new IOException("The system X11 display probe timed out.");
+            if (check.exitValue() == 0) return X11DisplayChoice.Availability.READY;
+            if (!explicit && missingSocket(display)) return X11DisplayChoice.Availability.ABSENT;
+            throw new IOException("The system X11 display rejected setup or the selected screen is unavailable. Check Xauthority and DISPLAY.");
+        } finally {
+            if (check.isAlive()) check.destroyForcibly();
+        }
+    }
+
+    /** Proves the configured Unix endpoint is absent, including Linux abstract sockets. */
+    private static boolean missingSocket(String display) throws IOException {
+        if (display.startsWith("/")) {
+            int screen = display.indexOf('.', display.lastIndexOf(':'));
+            return Files.notExists(Path.of(screen < 0 ? display : display.substring(0, screen)));
+        }
+        int colon = display.lastIndexOf(':');
+        String number = display.substring(colon + 1).split("\\.", 2)[0];
+        String path = "/tmp/.X11-unix/X" + number;
+        Path linuxSockets = Path.of("/proc/net/unix");
+        if (!Files.isReadable(linuxSockets)) return false;
+        try (var sockets = Files.lines(linuxSockets)) {
+            return sockets.noneMatch(line -> line.endsWith(" " + path) || line.endsWith(" @" + path));
         }
     }
 
@@ -110,7 +195,7 @@ public final class X11Terminal {
                         .setInitialRows(rows)
                         .setRedirectErrorStream(true)
                         .start();
-        return new LocalShell(process, alias);
+        return new LocalShell(process, alias, target.isTrustedX11());
     }
 
     /**
@@ -294,15 +379,24 @@ public final class X11Terminal {
         /** Whether the client and its streams have been closed. */
         private boolean closed;
 
+        /** Indicates the OpenSSH trust policy used for this process. */
+        private final boolean trusted;
+
         /**
          * Takes ownership of a started OpenSSH client.
          *
          * @param process client with an attached PTY
          * @param alias temporary xauth link, or null
          */
-        private LocalShell(PtyProcess process, Path alias) {
+        private LocalShell(PtyProcess process, Path alias, boolean trusted) {
             this.process = process;
             this.alias = alias;
+            this.trusted = trusted;
+        }
+
+        @Override
+        public void watchStatus(java.util.function.Consumer<String> status) {
+            status.accept("OpenSSH · system display · " + (trusted ? "trusted" : "untrusted") + " forwarding requested");
         }
 
         @Override

@@ -14,7 +14,7 @@ public class AppConfig {
     public AppConfig() {}
 
     /** Schema revision supported by this application. */
-    public static final int VERSION = 2;
+    public static final int VERSION = 3;
     /** Schema revision recorded in this document. */
     private int schemaVersion = VERSION;
     /** Whether to hide the main window when a tray backend is available at startup. */

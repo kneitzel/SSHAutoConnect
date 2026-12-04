@@ -12,6 +12,11 @@
         <app.vendor>Konrad Neitzel</app.vendor>
         <jpackage.input>${project.build.directory}/jpackage/input</jpackage.input>
         <jpackage.skip>false</jpackage.skip>
+        <weirdx.revision>unrecorded</weirdx.revision>
+        <weirdx.source.archive>${project.build.directory}/unrecorded-weirdx.zip</weirdx.source.archive>
+        <jeditermfx.revision>unrecorded</jeditermfx.revision>
+        <neitzellib.revision>unrecorded</neitzellib.revision>
+        <weirdx.images>${project.basedir}/../WeirdX/helper/target/app</weirdx.images>
 
         <!-- Dependency versions -->
         <gson.version>2.13.2</gson.version>
@@ -25,8 +30,10 @@
         <neitzellib.version>1.0.10-SNAPSHOT</neitzellib.version>
         <pty4j.version>0.14.0</pty4j.version>
         <slf4j.version>2.0.17</slf4j.version>
+        <sshj.version>0.41.2</sshj.version>
         <sshd.version>2.16.0</sshd.version>
         <vernacular.version>1.21</vernacular.version>
+        <weirdx.version>2.0.0-SNAPSHOT</weirdx.version>
 
         <!-- Plugin versions -->
         <build.helper.maven.plugin>3.6.1</build.helper.maven.plugin>
@@ -92,6 +99,16 @@
         </dependencies>
     </dependencyManagement>
     <dependencies>
+        <dependency>
+            <groupId>com.hierynomus</groupId>
+            <artifactId>sshj</artifactId>
+            <version>${sshj.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>de.neitzel.weirdx</groupId>
+            <artifactId>weirdx-core</artifactId>
+            <version>${weirdx.version}</version>
+        </dependency>
         <dependency>
             <groupId>de.neitzel.jediterm</groupId>
             <artifactId>jeditermfx-ui</artifactId>
@@ -257,6 +274,17 @@
                             <outputDirectory>${project.build.directory}/lib</outputDirectory>
                         </configuration>
                     </execution>
+                    <execution>
+                        <id>runtime-inventory</id>
+                        <phase>package</phase>
+                        <goals><goal>list</goal></goals>
+                        <configuration>
+                            <includeScope>runtime</includeScope>
+                            <sort>true</sort>
+                            <outputFile>${project.build.directory}/runtime-dependencies.txt</outputFile>
+                            <outputScope>true</outputScope>
+                        </configuration>
+                    </execution>
                 </executions>
             </plugin>
             <plugin>
@@ -303,6 +331,22 @@
                         </configuration>
                     </execution>
                     <execution>
+                        <id>stage-weirdx</id>
+                        <phase>prepare-package</phase>
+                        <goals><goal>run</goal></goals>
+                        <configuration>
+                            <skip>${jpackage.skip}</skip>
+                            <target>
+                                <delete dir="${project.build.directory}/weirdx"/>
+                                <copy todir="${project.build.directory}/weirdx">
+                                    <fileset dir="${weirdx.images}"/>
+                                </copy>
+                                <chmod dir="${project.build.directory}/weirdx" perm="755"
+                                    includes="**/bin/*,**/Contents/MacOS/*,**/jspawnhelper"/>
+                            </target>
+                        </configuration>
+                    </execution>
+                    <execution>
                         <id>package-desktop-app</id>
                         <phase>package</phase>
                         <goals>
@@ -318,6 +362,31 @@
                                 <copy todir="${jpackage.input}/lib">
                                     <fileset dir="${project.build.directory}/lib" includes="*.jar" />
                                 </copy>
+                                <copy todir="${jpackage.input}/weirdx">
+                                    <fileset dir="${project.build.directory}/weirdx"/>
+                                </copy>
+                                <chmod dir="${jpackage.input}/weirdx" perm="755"
+                                    includes="**/bin/*,**/Contents/MacOS/*,**/jspawnhelper"/>
+                                <mkdir dir="${jpackage.input}/notices"/>
+                                <copy todir="${jpackage.input}/notices/openjfx">
+                                    <fileset dir="${project.basedir}/src/main/packaging/openjfx/${javafx.version}"/>
+                                </copy>
+                                <copy todir="${jpackage.input}/notices/weirdx">
+                                    <fileset dir="${weirdx.images}" includes="**/release"/>
+                                </copy>
+                                <copy file="${weirdx.source.archive}" todir="${jpackage.input}/notices" failonerror="false" quiet="true"/>
+                                <copy file="${project.build.directory}/runtime-dependencies.txt" todir="${jpackage.input}/notices"/>
+                                <echo file="${jpackage.input}/notices/components.properties">app.version=${project.version}
+jdk.runtime=${java.runtime.version}
+os.name=${os.name}
+os.arch=${os.arch}
+javafx.version=${javafx.version}
+sshj.version=${sshj.version}
+weirdx.version=${weirdx.version}
+weirdx.revision=${weirdx.revision}
+jeditermfx.revision=${jeditermfx.revision}
+neitzellib.revision=${neitzellib.revision}
+</echo>
                                 <condition property="jpackage.icon" value="${project.basedir}/src/main/packaging/icons/app.icns">
                                     <os family="mac" />
                                 </condition>

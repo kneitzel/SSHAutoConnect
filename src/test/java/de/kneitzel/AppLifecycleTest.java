@@ -50,10 +50,13 @@ class AppLifecycleTest {
     private SSHAutoConnect app;
     /** Main application window created for the test. */
     private Stage stage;
+    /** Marks the standalone qualification run that has already shut down the FX toolkit. */
+    private boolean quitTest;
 
     /** Stops the application and releases its windows after each scenario. */
     @AfterEach
     void stop() {
+        if (quitTest) return;
         Fx.call(
                 () -> {
                     if (app != null) app.stop();
@@ -157,6 +160,179 @@ class AppLifecycleTest {
                 .map(w -> (Stage) w)
                 .findFirst()
                 .orElseThrow();
+    }
+
+    /** Opens the production X11 tabs against the disposable sshd used by verify-ui.sh. */
+    @Test
+    @Timeout(75)
+    @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named = "x11.tabs", matches = "true")
+    void twoPrivateX11TabsStartOnDemandAndCloseIndependently() throws Exception {
+        var config = RepositoryTest.config();
+        var target = config.getProfiles().getFirst().sshTarget();
+        target.setHostname("127.0.0.1");
+        target.setPort(22);
+        target.setUsername("alice");
+        target.setPrivateKeyPath(System.getProperty("x11.tabs.key"));
+        target.setX11Mode(X11Mode.PRIVATE);
+        var before = helperPids();
+        try (var monitor = new net.schmizz.sshj.SSHClient()) {
+            monitor.setConnectTimeout(5000);
+            monitor.setTimeout(5000);
+            monitor.loadKnownHosts();
+            monitor.connect(target.getHostname(), target.getPort());
+            monitor.authPublickey(target.getUsername(), target.getPrivateKeyPath());
+            start(config, (settings, secret) -> fail("X11 tab must own a separate SSH transport"));
+            var tabs = Fx.call(() -> {
+                button(stage, "X11 Terminal").fire();
+                button(stage, "X11 Terminal").fire();
+                return stage.getScene().getRoot().lookupAll(".tab-pane").stream()
+                        .filter(TabPane.class::isInstance).map(TabPane.class::cast)
+                        .flatMap(pane -> pane.getTabs().stream())
+                        .filter(tab -> tab.getContent() instanceof SshTerminalView)
+                        .sorted(Comparator.comparing(Tab::getText)).toList();
+            });
+            assertEquals(2, tabs.size());
+            waitUntil(() -> Fx.call(() -> tabs.stream().allMatch(AppLifecycleTest::privateDisplayReady)));
+            assertEquals(before, helperPids());
+            for (int i = 0; i < tabs.size(); i++) {
+                String group = i == 0 ? "a" : "b";
+                enter(tabs.get(i), "for n in 1 2; do "
+                        + "(while ! test -f ~/tabs-release; do sleep .05; done; echo) "
+                        + "| display-probe \"$DISPLAY\" hold > ~/tab-" + group + "-$n & done; wait");
+            }
+            var displays = inspectFixture(monitor,
+                    "for i in a-1 a-2 b-1 b-2; do while ! test -s ~/tab-$i; do sleep .05; done; done; cat ~/tab-a-1 ~/tab-a-2 ~/tab-b-1 ~/tab-b-2");
+            assertEquals(4, displays.size());
+            assertTrue(displays.stream().allMatch(vendor -> vendor.matches("VENDOR=WeirdX-[0-9a-f-]{36}")), displays::toString);
+            assertEquals(displays.get(0), displays.get(1));
+            assertEquals(displays.get(2), displays.get(3));
+            assertNotEquals(displays.get(0), displays.get(2));
+            var active = helperPids();
+            assertEquals(before.size() + 2, active.size());
+
+            closeTab(tabs.getFirst());
+            waitUntil(() -> helperPids().size() == before.size() + 1);
+            assertTrue(active.containsAll(helperPids()));
+            inspectFixture(monitor, "touch ~/tabs-release");
+            enter(tabs.getLast(), "display-probe \"$DISPLAY\" > ~/tab-survived");
+            assertEquals(List.of(displays.get(2)), inspectFixture(monitor,
+                    "while ! test -s ~/tab-survived; do sleep .05; done; cat ~/tab-survived"));
+            // The one remaining tab can close its final X window and later obtain the same display.
+            enter(tabs.getLast(), "xmessage -timeout 1 'Integrated tab fixture'; display-probe \"$DISPLAY\" > ~/tab-reused");
+            assertEquals(List.of(displays.get(2)), inspectFixture(monitor,
+                    "while ! test -s ~/tab-reused; do sleep .05; done; cat ~/tab-reused"));
+            assertEquals(before.size() + 1, helperPids().size());
+            quitForQualification();
+            waitUntil(() -> helperPids().equals(before));
+        }
+    }
+
+    /** Drives actual Quit while a probe, SSH login, or helper bootstrap is blocked. */
+    @Test
+    @Timeout(25)
+    @org.junit.jupiter.api.condition.EnabledIfSystemProperty(
+            named = "x11.quit.phase", matches = "probe|login|bootstrap")
+    void quitCancelsPendingX11() throws Exception {
+        String phase = System.getProperty("x11.quit.phase");
+        var config = RepositoryTest.config();
+        var target = config.getProfiles().getFirst().sshTarget();
+        target.setHostname("127.0.0.1");
+        target.setUsername("alice");
+        target.setPrivateKeyPath(System.getProperty("x11.tabs.key"));
+        target.setX11Mode(phase.equals("probe") ? X11Mode.AUTOMATIC : X11Mode.PRIVATE);
+        try (var listener = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            listener.setSoTimeout(6_000);
+            if (phase.equals("login")) target.setPort(listener.getLocalPort());
+            start(config, (settings, credentials) -> fail("X11 tab must use its dedicated login"));
+            var tab = Fx.call(() -> {
+                button(stage, "X11 Terminal").fire();
+                return stage.getScene().getRoot().lookupAll(".tab-pane").stream()
+                        .filter(TabPane.class::isInstance).map(TabPane.class::cast)
+                        .flatMap(pane -> pane.getTabs().stream())
+                        .filter(candidate -> candidate.getContent() instanceof SshTerminalView)
+                        .findFirst().orElseThrow();
+            });
+            if (phase.equals("login")) {
+                try (var peer = listener.accept()) {
+                    peer.setSoTimeout(4_000);
+                    quitForQualification();
+                    peer.getInputStream().readAllBytes();
+                }
+            } else {
+                if (phase.equals("bootstrap")) {
+                    waitUntil(() -> Fx.call(() -> privateDisplayReady(tab)));
+                    enter(tab, "display-probe \"$DISPLAY\"");
+                }
+                Path marker = Path.of("/tmp/x11-quit-" + phase);
+                waitUntil(() -> Files.isRegularFile(marker));
+                long pid = Long.parseLong(Files.readString(marker).strip());
+                assertTrue(ProcessHandle.of(pid).isPresent());
+                quitForQualification();
+                waitUntil(() -> ProcessHandle.of(pid).isEmpty());
+            }
+        }
+    }
+
+    /** Invokes the real Quit action in a standalone JavaFX test run. */
+    private void quitForQualification() {
+        quitTest = true;
+        Fx.call(() -> {
+            button(stage, "Quit").fire();
+            return null;
+        });
+    }
+
+    /** Reads remote verification output through an independent fixture login. */
+    private static List<String> inspectFixture(net.schmizz.sshj.SSHClient monitor, String command) throws Exception {
+        try (var session = monitor.startSession(); var cmd = session.exec("timeout 7 sh -c '" + command + "'")) {
+            cmd.join(8, TimeUnit.SECONDS);
+            assertEquals(0, cmd.getExitStatus());
+            return new String(cmd.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.US_ASCII).lines().toList();
+        }
+    }
+
+    /** Lists the native helper children of the app, excluding unrelated processes. */
+    private static Set<Long> helperPids() {
+        try (var children = ProcessHandle.current().children()) {
+            return children.filter(p -> p.info().command().orElse("").endsWith("/WeirdXHelper"))
+                    .map(ProcessHandle::pid).collect(java.util.stream.Collectors.toSet());
+        }
+    }
+
+    /** Checks whether the real terminal widget has attached its dedicated SSH shell. */
+    private static boolean privateDisplayReady(Tab tab) {
+        return tab.getContent().lookupAll(".label").stream().anyMatch(node ->
+                node instanceof Label label && label.getText().startsWith("WeirdX · private SSH display"));
+    }
+
+    /** Sends command keys through the terminal widget's ordinary JavaFX input path. */
+    private static void enter(Tab tab, String command) {
+        Fx.call(() -> {
+            tab.getTabPane().getSelectionModel().select(tab);
+            var canvas = ((SshTerminalView) tab.getContent()).focusTarget();
+            // The widget resets its typed-event guard on a key press, as a native keyboard does.
+            javafx.event.Event.fireEvent(canvas, new javafx.scene.input.KeyEvent(
+                    javafx.scene.input.KeyEvent.KEY_PRESSED, "", "", javafx.scene.input.KeyCode.UNDEFINED,
+                    false, false, false, false));
+            for (char c : command.toCharArray()) {
+                javafx.event.Event.fireEvent(canvas, new javafx.scene.input.KeyEvent(
+                        javafx.scene.input.KeyEvent.KEY_TYPED, Character.toString(c), "",
+                        javafx.scene.input.KeyCode.UNDEFINED, false, false, false, false));
+            }
+            javafx.event.Event.fireEvent(canvas, new javafx.scene.input.KeyEvent(
+                    javafx.scene.input.KeyEvent.KEY_PRESSED, "", "", javafx.scene.input.KeyCode.ENTER,
+                    false, false, false, false));
+            return null;
+        });
+    }
+
+    /** Closes the Dockable using the tab header's close action. */
+    private static void closeTab(Tab tab) {
+        Fx.call(() -> {
+            tab.getContextMenu().getItems().stream().filter(item -> item.getText().equals("Close"))
+                    .findFirst().orElseThrow().fire();
+            return null;
+        });
     }
 
     /**
@@ -567,6 +743,12 @@ class AppLifecycleTest {
         });
     }
 
+    /** Chooses a display backend in the bound profile editor. */
+    @SuppressWarnings("unchecked")
+    private static void chooseX11Mode(Stage editor, X11Mode mode) {
+        ((ComboBox<X11Mode>) editor.getScene().lookup("#x11Mode")).setValue(mode);
+    }
+
     /**
      * Uses bound settings forms to save desktop-only and mixed profiles, then cancels an edit.
      *
@@ -583,6 +765,9 @@ class AppLifecycleTest {
             field(window, "x11Display").setText(":42");
             field(window, "xauthPath").setText("/opt/X11/bin/xauth");
             ((CheckBox) window.getScene().lookup("#trustedX11")).setSelected(true);
+            chooseX11Mode(window, X11Mode.AUTOMATIC);
+            ((CheckBox) window.getScene().lookup("#allowPrivateX11")).setSelected(true);
+            ((CheckBox) window.getScene().lookup("#rootlessX11")).setSelected(true);
             showSettings(window, "Desktop endpoints");
             changeEndpoint(window, "Add VNC", "Add VNC endpoint", dialog -> {
                 assertEquals("5900", field(dialog, "desktopPort").getText());
@@ -599,6 +784,23 @@ class AppLifecycleTest {
         assertEquals(":42", mixed.sshTarget().getX11Display());
         assertEquals("/opt/X11/bin/xauth", mixed.sshTarget().getXauthPath());
         assertTrue(mixed.sshTarget().isTrustedX11());
+        assertEquals(X11Mode.AUTOMATIC, mixed.sshTarget().getX11Mode());
+        assertTrue(mixed.sshTarget().isAllowPrivateX11());
+        assertTrue(mixed.sshTarget().isRootlessX11());
+        Fx.call(() -> {
+            button(stage, "Edit").fire();
+            var window = editor();
+            showSettings(window, "X11");
+            assertEquals(X11Mode.AUTOMATIC, ((ComboBox<?>) window.getScene().lookup("#x11Mode")).getValue());
+            assertTrue(((CheckBox) window.getScene().lookup("#rootlessX11")).isSelected());
+            ((CheckBox) window.getScene().lookup("#rootlessX11")).setSelected(false);
+            chooseX11Mode(window, X11Mode.PRIVATE);
+            button(window, "Cancel").fire();
+            return null;
+        });
+        waitUntil(AppLifecycleTest::profileEditorClosed);
+        assertEquals(X11Mode.AUTOMATIC, repo.load().getProfiles().getFirst().sshTarget().getX11Mode());
+        assertTrue(repo.load().getProfiles().getFirst().sshTarget().isRootlessX11());
         Fx.call(() -> {
             button(stage, "New profile").fire();
             var window = editor();

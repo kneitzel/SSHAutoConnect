@@ -259,7 +259,7 @@ class SshIntegrationTest {
             }
             response.get(3, TimeUnit.SECONDS);
             t.stopForward(mapping);
-            assertThrows(IOException.class, () -> new Socket("127.0.0.1", mapping.getLocalPort()));
+            awaitForwardRelease(new InetSocketAddress("127.0.0.1", mapping.getLocalPort()));
         }
     }
 
@@ -294,7 +294,7 @@ class SshIntegrationTest {
                     assertForwardReply(firstService, firstLease.address(), 1);
                     assertForwardReply(secondService, secondLease.address(), 2);
                     firstLease.close();
-                    assertThrows(ConnectException.class, () -> connectTo(firstLease.address()));
+                    awaitForwardRelease(firstLease.address());
                     assertForwardReply(secondService, secondLease.address(), 3);
                     assertForwardReply(firstService,
                             new InetSocketAddress("127.0.0.1", mapping.getLocalPort()), 4);
@@ -302,10 +302,31 @@ class SshIntegrationTest {
                     long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
                     while (coordinator.connected() && System.nanoTime() < deadline) Thread.sleep(25);
                     assertFalse(coordinator.connected());
-                    assertThrows(ConnectException.class, () -> connectTo(secondLease.address()));
+                    awaitForwardRelease(secondLease.address());
                 }
             }
         }
+    }
+
+    /**
+     * Waits for the loopback acceptor to stop after the request to close its forwarding.
+     *
+     * @param address address of the released listener
+     * @throws IOException if a socket operation fails for another reason
+     * @throws InterruptedException if the test is interrupted while waiting
+     */
+    private static void awaitForwardRelease(InetSocketAddress address)
+            throws IOException, InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+        while (System.nanoTime() < deadline) {
+            try (var client = connectTo(address)) {
+                // Closing a forwarding listener can race with a loopback connection.
+            } catch (ConnectException refused) {
+                return;
+            }
+            Thread.sleep(25);
+        }
+        fail("Stopped SSH forwarding still accepts loopback connections at " + address);
     }
 
     /**
