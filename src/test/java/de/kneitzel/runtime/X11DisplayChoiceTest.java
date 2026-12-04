@@ -15,7 +15,7 @@ class X11DisplayChoiceTest {
     @Test
     void explicitModes() throws Exception {
         var target = new SshConfig();
-        for (var mode : new X11Mode[] {X11Mode.SYSTEM, X11Mode.PRIVATE}) {
+        for (var mode : new X11Mode[] {X11Mode.SYSTEM, X11Mode.PRIVATE, X11Mode.PRIVATE_UNTRUSTED}) {
             target.setX11Mode(mode);
             assertEquals(mode, X11DisplayChoice.select(target, t -> fail("Explicit mode probed")));
         }
@@ -33,6 +33,10 @@ class X11DisplayChoiceTest {
                 IOException.class,
                 () -> X11DisplayChoice.select(target, t -> X11DisplayChoice.Availability.ABSENT));
         target.setAllowPrivateX11(true);
+        assertEquals(
+                X11Mode.PRIVATE_UNTRUSTED,
+                X11DisplayChoice.select(target, t -> X11DisplayChoice.Availability.ABSENT));
+        target.setTrustedX11(true);
         assertEquals(
                 X11Mode.PRIVATE,
                 X11DisplayChoice.select(target, t -> X11DisplayChoice.Availability.ABSENT));

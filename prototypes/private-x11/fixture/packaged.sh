@@ -14,7 +14,7 @@ trap cleanup EXIT
 mkdir -p "$home"/{.ssh,.config/SSHAutoConnect}
 cp /fixture/known "$home/.ssh/known_hosts"
 cat > "$home/.config/SSHAutoConnect/config.json" <<'JSON'
-{"schemaVersion":3,"profiles":[{"id":"profile-a","name":"Pilot alice","targets":[{"id":"target-a","name":"Pilot alice","hostname":"127.0.0.1","username":"alice","privateKeyPath":"/fixture/key","x11Mode":"PRIVATE"}]},{"id":"profile-b","name":"Pilot bob","targets":[{"id":"target-b","name":"Pilot bob","hostname":"127.0.0.1","username":"bob","privateKeyPath":"/fixture/key","x11Mode":"PRIVATE"}]}]}
+{"schemaVersion":3,"profiles":[{"id":"profile-a","name":"Pilot alice","targets":[{"id":"target-a","name":"Pilot alice","hostname":"127.0.0.1","username":"alice","privateKeyPath":"/fixture/key","x11Mode":"PRIVATE"}]},{"id":"profile-b","name":"Pilot bob","targets":[{"id":"target-b","name":"Pilot bob","hostname":"127.0.0.1","username":"bob","privateKeyPath":"/fixture/key","x11Mode":"PRIVATE_UNTRUSTED"}]}]}
 JSON
 # GTK draws the JavaFX windows on this Xvfb instance. The launcher has no system
 # forwarding tools on PATH and opens the integrated backend for both profiles.
@@ -93,12 +93,15 @@ click "$main" 476 17
 click "$main" 470 192
 sleep 1
 click "$main" 450 140
-enter 'display-probe "$DISPLAY" > ~/package-vendor'
+enter 'display-probe "$DISPLAY" > ~/package-vendor; if command -v xwd >/dev/null && xdpyinfo -queryExtensions > ~/package-extensions && ! grep -qw SECURITY ~/package-extensions && ! xwd -root -silent >/dev/null 2>&1; then echo restricted; else echo failed; fi > ~/package-policy'
 wait_for helper_count 2
 bob=$(helpers | awk -v alice="$alice" '$1!=alice')
 wait_for remote bob 'test -s ~/package-vendor'
 vendor=$(remote bob 'cat ~/package-vendor')
 [[ $vendor == VENDOR=WeirdX-* && $vendor != "$(remote alice 'cat ~/package-vendor')" ]]
+wait_for remote bob 'test -s ~/package-policy'
+[[ $(remote bob 'cat ~/package-policy') == restricted ]]
+printf 'untrusted integrated profile: SECURITY management and root image denied\n'
 ps -o pid,rss,comm -p "$app_pid,$alice,$bob" | tee "$artifacts/memory.txt"
 for helper in "$alice" "$bob"; do
   if lsof -nP -a -p "$helper" -iTCP -sTCP:LISTEN; then exit 1; fi

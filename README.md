@@ -175,7 +175,8 @@ The tab reports the selected backend and forwarding policy.
 | --- | --- |
 | System display | The existing Unix OpenSSH connection forwards to the profile’s display override, the launch environment’s `DISPLAY`, or the XQuartz launchd socket. OpenSSH owns authentication and cookies. Untrusted forwarding is the default. The profile can explicitly allow trusted forwarding. |
 | Integrated display | A dedicated SSHJ login negotiates X11 forwarding. The first client with a valid setup starts the bundled WeirdX helper. Its JavaFX window represents the tab’s private display. Closing the last X window leaves the shell and helper available for the next program. Closing the terminal ends the owned login and helper. |
-| Automatic | An authenticated `xdpyinfo` check selects a usable system display. A missing discovered display can use WeirdX if the profile allows integrated fallback. Explicit display failures, authorization failures, missing probe tools and timeouts are reported in the tab. |
+| Integrated display — untrusted forwarding | The same private helper starts with a generated untrusted authorization for all forwarded clients. This profile hides SECURITY administration and protects trusted resources, root image data and global input. Individual applications can require operations outside the restricted policy. |
+| Automatic | An authenticated `xdpyinfo` check selects a usable system display. A missing discovered display can use WeirdX when the profile allows integrated fallback. The selected trust level determines the integrated policy. Display and authorization failures, missing probe tools and timeouts are reported in the tab. |
 
 The system backend requires OpenSSH and local `xauth`. Use **Local xauth
 executable** to set an absolute override. Automatic mode also needs
@@ -187,10 +188,12 @@ status message if the server refuses forwarding.
 The integrated login verifies the server against `~/.ssh/known_hosts` and
 supports a configured private key, passphrase or password. Use the
 application’s regular **Connect** workflow to verify a new fingerprint
-before opening an integrated tab. Clients in one private display share
-X11 trust. Two remote logins under the same Unix account can use that
-account’s shared Xauthority entries. Local X clients have no private
-display socket to connect to.
+before opening an integrated tab. Clients admitted under the same trust
+policy can share resources inside their private display. Two remote logins
+under the same Unix account can use that account’s shared Xauthority entries,
+including entries from trusted sessions. Use separate remote accounts when
+applications need separate security domains. The helper has no local display
+listener. A helper without usable SECURITY rejects the untrusted connection.
 
 The integrated tab and system display selection were exercised with Linux
 Xvfb and OpenSSH. The earlier macOS system test used OpenSSH 10.5p1 and

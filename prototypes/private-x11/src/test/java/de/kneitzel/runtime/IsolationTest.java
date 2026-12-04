@@ -95,6 +95,214 @@ class IsolationTest {
         }
     }
 
+    /** Runs real selection, window-manager and toolkit clients on this SSH terminal's display. */
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named = "x11.extensions", matches = "true")
+    void desktopCompatibility() throws Exception {
+        try (var a = new Terminal("alice")) {
+            String report = a.run("desktop-probe", 0);
+            System.out.println(report);
+            assertTrue(report.contains("SECURITY present"), report);
+            assertTrue(report.contains("Selection 25 bytes matched"), report);
+            assertTrue(report.contains("Selection 163840 bytes matched"), report);
+            assertTrue(report.contains("twm, Athena and WM_STATE Normal passed"), report);
+        }
+    }
+
+    /** A real Xlib client uses a generated untrusted authorization on the private SSH display. */
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named = "x11.extensions", matches = "true")
+    void privateSecurity() throws Exception {
+        try (var a = new Terminal("alice"); var session = a.ssh.startSession();
+                var check = session.exec("DISPLAY=" + a.address + " timeout 12 security-probe private");
+                var output = new BufferedReader(new InputStreamReader(check.getInputStream(), StandardCharsets.US_ASCII))) {
+            assertEquals("ready", output.readLine());
+            String stage = nativeWindow(check);
+            nativeTool("xdotool", "windowfocus", stage, "mousemove", "--window", stage,
+                    "62", "62", "click", "1", "keydown", "Shift_L");
+            try {
+                check.getOutputStream().write(10);
+                check.getOutputStream().flush();
+                check.join(8, TimeUnit.SECONDS);
+            } finally {
+                nativeTool("xdotool", "keyup", "Shift_L");
+            }
+            String report = output.lines().collect(java.util.stream.Collectors.joining("\n"));
+            System.out.println(report);
+            assertEquals(0, check.getExitStatus(), report);
+            assertTrue(report.contains("private untrusted SECURITY=0"), report);
+            assertTrue(report.contains("revoked the live client and denied reconnect"), report);
+            assertTrue(a.run("security-probe lifecycle", 0).contains("idle expiry and revocation passed"));
+            a.vendor();
+        }
+    }
+
+    /** The normal forwarding cookie is bound to the helper's untrusted authorization. */
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named = "x11.extensions", matches = "true")
+    void restrictedBootstrap() throws Exception {
+        try (var a = new Terminal("alice", new SSHClient(), true);
+                var b = new Terminal("bob")) {
+            assertTrue(a.run("security-probe restricted", 0).contains("admitted as untrusted"));
+            a.rejectOwnCookieAt(b);
+            b.rejectOwnCookieAt(a);
+            assertTrue(a.run("security-probe restricted", 0).contains("root image and SECURITY denied"));
+        }
+    }
+
+    /** A native close sends WM_DELETE_WINDOW to the reparented client while twm survives. */
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named = "x11.extensions", matches = "true")
+    void managedClose() throws Exception {
+        try (var a = new Terminal("alice")) {
+            a.run("twm -f /dev/null >~/ticket08-twm.log 2>&1 & echo $! >~/ticket08-twm.pid", 0);
+            Thread.sleep(500);
+            try (var appSession = a.ssh.startSession();
+                    var app = appSession.exec("DISPLAY=" + a.address + " timeout 12 ui-events managed");
+                    var output = new BufferedReader(new InputStreamReader(app.getInputStream(), StandardCharsets.US_ASCII))) {
+                String stage = nativeWindow(app);
+                String id = output.readLine();
+                assertNotNull(id);
+                assertTrue(id.matches("[0-9]+"));
+                boolean managed = false;
+                for (int attempt = 0; attempt < 20; attempt++) {
+                    String properties = a.run("xprop -id " + id + " WM_STATE WM_PROTOCOLS 2>/dev/null || true", 0);
+                    if (properties.contains("Normal") && properties.contains("WM_DELETE_WINDOW")) {
+                        managed = true;
+                        break;
+                    }
+                    Thread.sleep(125);
+                }
+                assertTrue(managed, () -> "twm did not set WM_STATE for " + id);
+                nativeTool("ui-events", stage);
+                app.join(5, TimeUnit.SECONDS);
+                assertEquals(0, app.getExitStatus());
+                assertEquals("closed", output.readLine());
+                a.run("kill -0 $(cat ~/ticket08-twm.pid)", 0);
+                a.vendor();
+            } finally {
+                a.run("kill $(cat ~/ticket08-twm.pid) 2>/dev/null || true", 0);
+            }
+        }
+    }
+
+    /** Drives a genuine GTK 3 text entry, paste and dialog response across SSH. */
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named = "x11.extensions", matches = "true")
+    void gtkEntry() throws Exception {
+        try (var a = new Terminal("alice");
+                var selection = a.ssh.startSession();
+                var clip = selection.exec("DISPLAY=" + a.address
+                        + " timeout 20 sh -c 'printf GtkClip | xclip -selection clipboard -in -quiet'");
+                var session = a.ssh.startSession();
+                var cmd = session.exec("DISPLAY=" + a.address + " GDK_BACKEND=x11 timeout 20 zenity --entry"
+                        + " --title=Ticket08Gtk --width=360 --text='GTK X11 text'")) {
+            String stage = nativeWindow(cmd);
+            var before = toolkitBounds(a, "Ticket08Gtk");
+            recordToolkitFrame(stage, "gtk", before);
+            focusToolkit(stage, before);
+            nativeTool("xdotool", "type", "--delay", "45", "Typed");
+            nativeTool("xdotool", "key", "ctrl+v");
+            Thread.sleep(350);
+            if (cmd.getExitStatus() != null)
+                fail("GTK exited during entry: " + new String(cmd.getErrorStream().readAllBytes(),
+                        StandardCharsets.UTF_8));
+            int[] resized = resizeToolkit(a, stage, "Ticket08Gtk", before[2]);
+            recordToolkitFrame(stage, "gtk", resized);
+            nativeTool("xdotool", "key", "Return");
+            cmd.join(6, TimeUnit.SECONDS);
+            assertEquals(0, cmd.getExitStatus(), () -> "GTK dialog did not accept input");
+            assertEquals("TypedGtkClip", new String(cmd.getInputStream().readAllBytes(),
+                    StandardCharsets.UTF_8).strip());
+        }
+    }
+
+    /** Drives an actual Qt 5 terminal through its XCB backend and checks remote shell input. */
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named = "x11.extensions", matches = "true")
+    void qtTerminal() throws Exception {
+        try (var a = new Terminal("alice")) {
+            a.run("printf '%s\\n' 'echo Qt X11 text' 'read -r value'"
+                    + " 'printf \"%s\" \"$value\" > \"$HOME/ticket08-qt-input\"' > \"$HOME/ticket08-qt.sh\"", 0);
+            try (var selection = a.ssh.startSession();
+                    var clip = selection.exec("DISPLAY=" + a.address
+                            + " timeout 20 sh -c 'printf QtClip | xclip -selection clipboard -in -quiet'");
+                    var session = a.ssh.startSession();
+                    var cmd = session.exec("DISPLAY=" + a.address
+                            + " QT_QPA_PLATFORM=xcb QT_X11_NO_MITSHM=1 dbus-run-session --"
+                            + " timeout 20 qterminal -e 'sh ticket08-qt.sh'")) {
+                String stage = nativeWindow(cmd);
+                var before = toolkitBounds(a, "qterminal");
+                recordToolkitFrame(stage, "qt", before);
+                focusToolkit(stage, resizeToolkit(a, stage, "qterminal", before[2]));
+                nativeTool("xdotool", "type", "--delay", "45", "Typed");
+                nativeTool("xdotool", "key", "ctrl+shift+v");
+                Thread.sleep(350);
+                nativeTool("xdotool", "key", "Return");
+                assertEquals("TypedQtClip", a.run("for attempt in 1 2 3 4 5; do"
+                        + " test -f ~/ticket08-qt-input && break; sleep .2; done; cat ~/ticket08-qt-input", 0));
+            }
+        }
+    }
+
+    /** Requires a change in the toolkit's X geometry after resizing the native stage. */
+    private static int[] resizeToolkit(Terminal a, String stage, String name, int oldWidth) throws Exception {
+        nativeTool("xdotool", "windowsize", stage, "850", "620");
+        for (int i = 0; i < 10; i++) {
+            int[] bounds = toolkitBounds(a, name);
+            if (bounds[2] != oldWidth) return bounds;
+            Thread.sleep(125);
+        }
+        throw new AssertionError("Toolkit did not receive the stage resize: " + name);
+    }
+
+    /** Resolves the local position of the toolkit's own X window on the virtual screen. */
+    private static int[] toolkitBounds(Terminal a, String window) throws Exception {
+        for (int attempt = 0; attempt < 20; attempt++) {
+            String selector = window.equals("qterminal")
+                    ? "id=$(xwininfo -root -tree | awk 'tolower($0) ~ /qterminal/ && "
+                            + "$0 ~ /[0-9][0-9][0-9]x[0-9][0-9][0-9]/ {print $1; exit}'); "
+                            + "xwininfo -id \"$id\""
+                    : "xwininfo -name Ticket08Gtk";
+            String info = a.run(selector + " 2>/dev/null || true", 0);
+            var fields = java.util.regex.Pattern.compile(
+                    "(?:Absolute upper-left X|Absolute upper-left Y|Width|Height):\\s*(-?\\d+)")
+                    .matcher(info);
+            int[] bounds = fields.results().limit(4).mapToInt(field -> Integer.parseInt(field.group(1))).toArray();
+            if (bounds.length == 4 && bounds[2] > 30 && bounds[3] > 30) return bounds;
+            Thread.sleep(100);
+        }
+        throw new AssertionError("Toolkit window was not found: " + window + "\n"
+                + a.run("xwininfo -root -tree", 0));
+    }
+
+    /** Saves the displayed application and checks that its region has visible light and dark pixels. */
+    private static void recordToolkitFrame(String stage, String name, int[] bounds) throws Exception {
+        Path screenshot = Path.of("target", "ticket08-" + name + ".png").toAbsolutePath();
+        for (int attempt = 0; attempt < 20; attempt++) {
+            nativeTool("import", "-window", stage, screenshot.toString());
+            var image = javax.imageio.ImageIO.read(screenshot.toFile());
+            int dark = 0, light = 0;
+            for (int y = Math.max(0, bounds[1] + 8); y < Math.min(image.getHeight(), bounds[1] + bounds[3]); y++) {
+                for (int x = Math.max(0, bounds[0] + 8); x < Math.min(image.getWidth(), bounds[0] + bounds[2]); x++) {
+                    int rgb = image.getRGB(x, y) & 0xffffff;
+                    if (rgb < 0x303030) dark++;
+                    if (rgb > 0xdddddd) light++;
+                }
+            }
+            if (dark > 10 && light > 50) return;
+            Thread.sleep(100);
+        }
+        fail("No visible toolkit content in " + screenshot);
+    }
+
+    /** Sends native input only over the toolkit window on the dedicated display. */
+    private static void focusToolkit(String stage, int[] bounds) throws Exception {
+        nativeTool("xdotool", "windowfocus", stage, "mousemove", "--window", stage,
+                Integer.toString(bounds[0] + bounds[2] / 2),
+                Integer.toString(bounds[1] + bounds[3] / 2), "click", "1");
+    }
+
     /** Native input on the dedicated Xvfb desktop drives a real remote Athena dialog. */
     @Test
     @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named = "x11.ui", matches = "true")
@@ -509,12 +717,17 @@ class IsolationTest {
         }
 
         Terminal(String user, SSHClient client) throws Exception {
+            this(user, client, false);
+        }
+
+        /** Opens a real SSH PTY and registers the chosen fixed helper trust policy. */
+        Terminal(String user, SSHClient client, boolean restricted) throws Exception {
             ssh = connect(client, "known");
             try {
                 login(ssh, user);
                 Session session = ssh.startSession();
                 session.allocatePTY("xterm", 80, 24, 0, 0, Map.of());
-                display = new PrivateDisplay(Path.of(System.getProperty("x11.images")));
+                display = new PrivateDisplay(Path.of(System.getProperty("x11.images")), ignored -> {}, restricted);
                 display.negotiate(ssh, session);
                 shell = session.startShell();
                 lines = new BufferedReader(new InputStreamReader(shell.getInputStream(), StandardCharsets.UTF_8));

@@ -54,11 +54,11 @@ public final class PrivateX11Shell implements SshShell {
     }
 
     /** Opens the dedicated transport and negotiates forwarding before starting the remote shell. */
-    static SshShell open(SshConfig target, int columns, int rows, Login login)
+    static SshShell open(SshConfig target, int columns, int rows, Login login, boolean restricted)
             throws IOException, InterruptedException {
         var ssh = new SSHClient();
         var status = new Status();
-        var display = new PrivateDisplay(helperImages(), status::set);
+        var display = new PrivateDisplay(helperImages(), status::set, restricted);
         boolean attached = false;
         try {
             login.cancelWith(() -> closeSocket(ssh));
@@ -90,10 +90,10 @@ public final class PrivateX11Shell implements SshShell {
             try {
                 display.negotiate(ssh, session);
                 String support = java.io.File.separatorChar == '/' ? "" : " · Windows pilot";
-                status.set(
-                        "WeirdX · private SSH display · applications in this remote account share"
-                            + " trust"
-                                + support);
+                status.set("WeirdX · private SSH display · "
+                        + (restricted ? "untrusted forwarding selected"
+                                : "applications in this remote account share trust")
+                        + support);
             } catch (ConnectionException refused) {
                 if (!ssh.isConnected()
                         || !session.isOpen()

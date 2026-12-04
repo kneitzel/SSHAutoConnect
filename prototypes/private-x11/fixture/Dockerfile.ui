@@ -1,6 +1,12 @@
-FROM maven:3.9.11-eclipse-temurin-25
+FROM maven:3.9.11-eclipse-temurin-25 AS desktop
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     libgtk-3-0 libgl1 libx11-xcb1 xdotool xvfb fonts-dejavu-core lsof imagemagick \
     gcc libc6-dev libx11-dev git openssh-client openssl xauth x11-utils && rm -rf /var/lib/apt/lists/*
 COPY ui-events.c /tmp/ui-events.c
 RUN cc -Wall -Werror -o /usr/local/bin/ui-events /tmp/ui-events.c -lX11
+
+FROM desktop AS extensions
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    libxext-dev xfonts-base && rm -rf /var/lib/apt/lists/*
+
+FROM desktop

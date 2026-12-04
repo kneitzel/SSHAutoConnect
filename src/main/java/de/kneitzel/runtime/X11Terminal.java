@@ -99,8 +99,8 @@ public final class X11Terminal {
                 ? localDisplay(target, environment, mac) : "";
         var mode = X11DisplayChoice.select(target, settings -> probe(settings, resolved, mac, environment));
         if (Thread.currentThread().isInterrupted()) throw new InterruptedException("X11 opening cancelled");
-        if (mode == X11Mode.PRIVATE)
-            return PrivateX11Shell.open(target, columns, rows, login);
+        if (mode == X11Mode.PRIVATE || mode == X11Mode.PRIVATE_UNTRUSTED)
+            return PrivateX11Shell.open(target, columns, rows, login, mode == X11Mode.PRIVATE_UNTRUSTED);
         if (target.getX11Mode() != X11Mode.AUTOMATIC)
             return open(target, columns, rows);
         return open(target, columns, rows, environment, mac, sshExecutable(mac, environment), resolved);

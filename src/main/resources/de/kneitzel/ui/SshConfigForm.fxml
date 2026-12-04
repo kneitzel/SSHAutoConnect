@@ -60,13 +60,13 @@
                 <VBox spacing="6">
                     <Label text="Display backend"/>
                     <ComboBox fx:id="x11Mode"/>
-                    <CheckBox fx:id="allowPrivateX11" text="Automatic mode may use the integrated display"/>
-                    <Label wrapText="true" text="Applications on the integrated display share trust. Both logins under the same remote account can use that account’s Xauthority entries."/>
+                    <CheckBox fx:id="allowPrivateX11" text="Automatic mode may use the integrated display at the selected trust level"/>
+                    <Label wrapText="true" text="Applications using the same account can read that account’s Xauthority entries. Keep trusted and untrusted applications under separate remote accounts when they need separate security domains."/>
                     <Label text="Local display override"/>
                     <TextField fx:id="x11Display" promptText="Use the local display"/>
                     <Label text="Local xauth executable"/>
                     <TextField fx:id="xauthPath" promptText="Use the local xauth"/>
-                    <CheckBox fx:id="trustedX11" text="Use trusted X11 forwarding on the system display"/>
+                    <CheckBox fx:id="trustedX11" text="Use trusted X11 forwarding in System and Automatic modes"/>
                 </VBox>
             </Tab>
             <Tab text="Forwardings">

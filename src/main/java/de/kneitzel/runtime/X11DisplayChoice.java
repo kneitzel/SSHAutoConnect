@@ -22,7 +22,7 @@ final class X11DisplayChoice {
         Availability check(SshConfig target) throws IOException, InterruptedException;
     }
 
-    /** Returns the effective backend, requiring consent before automatic private fallback. */
+    /** Returns the effective backend, preserving the profile's forwarding trust on fallback. */
     static X11Mode select(SshConfig target, Probe probe) throws IOException, InterruptedException {
         if (target.getX11Mode() != X11Mode.AUTOMATIC) return target.getX11Mode();
         if (probe.check(target) == Availability.READY) return X11Mode.SYSTEM;
@@ -30,7 +30,7 @@ final class X11DisplayChoice {
             throw new IOException(
                     "No system X11 display. Enable integrated fallback in this profile to use"
                         + " WeirdX.");
-        return X11Mode.PRIVATE;
+        return target.isTrustedX11() ? X11Mode.PRIVATE : X11Mode.PRIVATE_UNTRUSTED;
     }
 
     /** All selection state belongs to the captured profile. */

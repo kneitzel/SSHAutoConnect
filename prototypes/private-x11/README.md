@@ -63,6 +63,23 @@ and check native coordinates, modifiers, focus-loss releases, window close,
 and virtual pointer warp against a remote Xlib observer. Screenshots of
 the test stage and JUnit reports land under `target/ui-qualification/`.
 
+## Desktop conventions and SECURITY
+
+Run `./prototypes/private-x11/verify-ui.sh --extensions` to build the expanded
+fixture with `twm`, `xclip`, `zenity` and `qterminal`. It checks actual
+selection transfers, ICCCM window state and close delivery, and the GTK/X11
+and Qt/XCB workflows over SSH. Screenshots and the JUnit report are written
+under `target/ui-qualification/`. For a focused reproduction, set
+`X11_EXTENSION_TESTS` to a Surefire selector such as
+`IsolationTest#privateSecurity+restrictedBootstrap`.
+
+The private SECURITY cases check separate trusted and untrusted connections
+on the same helper and the production adapter's untrusted bootstrap. They
+exercise authorization expiry and live revocation, extension discovery, and
+access rules using real Xlib clients. The same run uses OpenSSH `-X` and
+`-Y` with an authenticated Xvfb reference, and confirms that OpenSSH
+withholds forwarding when SECURITY is disabled.
+
 
 Run `./prototypes/private-x11/verify-ui.sh --tabs` to build the full
 application image and test the production Dockables on the private Xvfb
@@ -88,4 +105,6 @@ status, xterm's received text, and xclock's pixels before and after a resize.
 After opening a second profile, it records resident memory and verifies both
 helpers have no listening TCP socket. Closing the first tab reaps its child.
 A subsequent command in the other tab reaches the original display ID.
+The second profile uses the restricted integrated backend and checks root
+image access and SECURITY discovery through the launched application.
 Screenshots and measurements are written to `target/package-qualification/`.

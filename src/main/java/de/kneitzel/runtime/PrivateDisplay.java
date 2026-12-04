@@ -25,6 +25,10 @@ final class PrivateDisplay implements AutoCloseable {
     private final byte[] proxy = new byte[16];
     /** Independent private authority for the child process. */
     private final byte[] local = new byte[16];
+    /** Whether forwarded clients must be admitted with a restricted SECURITY authorization. */
+    private final boolean restricted;
+    /** Helper-generated authorization used only for the restricted forwarding policy. */
+    private byte[] restrictedCookie;
     /** Dedicated child, never shared between transports. */
     private volatile Process helper;
     /** Distinguishes bootstrap from a process ready to accept the first setup. */
@@ -62,8 +66,14 @@ final class PrivateDisplay implements AutoCloseable {
 
     /** Creates a private display and reports helper failures to the owning terminal. */
     PrivateDisplay(Path images, java.util.function.Consumer<String> failureStatus) {
+        this(images, failureStatus, false);
+    }
+
+    /** Creates a private display with a fixed transport trust policy. */
+    PrivateDisplay(Path images, java.util.function.Consumer<String> failureStatus, boolean restricted) {
         this.images = images;
         this.failureStatus = failureStatus;
+        this.restricted = restricted;
         var random = new SecureRandom();
         random.nextBytes(proxy);
         random.nextBytes(local);
@@ -94,7 +104,15 @@ final class PrivateDisplay implements AutoCloseable {
                 } finally {
                     expiry.cancel(false);
                 }
-                ready = true;
+                byte[] authorization = restricted ? generateRestrictedAuthorization() : null;
+                synchronized (this) {
+                    if (!granted) {
+                        if (authorization != null) Arrays.fill(authorization, (byte) 0);
+                        throw new IOException("Private display closed");
+                    }
+                    restrictedCookie = authorization;
+                    ready = true;
+                }
                 helper.onExit().thenRun(() -> {
                     if (!closed) {
                         revoke();
@@ -104,10 +122,67 @@ final class PrivateDisplay implements AutoCloseable {
             } catch (IOException | RuntimeException failure) {
                 if (helper != null) helper.destroyForcibly();
                 revoke();
-                if (!closed) failureStatus.accept("WeirdX helper could not start. Check the installed helper image.");
+                if (!closed) failureStatus.accept(restricted
+                        ? "WeirdX could not establish an untrusted authorization. This SSH shell remains available."
+                        : "WeirdX helper could not start. Check the installed helper image.");
                 throw failure;
             }
         }
+    }
+
+    /** Uses a private control setup to mint the cookie for all forwarded untrusted clients. */
+    private byte[] generateRestrictedAuthorization() throws IOException {
+        int control = CLIENTS;
+        byte[] setup = ByteBuffer.allocate(Setup.SIZE).put((byte) 'B').putShort(2, (short) 11)
+                .putShort(6, (short) 18).putShort(8, (short) 16)
+                .put(12, "MIT-MAGIC-COOKIE-1".getBytes(java.nio.charset.StandardCharsets.US_ASCII))
+                .array();
+        synchronized (this) {
+            if (!granted) throw new IOException("Private display closed");
+            Setup.replaceCookie(setup, local);
+        }
+        try {
+            exchange(control, OPEN, setup);
+        } finally {
+            Arrays.fill(setup, (byte) 0);
+        }
+        try {
+            var discovery = ByteBuffer.allocate(16).put(0, (byte) 98).putShort(2, (short) 4)
+                    .putShort(4, (short) 8)
+                    .put(8, "SECURITY".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            var extension = securityReply(control, discovery, 32);
+            int opcode = Byte.toUnsignedInt(extension.get(9));
+            if (extension.get(8) != 1 || opcode < 128) throw new IOException("Helper lacks X11 SECURITY");
+            var query = ByteBuffer.allocate(8).put(0, (byte) opcode).putShort(2, (short) 2)
+                    .putShort(4, (short) 1);
+            var version = securityReply(control, query, 32);
+            if (version.getShort(8) != 1 || version.getShort(10) != 0)
+                throw new IOException("Unsupported helper X11 SECURITY version");
+            var request = ByteBuffer.allocate(40).put(0, (byte) opcode).put(1, (byte) 1)
+                    .putShort(2, (short) 10).putShort(4, (short) 18)
+                    .putInt(8, 3).put(12, "MIT-MAGIC-COOKIE-1".getBytes(java.nio.charset.StandardCharsets.US_ASCII))
+                    .putInt(32, 0).putInt(36, 1);
+            var generated = securityReply(control, request, 48);
+            try {
+                if (generated.getShort(12) != 16 || generated.getInt(8) == 0)
+                    throw new IOException("Invalid helper authorization");
+                return Arrays.copyOfRange(generated.array(), 32, 48);
+            } finally {
+                Arrays.fill(generated.array(), (byte) 0);
+            }
+        } finally {
+            exchange(control, CLOSE, new byte[0]);
+        }
+    }
+
+    /** Checks the fixed reply format from the isolated helper's control connection. */
+    private ByteBuffer securityReply(int slot, ByteBuffer request, int expected) throws IOException {
+        byte[] response = exchange(slot, REQUEST, request.array());
+        if (response.length != expected || response[0] != 1) {
+            Arrays.fill(response, (byte) 0);
+            throw new IOException("Helper rejected X11 SECURITY setup");
+        }
+        return ByteBuffer.wrap(response);
     }
 
     /** Resolves the installed launcher from the application-owned package root. */
@@ -176,7 +251,13 @@ final class PrivateDisplay implements AutoCloseable {
                 confirmed = true;
                 var deadline = interruptOnTimeout();
                 try {
-                    setup = Setup.authorize(in, proxy, local);
+                    setup = Setup.read(in);
+                    synchronized (this) {
+                        if (!granted || ((restricted || !ready) && !Setup.usesCookie(setup, proxy))) {
+                            Arrays.fill(setup, (byte) 0);
+                            throw new IOException("X11 setup rejected");
+                        }
+                    }
                 } finally {
                     deadline.cancel(false);
                 }
@@ -190,9 +271,22 @@ final class PrivateDisplay implements AutoCloseable {
             var out = channel.getOutputStream();
             try {
                 ensureStarted();
-                byte[] ready = exchange(slot, OPEN, setup);
+                synchronized (this) {
+                    if (!granted) return;
+                    if (Setup.usesCookie(setup, proxy)) {
+                        if (restricted && restrictedCookie == null) return;
+                        Setup.replaceCookie(setup, restricted ? restrictedCookie : local);
+                    }
+                }
+                byte[] response;
+                try {
+                    response = exchange(slot, OPEN, setup);
+                } catch (IOException denied) {
+                    rejected.incrementAndGet();
+                    return;
+                }
                 opened = true;
-                deliver(out, ready);
+                deliver(out, response);
             } finally {
                 Arrays.fill(setup, (byte) 0);
             }
@@ -316,6 +410,7 @@ final class PrivateDisplay implements AutoCloseable {
         granted = false;
         Arrays.fill(proxy, (byte) 0);
         Arrays.fill(local, (byte) 0);
+        if (restrictedCookie != null) Arrays.fill(restrictedCookie, (byte) 0);
         for (Thread owner : owners) if (owner != null) owner.interrupt();
     }
 

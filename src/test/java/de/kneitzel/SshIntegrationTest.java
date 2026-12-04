@@ -259,7 +259,17 @@ class SshIntegrationTest {
             }
             response.get(3, TimeUnit.SECONDS);
             t.stopForward(mapping);
-            assertThrows(IOException.class, () -> new Socket("127.0.0.1", mapping.getLocalPort()));
+            var address = new InetSocketAddress("127.0.0.1", mapping.getLocalPort());
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+            while (System.nanoTime() < deadline) {
+                try (var client = connectTo(address)) {
+                    // Closing a forwarding listener can race with a loopback connection.
+                } catch (ConnectException refused) {
+                    return;
+                }
+                Thread.sleep(25);
+            }
+            fail("Stopped SSH forwarding still accepts loopback connections at " + address);
         }
     }
 

@@ -6,6 +6,8 @@ public enum X11Mode {
     SYSTEM("System display"),
     /** Use a separate WeirdX display for this SSH transport. */
     PRIVATE("Integrated display — trust applications in this session"),
+    /** Use a separate WeirdX display with restricted per-client authorization. */
+    PRIVATE_UNTRUSTED("Integrated display — untrusted forwarding"),
     /** Check the discovered system display before considering WeirdX. */
     AUTOMATIC("Automatic");
 

@@ -1,5 +1,6 @@
 /* Native Xlib observer for the disposable UI fixture. */
 #include <X11/Xlib.h>
+#include <X11/Xutil.h>
 #include <X11/keysym.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,7 +20,8 @@ int main(int argc, char **argv) {
         usleep(300000);
         XCloseDisplay(d); return 0;
     }
-    if (argc == 2) {
+    int managed = argc == 2 && strcmp(argv[1], "managed") == 0;
+    if (argc == 2 && !managed) {
         /* Act as the native test desktop's window manager. */
         XEvent event = {0};
         event.xclient.type = ClientMessage;
@@ -35,8 +37,25 @@ int main(int argc, char **argv) {
     Window w = XCreateSimpleWindow(d,root,20,20,180,120,0,0,WhitePixel(d,0));
     XSelectInput(d,w,StructureNotifyMask|ButtonPressMask|ButtonReleaseMask|KeyPressMask|KeyReleaseMask);
     XSetWMProtocols(d,w,&close,1);
+    if (managed) {
+        XSizeHints hints = {.flags = USPosition | USSize, .x = 20, .y = 20, .width = 180, .height = 120};
+        XSetWMNormalHints(d, w, &hints);
+        XStoreName(d, w, "Ticket08Close");
+    }
     XMapWindow(d,w);
     XSync(d,False);
+    if (managed) {
+        printf("%lu\n", w);
+        fflush(stdout);
+        for (;;) {
+            XEvent event;
+            XNextEvent(d, &event);
+            if (event.type == ClientMessage && (Atom)event.xclient.data.l[0] == close) break;
+        }
+        puts("closed");
+        XCloseDisplay(d);
+        return 0;
+    }
     if (getchar() == EOF) return 4;
     XWarpPointer(d,None,w,0,0,0,0,41,45);
     Window rr,child;
