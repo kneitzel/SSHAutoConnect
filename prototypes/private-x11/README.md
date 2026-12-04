@@ -81,6 +81,13 @@ root, and independent close. Both cases run on the isolated Linux desktop at
 1× and 2× and save screenshots and JUnit reports under
 `target/ui-qualification/`.
 
+The same runner tests real GTK 3 and Qt 5 menus and tooltips on their X11
+backends over trusted SSH forwarding. The tests move the native owner and
+check visible popup pixels at the expected relative position. They activate
+a menu item, dismiss menus with Escape and an outside click, and verify
+tooltip appearance on hover and dismissal on pointer exit. Use
+`X11_ROOTLESS_TESTS=IsolationTest#rootlessPopups` to repeat these cases alone.
+
 The private SECURITY cases check separate trusted and untrusted connections
 on the same helper and the production adapter's untrusted bootstrap. They
 exercise authorization expiry and live revocation, extension discovery, and

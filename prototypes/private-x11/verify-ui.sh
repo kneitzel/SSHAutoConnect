@@ -123,14 +123,16 @@ docker exec "$desktop" bash -ec '
 artifacts="$proof/target/ui-qualification"
 mkdir -p "$artifacts"
 if [[ $mode == --rootless ]]; then
+  rootless_tests=${X11_ROOTLESS_TESTS:-IsolationTest#rootlessWindows+rootlessGtk+rootlessPopups}
   result=0
   for scale in 1 2; do
     docker exec -w /work/prototypes/private-x11 -e GDK_SCALE="$scale" "$desktop" mvn -B -ntp \
       -Dx11.fixture=/fixture -Dx11.port=22 -Dx11.images=/work/helper/target/app \
-      -Dx11.rootless=true -Dtest=IsolationTest#rootlessWindows+rootlessGtk test || result=$?
+      -Dx11.rootless=true "-Dtest=$rootless_tests" test || result=$?
     docker cp "$desktop:/work/prototypes/private-x11/target/surefire-reports/TEST-de.kneitzel.runtime.IsolationTest.xml" \
       "$artifacts/rootless-${scale}x.xml"
-    for window in rootless-gtk-main rootless-gtk-dialog rootless-resize; do
+    for window in rootless-gtk-main rootless-gtk-dialog rootless-resize \
+      popup-gtk-menu popup-gtk-tooltip popup-qt-menu popup-qt-tooltip; do
       screenshot="/work/prototypes/private-x11/target/$window-${scale}x.png"
       if docker exec "$desktop" test -f "$screenshot"; then
         docker cp "$desktop:$screenshot" "$artifacts/"

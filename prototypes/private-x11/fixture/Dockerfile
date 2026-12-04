@@ -21,8 +21,10 @@ COPY desktop-probe.sh /usr/local/bin/desktop-probe
 
 FROM transport AS rootless
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-    libgtk-3-dev fonts-dejavu-core && rm -rf /var/lib/apt/lists/*
-COPY rootless-gtk.c /tmp/
+    libgtk-3-dev fonts-dejavu-core g++ qtbase5-dev && rm -rf /var/lib/apt/lists/*
+COPY rootless-gtk.c popup-gtk.c popup-qt.cpp /tmp/
 RUN cc -Wall -Werror -o /usr/local/bin/rootless-gtk /tmp/rootless-gtk.c $(pkg-config --cflags --libs gtk+-3.0)
+RUN cc -Wall -Werror -o /usr/local/bin/popup-gtk /tmp/popup-gtk.c $(pkg-config --cflags --libs gtk+-3.0)
+RUN c++ -fPIC -Wall -Werror -o /usr/local/bin/popup-qt /tmp/popup-qt.cpp $(pkg-config --cflags --libs Qt5Widgets)
 
 FROM transport

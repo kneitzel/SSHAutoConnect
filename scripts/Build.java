@@ -21,7 +21,7 @@ final class Build {
     /** Upstream location of the WeirdX pilot fork. */
     private static final String WEIRDX_SOURCE = "https://gitea.neitzel.de/konrad/WeirdX.git";
     /** Fixed WeirdX source revision used by the private helper and X11 setup adapter. */
-    private static final String WEIRDX_REVISION = "110dea9936c65812097fa46635ef62eab7e72fe1";
+    private static final String WEIRDX_REVISION = "63cfa5e65f1fc8d2e67b04b8a00e16d306acc769";
     /** Path to the app checkout's Maven Wrapper jar. */
     private static final String WRAPPER_JAR = ".mvn/wrapper/maven-wrapper.jar";
     /** Maven's local repository option, shared by the snapshot and application builds. */

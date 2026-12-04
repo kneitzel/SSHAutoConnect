@@ -176,6 +176,9 @@ profile's **X11** tab to open each managed application window or dialog in its
 own native stage. The option applies to both integrated trust policies and to
 integrated fallback in **Automatic** mode. Existing profiles open on a shared
 virtual screen until the option is selected.
+Rootless menus and tooltips open as undecorated popups attached to their
+application window. GTK and Qt popup interaction is qualified with the
+trusted integrated backend.
 
 | Display backend | Behavior |
 | --- | --- |

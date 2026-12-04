@@ -1,6 +1,7 @@
 package de.kneitzel.runtime;
 
 import static org.junit.jupiter.api.Assertions.*;
+import java.awt.Rectangle;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
@@ -409,6 +410,132 @@ class IsolationTest {
             assertEquals(0, app.getExitStatus());
             a.vendor();
         }
+    }
+
+    /** Drives the toolkits' own menus and tooltips over SSH and checks their native pixels and dismissal. */
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"GTK", "Qt"})
+    @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named = "x11.rootless", matches = "true")
+    void rootlessPopups(String toolkit) throws Exception {
+        String program = "popup-" + toolkit.toLowerCase(java.util.Locale.ROOT);
+        String title = "Rootless " + toolkit + " popups";
+        try (var a = new Terminal("alice", new SSHClient(), false, true);
+                var session = a.ssh.startSession();
+                var app = session.exec("DISPLAY=" + a.address + " GDK_BACKEND=x11 QT_QPA_PLATFORM=xcb timeout 32 " + program);
+                var output = new BufferedReader(new InputStreamReader(app.getInputStream(), StandardCharsets.US_ASCII))) {
+            String main = nativeWindow(app, "^WeirdX: " + title + "$");
+            String version = assertTimeoutPreemptively(java.time.Duration.ofSeconds(4), output::readLine);
+            assertNotNull(version);
+            assertTrue(version.startsWith(toolkit + " "), version);
+            System.out.println(version);
+            int scale = Integer.parseInt(System.getenv().getOrDefault("GDK_SCALE", "1"));
+            nativeTool("xdotool", "windowmove", main, "" + 210 * scale, "" + 140 * scale, "windowfocus", main);
+            Rectangle local = nativeBounds(main);
+            Rectangle remote = xBounds(a.run("xwininfo -name '" + title + "'", 0));
+            hoverTooltip(main, scale);
+            Rectangle tip = popupBounds(a, app, local, remote, scale);
+            assertPopupPixels(tip, program + "-tooltip", scale, true);
+            nativeTool("xdotool", "mousemove", "--window", main, "" + 240 * scale, "" + 110 * scale);
+            assertPopupPixels(tip, program + "-tooltip", scale, false);
+
+            nativeTool("xdotool", "mousemove", "--window", main, "" + 43 * scale, "" + 168 * scale, "click", "1");
+            Rectangle menu = popupBounds(a, app, local, remote, scale);
+            assertTrue(menu.y + menu.height > local.y + local.height, "Menu extends past the owner");
+            assertPopupPixels(menu, program + "-menu", scale, true);
+            nativeTool("xdotool", "mousemove", "" + (menu.x + menu.width / 2),
+                    "" + (menu.y + menu.height / 2), "sleep", "0.55", "click", "1");
+            expectRootless(output, "menu activated");
+            assertPopupPixels(menu, program + "-menu", scale, false);
+
+            nativeTool("xdotool", "mousemove", "--window", main, "" + 43 * scale, "" + 168 * scale, "click", "1");
+            assertPopupPixels(menu, program + "-menu", scale, true);
+            nativeTool("xdotool", "key", "Escape");
+            assertPopupPixels(menu, program + "-menu", scale, false);
+
+            nativeTool("xdotool", "mousemove", "--window", main, "" + 43 * scale, "" + 168 * scale, "click", "1");
+            assertPopupPixels(menu, program + "-menu", scale, true);
+            // GtkMenu can disregard the first release within its 500 ms opening gesture.
+            nativeTool("xdotool", "mousemove", "--window", main, "" + 240 * scale, "" + 110 * scale,
+                    "sleep", "0.55", "click", "1");
+            assertPopupPixels(menu, program + "-menu", scale, false);
+
+            hoverTooltip(main, scale);
+            assertPopupPixels(tip, program + "-tooltip", scale, true);
+            nativeTool("xdotool", "mousemove", "--window", main, "" + 240 * scale, "" + 110 * scale);
+            assertPopupPixels(tip, program + "-tooltip", scale, false);
+            nativeTool("ui-events", main);
+            app.join(5, TimeUnit.SECONDS);
+            assertEquals(0, app.getExitStatus());
+            assertStageGone("^WeirdX: " + title + "$");
+        }
+    }
+
+    /** Moves from a neutral location onto the tooltip button and leaves the pointer there. */
+    private static void hoverTooltip(String stage, int scale) throws Exception {
+        nativeTool("xdotool", "mousemove", "--window", stage, "" + 230 * scale, "" + 106 * scale,
+                "sleep", "0.12", "mousemove", "--window", stage, "" + 37 * scale, "" + 33 * scale,
+                "sleep", "0.12", "mousemove", "--window", stage, "" + 43 * scale, "" + 33 * scale);
+    }
+
+    /** Reads the native client-area geometry from the dedicated Xvfb desktop. */
+    private static Rectangle nativeBounds(String id) throws Exception {
+        var tool = new ProcessBuilder("xwininfo", "-id", id).start();
+        assertTrue(tool.waitFor(4, TimeUnit.SECONDS));
+        assertEquals(0, tool.exitValue());
+        return xBounds(new String(tool.getInputStream().readAllBytes(), StandardCharsets.US_ASCII));
+    }
+
+    /** Reads absolute inner coordinates and drawable dimensions from xwininfo. */
+    private static Rectangle xBounds(String info) {
+        var fields = java.util.regex.Pattern.compile(
+                        "(?:Absolute upper-left X|Absolute upper-left Y|Width|Height):\\s*(-?\\d+)")
+                .matcher(info).results().limit(4).mapToInt(field -> Integer.parseInt(field.group(1))).toArray();
+        assertEquals(4, fields.length, info);
+        return new Rectangle(fields[0], fields[1], fields[2], fields[3]);
+    }
+
+    /** Finds the toolkit's mapped X popup and derives its expected local owner-relative geometry. */
+    private static Rectangle popupBounds(Terminal a, Session.Command app, Rectangle local, Rectangle remote, int scale)
+            throws Exception {
+        for (int attempt = 0; attempt < 10; attempt++) {
+            String info = a.run("for id in $(xwininfo -root -children | awk '$1 ~ /^0x/ {print $1}'); do "
+                    + "xwininfo -id \"$id\" 2>/dev/null | awk '/Override Redirect State: yes/{o=1} /Map State: IsViewable/{v=1} "
+                    + "/Width:/{w=$2} {s=s $0 \"\\n\"} END {if(o && v && w>20) printf \"%s\", s}'; done", 0);
+            if (!info.isBlank()) {
+                Rectangle popup = xBounds(info);
+                return new Rectangle(local.x + (popup.x - remote.x) * scale,
+                        local.y + (popup.y - remote.y) * scale, popup.width * scale, popup.height * scale);
+            }
+            if (app.getExitStatus() != null)
+                fail("Toolkit exited with " + app.getExitStatus() + "\n"
+                        + new String(app.getErrorStream().readAllBytes(), StandardCharsets.UTF_8));
+            Thread.sleep(100);
+        }
+        throw new AssertionError("The toolkit did not map its override-redirect popup\n"
+                + a.run("xwininfo -root -tree", 0));
+    }
+
+    /** Requires visible themed pixels and text in the local popup or their removal on dismiss. */
+    private static void assertPopupPixels(Rectangle region, String name, int scale, boolean visible) throws Exception {
+        var shot = Path.of("target", name + "-" + scale + "x.png");
+        var probe = visible ? shot : Path.of("target", "popup-dismissed.png");
+        String crop = region.width + "x" + region.height + "+" + region.x + "+" + region.y;
+        for (int attempt = 0; attempt < 15; attempt++) {
+            nativeTool("import", "-window", "root", "-crop", crop, probe.toString());
+            var pixels = javax.imageio.ImageIO.read(probe.toFile());
+            int themed = 0, light = 0;
+            for (int y = 0; y < pixels.getHeight(); y++) {
+                for (int x = 0; x < pixels.getWidth(); x++) {
+                    int rgb = pixels.getRGB(x, y);
+                    int red = (rgb >>> 16) & 255, green = (rgb >>> 8) & 255, blue = rgb & 255;
+                    if (red >= 145 && red - green > 70 && blue - green > 35) themed++;
+                    if (red > 225 && green > 225 && blue > 225) light++;
+                }
+            }
+            if (visible ? themed > 30 && light > 10 : themed == 0) return;
+            Thread.sleep(100);
+        }
+        fail("Popup pixels must be " + (visible ? "visible" : "gone") + " at " + region + " in " + probe);
     }
 
     /** Compares the native transient property with the owning JavaFX stage. */
