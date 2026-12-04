@@ -8,7 +8,13 @@ from tempfile import TemporaryDirectory
 
 
 launcher = Path(sys.argv[1]).resolve(strict=True)
-with TemporaryDirectory(prefix="sshautoconnect-launch-") as profile:
+runner_temp = os.environ.get("RUNNER_TEMP")
+# The Windows runner can finish removing extracted JavaFX DLLs after the job.
+with TemporaryDirectory(
+    prefix="sshautoconnect-launch-",
+    dir=runner_temp,
+    ignore_cleanup_errors=os.name == "nt" and runner_temp is not None,
+) as profile:
     environment = os.environ.copy()
     environment["APPDATA"] = profile
     environment["XDG_CONFIG_HOME"] = profile
