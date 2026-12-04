@@ -283,6 +283,12 @@ Download the ZIP for your platform from the run's **Artifacts** section and
 unpack the native archive inside it to preserve the app layout and permissions.
 [Native builds on GitHub Actions](https://github.com/kneitzel/SSHAutoConnect/actions/workflows/native-build.yml)
 
+For a GitHub release, merge the approved release version in `pom.xml` and push
+an annotated tag for that commit, such as `v1.1.0` for version `1.1.0`. The
+**Tagged release** workflow attaches the three native archives and their SHA-256
+checksums to the GitHub release. Run it manually to preview the builds before
+pushing the tag. [Tagged release workflow](.github/workflows/release.yml)
+
 ```sh
 ./scripts/package-app
 ```
