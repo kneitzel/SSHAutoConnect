@@ -1,0 +1,186 @@
+package de.kneitzel.runtime;
+
+import java.io.DataOutputStream;
+import java.io.File;
+import java.io.IOException;
+import java.net.UnixDomainSocketAddress;
+import java.nio.channels.SocketChannel;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.FileSystems;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.AclEntry;
+import java.nio.file.attribute.AclEntryFlag;
+import java.nio.file.attribute.AclEntryPermission;
+import java.nio.file.attribute.AclEntryType;
+import java.nio.file.attribute.FileAttribute;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.util.ArrayList;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
+
+/** Owns a separately installed X11 server process and its per-display local endpoint. */
+final class LocalX11Server implements AutoCloseable {
+    /** Name of the optional external launcher. */
+    private static final String NAME = "SSHAutoConnect-WeirdX";
+
+    /** Local server authentication method. */
+    static final String AUTHENTICATION = "MIT-MAGIC-COOKIE-1";
+
+    /** Retained desktop variables needed by JavaFX on the supported platforms. */
+    private static final Set<String> DISPLAY_ENVIRONMENT = Set.of("DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY",
+            "XDG_RUNTIME_DIR", "GDK_SCALE", "HOME", "SystemRoot", "SYSTEMROOT", "USERPROFILE",
+            "LOCALAPPDATA", "TEMP", "TMP");
+
+    /** Bounded time for the optional executable to create its listening socket. */
+    private static final long STARTUP_NANOS = TimeUnit.SECONDS.toNanos(5);
+
+    /** Owner-only directory holding the socket and Xauthority. */
+    private final Path directory;
+
+    /** Socket address for the independent X11 server. */
+    private final UnixDomainSocketAddress address;
+
+    /** Child process with no SSH transport or credentials. */
+    private final Process process;
+
+    /** Records a successful process launch. */
+    private LocalX11Server(Path directory, Path socket, Process process) {
+        this.directory = directory;
+        this.address = UnixDomainSocketAddress.of(socket);
+        this.process = process;
+    }
+
+    /** Discovers an explicitly configured or separately installed launcher. */
+    static Path discover() {
+        String configured = System.getProperty("sshautoconnect.weirdx.launcher", System.getenv("SSHAUTOCONNECT_WEIRDX"));
+        if (configured != null && !configured.isBlank()) {
+            Path path = Path.of(configured);
+            return path.isAbsolute() && executable(path) ? path : null;
+        }
+        String os = System.getProperty("os.name").toLowerCase(Locale.ROOT);
+        if (os.startsWith("mac")) {
+            String bundle = NAME + ".app/Contents/MacOS/" + NAME;
+            for (Path applications : List.of(Path.of(System.getProperty("user.home"), "Applications"),
+                    Path.of("/Applications"))) {
+                Path launcher = applications.resolve(bundle);
+                if (executable(launcher)) return launcher;
+            }
+        }
+        String executable = os.startsWith("win") ? NAME + ".exe" : NAME;
+        for (String entry : System.getenv().getOrDefault("PATH", "").split(Pattern.quote(File.pathSeparator))) {
+            Path directory = Path.of(entry);
+            if (directory.isAbsolute() && executable(directory.resolve(executable)))
+                return directory.resolve(executable);
+        }
+        return null;
+    }
+
+    /** Checks whether a path names an installed launcher. */
+    private static boolean executable(Path path) {
+        return Files.isRegularFile(path) && Files.isExecutable(path);
+    }
+
+    /** Launches the server with a private socket and independent local authorization. */
+    static LocalX11Server start(Path launcher, byte[] cookie, boolean restricted, boolean rootless) throws IOException {
+        Path directory = privateDirectory();
+        try {
+            Path authority = directory.resolve("auth");
+            Path socket = directory.resolve("X");
+            writeAuthority(authority, cookie);
+            var command = new ArrayList<>(List.of(launcher.toString(), "--socket", socket.toString(),
+                    "--authority", authority.toString(), "--exit-on-stdin-eof"));
+            if (restricted) command.add("--untrusted");
+            if (rootless) command.add("--rootless");
+            var builder = new ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.INHERIT)
+                    .redirectOutput(ProcessBuilder.Redirect.DISCARD);
+            builder.environment().keySet().retainAll(DISPLAY_ENVIRONMENT);
+            return new LocalX11Server(directory, socket, builder.start());
+        } catch (IOException | RuntimeException failure) {
+            try { deleteDirectory(directory); }
+            catch (IOException cleanup) { failure.addSuppressed(cleanup); }
+            throw failure;
+        }
+    }
+
+    /** Opens a fresh stream, waiting for the listener on first use while the process is alive. */
+    SocketChannel connect() throws IOException {
+        long expires = System.nanoTime() + STARTUP_NANOS;
+        while (process.isAlive()) {
+            if (Files.exists(address.getPath())) {
+                try { return SocketChannel.open(address); }
+                catch (java.net.ConnectException | java.nio.file.NoSuchFileException notReady) {
+                    if (System.nanoTime() - expires >= 0)
+                        throw new IOException("Local X11 server did not accept connections", notReady);
+                }
+            }
+            if (System.nanoTime() - expires >= 0) throw new IOException("Local X11 server did not create its socket");
+            try { Thread.sleep(25); }
+            catch (InterruptedException stopped) {
+                Thread.currentThread().interrupt();
+                throw new IOException("Local X11 connection cancelled", stopped);
+            }
+        }
+        throw new IOException("Local X11 server exited before accepting a connection");
+    }
+
+    /** Returns the process for exit observation and diagnostic PID reporting. */
+    Process process() { return process; }
+
+    /** Creates the private directory atomically with the platform's access controls. */
+    private static Path privateDirectory() throws IOException {
+        var filesystem = FileSystems.getDefault();
+        if (filesystem.supportedFileAttributeViews().contains("posix"))
+            return Files.createTempDirectory("sac-x", PosixFilePermissions.asFileAttribute(
+                    PosixFilePermissions.fromString("rwx------")));
+        var owner = filesystem.getUserPrincipalLookupService().lookupPrincipalByName(System.getProperty("user.name"));
+        var access = AclEntry.newBuilder().setType(AclEntryType.ALLOW).setPrincipal(owner)
+                .setFlags(AclEntryFlag.FILE_INHERIT, AclEntryFlag.DIRECTORY_INHERIT)
+                .setPermissions(EnumSet.allOf(AclEntryPermission.class)).build();
+        var acl = new FileAttribute<List<AclEntry>>() {
+            @Override public String name() { return "acl:acl"; }
+            @Override public List<AclEntry> value() { return List.of(access); }
+        };
+        return Files.createTempDirectory("sac-x", acl);
+    }
+
+    /** Writes a standard FamilyWild Xauthority record in the protected directory. */
+    private static void writeAuthority(Path file, byte[] cookie) throws IOException {
+        try (var out = new DataOutputStream(Files.newOutputStream(file))) {
+            byte[] method = AUTHENTICATION.getBytes(StandardCharsets.US_ASCII);
+            out.writeShort(0xffff);
+            out.writeShort(0); // Address.
+            out.writeShort(0); // Display number.
+            out.writeShort(method.length);
+            out.write(method);
+            out.writeShort(cookie.length);
+            out.write(cookie);
+        }
+    }
+
+    /** Stops the server, bounding both its graceful exit and forced termination. */
+    @Override public void close() throws IOException {
+        try {
+            try { process.getOutputStream().close(); }
+            catch (IOException stopped) { if (process.isAlive()) process.destroy(); }
+            if (process.onExit().completeOnTimeout(null, 2, TimeUnit.SECONDS).join() == null) {
+                process.destroyForcibly();
+                if (process.onExit().completeOnTimeout(null, 3, TimeUnit.SECONDS).join() == null)
+                    throw new IOException("Local X11 server failed to exit");
+            }
+        } finally {
+            deleteDirectory(directory);
+        }
+    }
+
+    /** Removes only the files owned by the display. */
+    private static void deleteDirectory(Path directory) throws IOException {
+        Files.deleteIfExists(directory.resolve("X"));
+        Files.deleteIfExists(directory.resolve("auth"));
+        Files.deleteIfExists(directory);
+    }
+}

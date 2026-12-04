@@ -3,6 +3,8 @@
 set -euo pipefail
 image=$(realpath "$1")
 artifacts=$(realpath -m "$2")
+launcher=$(realpath "$3")
+test -z "$(find "$image/lib/app" -iname '*weirdx*' -print -quit)"
 mkdir -p "$artifacts"
 home=$(mktemp -d)
 app_pid=
@@ -24,7 +26,7 @@ JSON
 # GTK draws the JavaFX windows on this Xvfb instance. The launcher has no system
 # forwarding tools on PATH and opens the integrated backend for both profiles.
 HOME="$home" XDG_CONFIG_HOME="$home/.config" JAVA_TOOL_OPTIONS="-Duser.home=$home" \
-  PATH=/nonexistent "$image/bin/SSHAutoConnect" > "$artifacts/app.log" 2>&1 &
+  PATH=/nonexistent SSHAUTOCONNECT_WEIRDX="$launcher" "$image/bin/SSHAutoConnect" > "$artifacts/app.log" 2>&1 &
 app_pid=$!
 
 wait_for() {
@@ -38,7 +40,12 @@ wait_for() {
 }
 main_window() { xdotool search --all --onlyvisible --pid "$app_pid" --name '^SSH Auto Connect$'; }
 helper_window() { xdotool search --all --onlyvisible --pid "$1" --name '^WeirdX private display$'; }
-helpers() { ps -o pid= -o comm= --ppid "$app_pid" | awk '$2=="WeirdXHelper"{print $1}'; }
+helpers() {
+  local pid
+  for pid in $(ps -o pid= --ppid "$app_pid"); do
+    if [[ $(readlink "/proc/$pid/exe") == "$launcher" ]]; then printf '%s\n' "$pid"; fi
+  done
+}
 helper_count() { [[ $(helpers | wc -l) -eq $1 ]]; }
 click() {
   timeout 3 xdotool windowraise "$1" windowfocus --sync "$1"
@@ -102,7 +109,7 @@ helper_count 0
 enter 'xmessage -geometry 280x100+20+20 -buttons Cancel:3,Accept:37 -print "Press Accept" > ~/package-message; echo $? > ~/package-status'
 wait_for helper_count 1
 alice=$(helpers)
-test "$(readlink "/proc/$alice/exe")" = "$image/lib/app/weirdx/WeirdXHelper/bin/WeirdXHelper"
+test "$(readlink "/proc/$alice/exe")" = "$launcher"
 wait_for helper_window "$alice" >/dev/null
 window=$(helper_window "$alice")
 wait_for colored_crop "$window" xmessage 35x10+87+104

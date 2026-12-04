@@ -48,15 +48,24 @@ desktop=$(docker run --rm --init -d --network "container:$sshd" -e DISPLAY=:77 \
   -v "$scratch:/fixture:ro" -v "$fork:/fork:ro" -v "$proof:/proof:ro" -v "$app:/app:ro" \
   -v "${X11_UI_MAVEN_CACHE:-weirdx-ui-maven}:/root/.m2/repository" "$ui_image" \
   Xvfb :77 -screen 0 1700x1200x24 -noreset -nolisten tcp)
+docker exec "$desktop" bash -ec '
+  mkdir -p /work/WeirdX/{core,helper,sshautoconnect-weirdx}
+  cd /work/WeirdX
+  cp /fork/{pom.xml,COPYING,NOTICE} .
+  for module in core helper sshautoconnect-weirdx; do
+    cp -R /fork/$module/{src,pom.xml} "$module/"
+  done
+  mvn -B -ntp clean verify
+'
+launcher=/work/WeirdX/sshautoconnect-weirdx/target/app/SSHAutoConnect-WeirdX/bin/SSHAutoConnect-WeirdX
 if [[ $mode == --package ]]; then
   result=0
-  docker exec "$desktop" bash -ec '
-    mkdir -p /work/{SSHAutoConnect,WeirdX}
-    cp -R /fork/.git /work/WeirdX/
+  docker exec -e SSHAUTOCONNECT_WEIRDX="$launcher" "$desktop" bash -ec '
+    mkdir -p /work/SSHAutoConnect
     cd /work/SSHAutoConnect
     cp -R /app/{.mvn,pom.xml,LICENSE.md,scripts,src} .
     java scripts/Build.java -Dmaven.repo.local=/root/.m2/repository clean verify
-    bash /proof/fixture/packaged.sh target/app/SSHAutoConnect /work/package-evidence
+    bash /proof/fixture/packaged.sh target/app/SSHAutoConnect /work/package-evidence "$SSHAUTOCONNECT_WEIRDX"
   ' || result=$?
   mkdir -p "$proof/target/package-qualification"
   if docker exec "$desktop" test -d /work/package-evidence; then
@@ -65,15 +74,14 @@ if [[ $mode == --package ]]; then
   exit "$result"
 fi
 if [[ $mode == --tabs ]]; then
-  docker exec "$desktop" bash -ec '
-    mkdir -p /root/.ssh /work/{SSHAutoConnect,WeirdX/core,WeirdX/helper}
+  docker exec -e SSHAUTOCONNECT_WEIRDX="$launcher" "$desktop" bash -ec '
+    mkdir -p /root/.ssh /work/SSHAutoConnect
     cp /fixture/known /root/.ssh/known_hosts
     chmod 600 /root/.ssh/known_hosts
-    cp -R /fork/.git /work/WeirdX/
     cd /work/SSHAutoConnect
     cp -r /app/{.mvn,pom.xml,LICENSE.md,scripts,src} .
     java scripts/Build.java -Dmaven.repo.local=/root/.m2/repository -DskipTests package
-    test -x target/app/SSHAutoConnect/lib/app/weirdx/WeirdXHelper/bin/WeirdXHelper
+    test -x "$SSHAUTOCONNECT_WEIRDX"
     cookie=$(openssl rand -hex 16)
     touch /tmp/probe.auth /tmp/empty.auth
     xauth -f /tmp/probe.auth add :78 MIT-MAGIC-COOKIE-1 "$cookie"
@@ -97,12 +105,13 @@ EOF
     cp target/surefire-reports/TEST-de.kneitzel.AppLifecycleTest.xml target/x11-quit-reports/probe.xml
     mvn -B -ntp -Dx11.quit.phase=login -Dx11.tabs.key=/fixture/key -Dtest=AppLifecycleTest#quitCancelsPendingX11 test
     cp target/surefire-reports/TEST-de.kneitzel.AppLifecycleTest.xml target/x11-quit-reports/login.xml
-    cat > target/weirdx/WeirdXHelper/bin/WeirdXHelper <<EOF
+    cat > target/block-probe/blocked-weirdx <<EOF
 #!/bin/sh
 echo \$\$ > /tmp/x11-quit-bootstrap
 exec sleep 60
 EOF
-    mvn -B -ntp -Dx11.quit.phase=bootstrap -Dx11.tabs.key=/fixture/key -Dtest=AppLifecycleTest#quitCancelsPendingX11 test
+    chmod +x target/block-probe/blocked-weirdx
+    SSHAUTOCONNECT_WEIRDX="$PWD/target/block-probe/blocked-weirdx" mvn -B -ntp -Dx11.quit.phase=bootstrap -Dx11.tabs.key=/fixture/key -Dtest=AppLifecycleTest#quitCancelsPendingX11 test
     cp target/surefire-reports/TEST-de.kneitzel.AppLifecycleTest.xml target/x11-quit-reports/bootstrap.xml
   '
   artifacts="$proof/target/ui-qualification"
@@ -112,13 +121,11 @@ EOF
   exit
 fi
 docker exec "$desktop" bash -ec '
-  mkdir -p /work/{core,helper,prototypes/private-x11,src/main/java/de/kneitzel/runtime}
+  mkdir -p /work/{prototypes/private-x11,src/main/java/de/kneitzel/runtime}
   cd /work
-  cp /fork/{pom.xml,COPYING,NOTICE} .
-  for mod in core helper; do cp -r /fork/$mod/{src,pom.xml} $mod/; done
   cp -r /proof/{src,pom.xml} prototypes/private-x11/
-  cp /app/src/main/java/de/kneitzel/runtime/PrivateDisplay.java src/main/java/de/kneitzel/runtime/
-  mvn -B -ntp clean install
+  cp /app/src/main/java/de/kneitzel/runtime/{PrivateDisplay,LocalX11Server}.java src/main/java/de/kneitzel/runtime/
+  mvn -B -ntp -f prototypes/private-x11/pom.xml -DskipTests clean test
 '
 artifacts="$proof/target/ui-qualification"
 mkdir -p "$artifacts"
@@ -127,7 +134,7 @@ if [[ $mode == --rootless ]]; then
   result=0
   for scale in 1 2; do
     docker exec -w /work/prototypes/private-x11 -e GDK_SCALE="$scale" "$desktop" mvn -B -ntp \
-      -Dx11.fixture=/fixture -Dx11.port=22 -Dx11.images=/work/helper/target/app \
+      -Dx11.fixture=/fixture -Dx11.port=22 -Dx11.launcher="$launcher" \
       -Dx11.rootless=true "-Dtest=$rootless_tests" test || result=$?
     docker cp "$desktop:/work/prototypes/private-x11/target/surefire-reports/TEST-de.kneitzel.runtime.IsolationTest.xml" \
       "$artifacts/rootless-${scale}x.xml"
@@ -145,7 +152,7 @@ if [[ $mode == --extensions ]]; then
   extension_tests=${X11_EXTENSION_TESTS:-IsolationTest#desktopCompatibility+privateSecurity+managedClose+gtkEntry+qtTerminal}
   result=0
   docker exec -w /work/prototypes/private-x11 "$desktop" mvn -B -ntp \
-    -Dx11.fixture=/fixture -Dx11.port=22 -Dx11.images=/work/helper/target/app \
+    -Dx11.fixture=/fixture -Dx11.port=22 -Dx11.launcher="$launcher" \
     -Dx11.extensions=true "-Dtest=$extension_tests" test || result=$?
   docker cp "$desktop:/work/prototypes/private-x11/target/surefire-reports/TEST-de.kneitzel.runtime.IsolationTest.xml" \
     "$artifacts/extensions.xml" || true
@@ -162,7 +169,7 @@ for scale in 1 2; do
   tests=IsolationTest
   if [[ $scale == 2 ]]; then tests='IsolationTest#remoteDialog+terminalInput+clockResize+nativeEvents'; fi
   docker exec -w /work/prototypes/private-x11 -e GDK_SCALE="$scale" "$desktop" mvn -B -ntp \
-    -Dx11.fixture=/fixture -Dx11.port=22 -Dx11.images=/work/helper/target/app \
+    -Dx11.fixture=/fixture -Dx11.port=22 -Dx11.launcher="$launcher" \
     -Dx11.ui=true "-Dtest=$tests" test
   for app in xmessage xclock; do
     docker cp "$desktop:/work/prototypes/private-x11/target/$app-${scale}x.png" "$artifacts/"
