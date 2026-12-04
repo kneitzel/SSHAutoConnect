@@ -22,7 +22,12 @@ with TemporaryDirectory(prefix="sshautoconnect-launch-") as profile:
             try:
                 exit_code = process.wait(timeout=10)
             except subprocess.TimeoutExpired:
-                process.kill()
+                if os.name == "nt":
+                    subprocess.run(
+                        ["taskkill", "/F", "/T", "/PID", str(process.pid)], check=True
+                    )
+                else:
+                    process.kill()
             else:
                 print(log.read_text(encoding="utf-8", errors="replace"), file=sys.stderr)
                 sys.exit(f"{launcher.name} exited during startup with code {exit_code}")
