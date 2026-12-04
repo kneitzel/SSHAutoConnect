@@ -28,3 +28,9 @@ returned `Accept` with exit code 37 after a native click, and `id -un` returned
 `bob` in the same terminal afterwards.
 
 [Packaged launcher qualification](prototypes/private-x11/README.md#packaged-launcher)
+
+The final macOS arm64 app image also passed 60 app tests with 5 skipped.
+Over SSH, Rootless main and dialog windows received native mouse and key
+events, resized in both directions, and closed independently. The untrusted
+OpenSSH system path through XQuartz 2.8.6 passed native `xmessage` clicks and
+keyboard input in `xterm`.
