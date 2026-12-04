@@ -14,7 +14,7 @@ trap cleanup EXIT
 mkdir -p "$home"/{.ssh,.config/SSHAutoConnect}
 cp /fixture/known "$home/.ssh/known_hosts"
 cat > "$home/.config/SSHAutoConnect/config.json" <<'JSON'
-{"schemaVersion":3,"profiles":[{"id":"profile-a","name":"Pilot alice","targets":[{"id":"target-a","name":"Pilot alice","hostname":"127.0.0.1","username":"alice","privateKeyPath":"/fixture/key","x11Mode":"PRIVATE"}]},{"id":"profile-b","name":"Pilot bob","targets":[{"id":"target-b","name":"Pilot bob","hostname":"127.0.0.1","username":"bob","privateKeyPath":"/fixture/key","x11Mode":"PRIVATE_UNTRUSTED"}]}]}
+{"schemaVersion":3,"profiles":[{"id":"profile-a","name":"Pilot alice","targets":[{"id":"target-a","name":"Pilot alice","hostname":"127.0.0.1","username":"alice","privateKeyPath":"/fixture/key","x11Mode":"PRIVATE"}]},{"id":"profile-b","name":"Pilot bob","targets":[{"id":"target-b","name":"Pilot bob","hostname":"127.0.0.1","username":"bob","privateKeyPath":"/fixture/key","x11Mode":"PRIVATE_UNTRUSTED","rootlessX11":true}]}]}
 JSON
 # GTK draws the JavaFX windows on this Xvfb instance. The launcher has no system
 # forwarding tools on PATH and opens the integrated backend for both profiles.
@@ -102,6 +102,19 @@ vendor=$(remote bob 'cat ~/package-vendor')
 wait_for remote bob 'test -s ~/package-policy'
 [[ $(remote bob 'cat ~/package-policy') == restricted ]]
 printf 'untrusted integrated profile: SECURITY management and root image denied\n'
+enter 'timeout 25 rootless-client > ~/package-rootless-events'
+rootless_window() { xdotool search --all --onlyvisible --pid "$bob" --name "^WeirdX: Rootless $1$"; }
+wait_for rootless_window main >/dev/null
+wait_for rootless_window dialog >/dev/null
+rootless_main=$(rootless_window main)
+rootless_dialog=$(rootless_window dialog)
+[[ $rootless_main != "$rootless_dialog" ]]
+xprop -id "$rootless_dialog" WM_TRANSIENT_FOR | grep -qw "$(printf '0x%x' "$rootless_main")"
+ui-events "$rootless_dialog"
+wait_for remote bob "grep -qx 'close dialog' ~/package-rootless-events"
+ui-events "$rootless_main"
+wait_for remote bob "grep -qx 'close main' ~/package-rootless-events"
+printf 'configured rootless profile: separate owned stages and both close requests verified\n'
 ps -o pid,rss,comm -p "$app_pid,$alice,$bob" | tee "$artifacts/memory.txt"
 for helper in "$alice" "$bob"; do
   if lsof -nP -a -p "$helper" -iTCP -sTCP:LISTEN; then exit 1; fi

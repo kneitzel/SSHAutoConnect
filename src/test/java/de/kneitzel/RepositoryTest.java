@@ -95,6 +95,7 @@ class RepositoryTest {
                 .getAsJsonArray("targets").get(0).getAsJsonObject();
         stored.remove("x11Mode");
         stored.remove("allowPrivateX11");
+        stored.remove("rootlessX11");
         var file = temp.resolve("x11.json");
         Files.writeString(file, gson.toJson(root));
         var repository = new ConfigurationRepository(file);
@@ -105,12 +106,15 @@ class RepositoryTest {
         assertEquals("/fixture/xauth", migrated.getXauthPath());
         assertTrue(migrated.isTrustedX11());
         assertFalse(migrated.isAllowPrivateX11());
+        assertFalse(migrated.isRootlessX11());
         migrated.setX11Mode(X11Mode.AUTOMATIC);
         migrated.setAllowPrivateX11(true);
+        migrated.setRootlessX11(true);
         repository.save(upgraded);
         var reloaded = new ConfigurationRepository(file).load().getProfiles().getFirst().sshTarget();
         assertEquals(X11Mode.AUTOMATIC, reloaded.getX11Mode());
         assertTrue(reloaded.isAllowPrivateX11());
+        assertTrue(reloaded.isRootlessX11());
         Files.writeString(file, Files.readString(file).replace("AUTOMATIC", "UNKNOWN_DISPLAY"));
         var recovery = new ConfigurationRepository(file);
         assertThrows(IOException.class, recovery::load);

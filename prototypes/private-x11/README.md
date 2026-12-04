@@ -73,6 +73,14 @@ under `target/ui-qualification/`. For a focused reproduction, set
 `X11_EXTENSION_TESTS` to a Surefire selector such as
 `IsolationTest#privateSecurity+restrictedBootstrap`.
 
+Run `./prototypes/private-x11/verify-ui.sh --rootless` to qualify independent
+native stages using a two-window Xlib application and a GTK 3 modal dialog over
+SSH. The Xlib case exercises trusted and untrusted forwarding, focus and
+stage-local input, resize in both directions, painting beyond the virtual
+root, and independent close. Both cases run on the isolated Linux desktop at
+1× and 2× and save screenshots and JUnit reports under
+`target/ui-qualification/`.
+
 The private SECURITY cases check separate trusted and untrusted connections
 on the same helper and the production adapter's untrusted bootstrap. They
 exercise authorization expiry and live revocation, extension discovery, and
@@ -106,5 +114,7 @@ After opening a second profile, it records resident memory and verifies both
 helpers have no listening TCP socket. Closing the first tab reaps its child.
 A subsequent command in the other tab reaches the original display ID.
 The second profile uses the restricted integrated backend and checks root
-image access and SECURITY discovery through the launched application.
+image access and SECURITY discovery through the launched application. It also
+starts the Xlib main window and dialog in rootless mode and closes them
+independently through their native stages.
 Screenshots and measurements are written to `target/package-qualification/`.

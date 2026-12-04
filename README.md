@@ -171,10 +171,16 @@ Each tab owns its SSH login, remote PTY and X11 forwarding. The profile’s
 regular **Connect** and **Disconnect** actions control its separate JSch session.
 The tab reports the selected backend and forwarding policy.
 
+Choose **Open separate windows on the integrated display (rootless)** on the
+profile's **X11** tab to open each managed application window or dialog in its
+own native stage. The option applies to both integrated trust policies and to
+integrated fallback in **Automatic** mode. Existing profiles open on a shared
+virtual screen until the option is selected.
+
 | Display backend | Behavior |
 | --- | --- |
 | System display | The existing Unix OpenSSH connection forwards to the profile’s display override, the launch environment’s `DISPLAY`, or the XQuartz launchd socket. OpenSSH owns authentication and cookies. Untrusted forwarding is the default. The profile can explicitly allow trusted forwarding. |
-| Integrated display | A dedicated SSHJ login negotiates X11 forwarding. The first client with a valid setup starts the bundled WeirdX helper. Its JavaFX window represents the tab’s private display. Closing the last X window leaves the shell and helper available for the next program. Closing the terminal ends the owned login and helper. |
+| Integrated display | A dedicated SSHJ login negotiates X11 forwarding. The first client with a valid setup starts the bundled WeirdX helper. WeirdX presents the tab’s private display as a virtual desktop or as separate windows according to the profile. Closing the last X window leaves the shell and helper available for the next program. Closing the terminal ends the owned login and helper. |
 | Integrated display — untrusted forwarding | The same private helper starts with a generated untrusted authorization for all forwarded clients. This profile hides SECURITY administration and protects trusted resources, root image data and global input. Individual applications can require operations outside the restricted policy. |
 | Automatic | An authenticated `xdpyinfo` check selects a usable system display. A missing discovered display can use WeirdX when the profile allows integrated fallback. The selected trust level determines the integrated policy. Display and authorization failures, missing probe tools and timeouts are reported in the tab. |
 

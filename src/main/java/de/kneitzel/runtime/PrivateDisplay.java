@@ -27,6 +27,8 @@ final class PrivateDisplay implements AutoCloseable {
     private final byte[] local = new byte[16];
     /** Whether forwarded clients must be admitted with a restricted SECURITY authorization. */
     private final boolean restricted;
+    /** Local helper protocol selecting the presentation mode for this transport. */
+    private final int version;
     /** Helper-generated authorization used only for the restricted forwarding policy. */
     private byte[] restrictedCookie;
     /** Dedicated child, never shared between transports. */
@@ -71,9 +73,16 @@ final class PrivateDisplay implements AutoCloseable {
 
     /** Creates a private display with a fixed transport trust policy. */
     PrivateDisplay(Path images, java.util.function.Consumer<String> failureStatus, boolean restricted) {
+        this(images, failureStatus, restricted, false);
+    }
+
+    /** Creates a display with fixed authorization and local presentation settings. */
+    PrivateDisplay(Path images, java.util.function.Consumer<String> failureStatus, boolean restricted,
+                   boolean rootless) {
         this.images = images;
         this.failureStatus = failureStatus;
         this.restricted = restricted;
+        this.version = rootless ? ROOTLESS_VERSION : VERSION;
         var random = new SecureRandom();
         random.nextBytes(proxy);
         random.nextBytes(local);
@@ -94,13 +103,13 @@ final class PrivateDisplay implements AutoCloseable {
                 fromHelper = new DataInputStream(helper.getInputStream());
                 var expiry = killOnTimeout();
                 try {
-                    toHelper.writeInt(VERSION);
+                    toHelper.writeInt(version);
                     synchronized (this) {
                         if (closed) throw new IOException("Private display closed");
                         toHelper.write(local);
                     }
                     toHelper.flush();
-                    if (fromHelper.readInt() != VERSION) throw new IOException("Unexpected display greeting");
+                    if (fromHelper.readInt() != version) throw new IOException("Unexpected display greeting");
                 } finally {
                     expiry.cancel(false);
                 }

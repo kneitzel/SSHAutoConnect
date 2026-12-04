@@ -130,6 +130,7 @@ public class SshConfigForm extends VBox implements HasViewModel {
         set("trustedX11", config.isTrustedX11());
         set("x11Mode", config.getX11Mode());
         set("allowPrivateX11", config.isAllowPrivateX11());
+        set("rootlessX11", config.isRootlessX11());
         set("uploadDirectory", config.getUploadDirectory());
         set("autoConnect", config.isAutoConnect());
         set("saveCredentials", config.isSaveCredentials());
@@ -179,6 +180,7 @@ public class SshConfigForm extends VBox implements HasViewModel {
         result.setTrustedX11(d.isTrustedX11());
         result.setX11Mode(d.getX11Mode());
         result.setAllowPrivateX11(d.isAllowPrivateX11());
+        result.setRootlessX11(d.isRootlessX11());
         result.setUploadDirectory(d.getUploadDirectory());
         result.setAutoConnect(d.isAutoConnect());
         result.setSaveCredentials(d.isSaveCredentials());

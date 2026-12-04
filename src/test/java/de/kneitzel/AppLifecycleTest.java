@@ -767,6 +767,7 @@ class AppLifecycleTest {
             ((CheckBox) window.getScene().lookup("#trustedX11")).setSelected(true);
             chooseX11Mode(window, X11Mode.AUTOMATIC);
             ((CheckBox) window.getScene().lookup("#allowPrivateX11")).setSelected(true);
+            ((CheckBox) window.getScene().lookup("#rootlessX11")).setSelected(true);
             showSettings(window, "Desktop endpoints");
             changeEndpoint(window, "Add VNC", "Add VNC endpoint", dialog -> {
                 assertEquals("5900", field(dialog, "desktopPort").getText());
@@ -785,17 +786,21 @@ class AppLifecycleTest {
         assertTrue(mixed.sshTarget().isTrustedX11());
         assertEquals(X11Mode.AUTOMATIC, mixed.sshTarget().getX11Mode());
         assertTrue(mixed.sshTarget().isAllowPrivateX11());
+        assertTrue(mixed.sshTarget().isRootlessX11());
         Fx.call(() -> {
             button(stage, "Edit").fire();
             var window = editor();
             showSettings(window, "X11");
             assertEquals(X11Mode.AUTOMATIC, ((ComboBox<?>) window.getScene().lookup("#x11Mode")).getValue());
+            assertTrue(((CheckBox) window.getScene().lookup("#rootlessX11")).isSelected());
+            ((CheckBox) window.getScene().lookup("#rootlessX11")).setSelected(false);
             chooseX11Mode(window, X11Mode.PRIVATE);
             button(window, "Cancel").fire();
             return null;
         });
         waitUntil(AppLifecycleTest::profileEditorClosed);
         assertEquals(X11Mode.AUTOMATIC, repo.load().getProfiles().getFirst().sshTarget().getX11Mode());
+        assertTrue(repo.load().getProfiles().getFirst().sshTarget().isRootlessX11());
         Fx.call(() -> {
             button(stage, "New profile").fire();
             var window = editor();

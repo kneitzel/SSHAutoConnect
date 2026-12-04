@@ -4,8 +4,8 @@ set -euo pipefail
 cd "$(dirname "$0")"
 proof=$PWD
 mode=${1:-helper}
-if [[ $mode != helper && $mode != --tabs && $mode != --package && $mode != --extensions ]]; then
-  printf 'Usage: %s [--tabs|--package|--extensions]\n' "$0" >&2
+if [[ $mode != helper && $mode != --tabs && $mode != --package && $mode != --extensions && $mode != --rootless ]]; then
+  printf 'Usage: %s [--tabs|--package|--extensions|--rootless]\n' "$0" >&2
   exit 2
 fi
 app=$(cd ../.. && pwd)
@@ -27,7 +27,11 @@ if [[ $mode == --extensions ]]; then
   server_image=$(docker build -q --target extensions fixture)
   ui_image=$(docker build -q --target extensions -f fixture/Dockerfile.ui fixture)
 else
-  server_image=$(docker build -q fixture)
+  if [[ $mode == --rootless ]]; then
+    server_image=$(docker build -q --target rootless fixture)
+  else
+    server_image=$(docker build -q fixture)
+  fi
   ui_image=$(docker build -q -f fixture/Dockerfile.ui fixture)
 fi
 sshd=$(docker run --rm -d -v "$scratch/key.pub:/fixture/key.pub:ro" "$server_image")
@@ -45,6 +49,7 @@ desktop=$(docker run --rm --init -d --network "container:$sshd" -e DISPLAY=:77 \
   -v "${X11_UI_MAVEN_CACHE:-weirdx-ui-maven}:/root/.m2/repository" "$ui_image" \
   Xvfb :77 -screen 0 1700x1200x24 -noreset -nolisten tcp)
 if [[ $mode == --package ]]; then
+  result=0
   docker exec "$desktop" bash -ec '
     mkdir -p /work/{SSHAutoConnect,WeirdX}
     cp -R /fork/.git /work/WeirdX/
@@ -52,10 +57,12 @@ if [[ $mode == --package ]]; then
     cp -R /app/{.mvn,pom.xml,LICENSE.md,scripts,src} .
     java scripts/Build.java -Dmaven.repo.local=/root/.m2/repository clean verify
     bash /proof/fixture/packaged.sh target/app/SSHAutoConnect /work/package-evidence
-  '
+  ' || result=$?
   mkdir -p "$proof/target/package-qualification"
-  docker cp "$desktop:/work/package-evidence/." "$proof/target/package-qualification/"
-  exit
+  if docker exec "$desktop" test -d /work/package-evidence; then
+    docker cp "$desktop:/work/package-evidence/." "$proof/target/package-qualification/"
+  fi
+  exit "$result"
 fi
 if [[ $mode == --tabs ]]; then
   docker exec "$desktop" bash -ec '
@@ -115,6 +122,23 @@ docker exec "$desktop" bash -ec '
 '
 artifacts="$proof/target/ui-qualification"
 mkdir -p "$artifacts"
+if [[ $mode == --rootless ]]; then
+  result=0
+  for scale in 1 2; do
+    docker exec -w /work/prototypes/private-x11 -e GDK_SCALE="$scale" "$desktop" mvn -B -ntp \
+      -Dx11.fixture=/fixture -Dx11.port=22 -Dx11.images=/work/helper/target/app \
+      -Dx11.rootless=true -Dtest=IsolationTest#rootlessWindows+rootlessGtk test || result=$?
+    docker cp "$desktop:/work/prototypes/private-x11/target/surefire-reports/TEST-de.kneitzel.runtime.IsolationTest.xml" \
+      "$artifacts/rootless-${scale}x.xml"
+    for window in rootless-gtk-main rootless-gtk-dialog rootless-resize; do
+      screenshot="/work/prototypes/private-x11/target/$window-${scale}x.png"
+      if docker exec "$desktop" test -f "$screenshot"; then
+        docker cp "$desktop:$screenshot" "$artifacts/"
+      fi
+    done
+  done
+  exit "$result"
+fi
 if [[ $mode == --extensions ]]; then
   extension_tests=${X11_EXTENSION_TESTS:-IsolationTest#desktopCompatibility+privateSecurity+managedClose+gtkEntry+qtTerminal}
   result=0

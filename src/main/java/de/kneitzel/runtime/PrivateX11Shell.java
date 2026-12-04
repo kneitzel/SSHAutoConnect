@@ -58,7 +58,7 @@ public final class PrivateX11Shell implements SshShell {
             throws IOException, InterruptedException {
         var ssh = new SSHClient();
         var status = new Status();
-        var display = new PrivateDisplay(helperImages(), status::set, restricted);
+        var display = new PrivateDisplay(helperImages(), status::set, restricted, target.isRootlessX11());
         boolean attached = false;
         try {
             login.cancelWith(() -> closeSocket(ssh));
@@ -91,6 +91,7 @@ public final class PrivateX11Shell implements SshShell {
                 display.negotiate(ssh, session);
                 String support = java.io.File.separatorChar == '/' ? "" : " · Windows pilot";
                 status.set("WeirdX · private SSH display · "
+                        + (target.isRootlessX11() ? "separate windows · " : "")
                         + (restricted ? "untrusted forwarding selected"
                                 : "applications in this remote account share trust")
                         + support);

@@ -303,6 +303,152 @@ class IsolationTest {
                 Integer.toString(bounds[1] + bounds[3] / 2), "click", "1");
     }
 
+    /** A real Xlib application observes native focus, input, resize and close on separate stages. */
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named = "x11.rootless", matches = "true")
+    void rootlessWindows(boolean restricted) throws Exception {
+        try (var a = new Terminal("alice", new SSHClient(), restricted, true);
+                var session = a.ssh.startSession();
+                var app = session.exec("DISPLAY=" + a.address + " timeout 30 rootless-client");
+                var output = new BufferedReader(new InputStreamReader(app.getInputStream(), StandardCharsets.US_ASCII))) {
+            assertEquals("ready", output.readLine());
+            String main = nativeWindow(app, "^WeirdX: Rootless main$");
+            String dialog = nativeWindow(app, "^WeirdX: Rootless dialog$");
+            assertNotEquals(main, dialog);
+            assertNativeOwner(dialog, main);
+            int scale = Integer.parseInt(System.getenv().getOrDefault("GDK_SCALE", "1"));
+            rootlessInput(main, "m", scale);
+            expectRootless(output, "focus main");
+            expectRootless(output, "button main 25 40");
+            expectRootless(output, "key main m");
+            rootlessInput(dialog, "d", scale);
+            expectRootless(output, "focus dialog");
+            expectRootless(output, "button dialog 25 40");
+            expectRootless(output, "key dialog d");
+            nativeTool("xdotool", "windowsize", dialog, "" + 270 * scale, "" + 145 * scale);
+            expectRootless(output, "size dialog 270 145");
+            rootlessInput(main, "s", scale);
+            expectRootless(output, "focus main");
+            expectRootless(output, "size main 420 260");
+            assertNativeSize(main, 420 * scale, 260 * scale);
+            nativeTool("xdotool", "windowsize", main, "" + 760 * scale, "" + 500 * scale);
+            expectRootless(output, "size main 760 500");
+            assertRightEdgePainted(main, scale);
+            nativeTool("ui-events", dialog);
+            expectRootless(output, "close dialog");
+            assertStageGone("^WeirdX: Rootless dialog$");
+            rootlessInput(main, "r", scale);
+            expectRootless(output, "key main r");
+            nativeTool("ui-events", main);
+            expectRootless(output, "close main");
+            app.join(5, TimeUnit.SECONDS);
+            assertEquals(0, app.getExitStatus());
+            assertStageGone("^WeirdX: Rootless main$");
+            a.vendor();
+        }
+    }
+
+    /** Requires a client-side ConfigureWindow to resize its native stage. */
+    private static void assertNativeSize(String stage, int width, int height) throws Exception {
+        for (int attempt = 0; attempt < 30; attempt++) {
+            var geometry = new ProcessBuilder("xdotool", "getwindowgeometry", "--shell", stage).start();
+            if (geometry.waitFor(1, TimeUnit.SECONDS) && geometry.exitValue() == 0) {
+                var fields = new String(geometry.getInputStream().readAllBytes(), StandardCharsets.US_ASCII)
+                        .lines().toList();
+                if (fields.contains("WIDTH=" + width) && fields.contains("HEIGHT=" + height)) return;
+            }
+            geometry.destroyForcibly();
+            Thread.sleep(100);
+        }
+        fail("The native stage did not reach " + width + " × " + height);
+    }
+
+    /** Checks drawable pixels beyond the original virtual root after the native resize. */
+    private static void assertRightEdgePainted(String stage, int scale) throws Exception {
+        var image = Path.of("target", "rootless-resize-" + scale + "x.png");
+        int x = 710 * scale, y = 460 * scale;
+        int color = -1;
+        for (int attempt = 0; attempt < 20; attempt++) {
+            nativeTool("import", "-window", stage, image.toString());
+            var pixels = javax.imageio.ImageIO.read(image.toFile());
+            if (pixels.getWidth() > x && pixels.getHeight() > y) {
+                color = pixels.getRGB(x, y) & 0xffffff;
+                if (color == 0x446688) return;
+            }
+            Thread.sleep(100);
+        }
+        fail("No test rectangle at " + x + "," + y + " in " + image + ", pixel=" + color);
+    }
+
+    /** Drives a real GTK X11 application with a modal dialog mapped to an owned stage. */
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named = "x11.rootless", matches = "true")
+    void rootlessGtk() throws Exception {
+        try (var a = new Terminal("alice", new SSHClient(), false, true);
+                var session = a.ssh.startSession();
+                var app = session.exec("DISPLAY=" + a.address + " GDK_BACKEND=x11 timeout 25 rootless-gtk");
+                var output = new BufferedReader(new InputStreamReader(app.getInputStream(), StandardCharsets.US_ASCII))) {
+            String version = output.readLine();
+            assertNotNull(version);
+            assertTrue(version.startsWith("GTK 3."), version);
+            System.out.println(version);
+            String main = nativeWindow(app, "^WeirdX: Rootless GTK main$");
+            String dialog = nativeWindow(app, "^WeirdX: Rootless GTK dialog$");
+            assertNativeOwner(dialog, main);
+            String scale = System.getenv().getOrDefault("GDK_SCALE", "1");
+            nativeTool("import", "-window", dialog, "target/rootless-gtk-dialog-" + scale + "x.png");
+            nativeTool("xdotool", "windowfocus", dialog, "type", "--delay", "45", "Fx42");
+            nativeTool("xdotool", "key", "Return");
+            expectRootless(output, "gtk accepted Fx42");
+            assertStageGone("^WeirdX: Rootless GTK dialog$");
+            nativeTool("import", "-window", main, "target/rootless-gtk-main-" + scale + "x.png");
+            nativeTool("ui-events", main);
+            expectRootless(output, "gtk main closed");
+            app.join(5, TimeUnit.SECONDS);
+            assertEquals(0, app.getExitStatus());
+            a.vendor();
+        }
+    }
+
+    /** Compares the native transient property with the owning JavaFX stage. */
+    private static void assertNativeOwner(String dialog, String main) throws Exception {
+        var property = new ProcessBuilder("xprop", "-id", dialog, "WM_TRANSIENT_FOR").start();
+        assertTrue(property.waitFor(4, TimeUnit.SECONDS));
+        assertEquals(0, property.exitValue());
+        assertTrue(new String(property.getInputStream().readAllBytes(), StandardCharsets.US_ASCII)
+                .contains("0x" + Long.toHexString(Long.parseLong(main))));
+    }
+
+    /** Requires the native stage to disappear after a remote client destroys its window. */
+    private static void assertStageGone(String title) throws Exception {
+        for (int attempt = 0; attempt < 30; attempt++) {
+            var search = new ProcessBuilder("xdotool", "search", "--onlyvisible", "--name", title).start();
+            if (search.waitFor(1, TimeUnit.SECONDS) && search.exitValue() == 1) return;
+            search.destroyForcibly();
+            Thread.sleep(100);
+        }
+        fail("Stage remained visible: " + title);
+    }
+
+    /** Directs physical events exclusively at the chosen native fixture stage. */
+    private static void rootlessInput(String stage, String key, int scale) throws Exception {
+        nativeTool("xdotool", "windowraise", stage, "windowfocus", stage, "mousemove", "--window", stage,
+                "" + 25 * scale, "" + 40 * scale, "click", "1", "key", key);
+    }
+
+    /** Waits for the remote application to report the named X11 event. */
+    private static void expectRootless(BufferedReader output, String expected) {
+        assertTimeoutPreemptively(java.time.Duration.ofSeconds(6), () -> {
+            String line;
+            while ((line = output.readLine()) != null) {
+                System.out.println(line);
+                if (line.equals(expected)) return;
+            }
+            fail("Missing client event: " + expected);
+        }, "Missing client event: " + expected);
+    }
+
     /** Native input on the dedicated Xvfb desktop drives a real remote Athena dialog. */
     @Test
     @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named = "x11.ui", matches = "true")
@@ -459,6 +605,11 @@ class IsolationTest {
 
     /** Waits for the visible helper stage or reports an early remote program exit. */
     private static String nativeWindow(Session.Command cmd) throws Exception {
+        return nativeWindow(cmd, "^WeirdX private display$");
+    }
+
+    /** Resolves a visible native window created by the helper. */
+    private static String nativeWindow(Session.Command cmd, String title) throws Exception {
         for (int i = 0; i < 100; i++) {
             if (cmd.getExitStatus() != null)
                 fail(new String(cmd.getErrorStream().readAllBytes(), StandardCharsets.UTF_8));
@@ -468,7 +619,7 @@ class IsolationTest {
                                     "search",
                                     "--onlyvisible",
                                     "--name",
-                                    "^WeirdX private display$")
+                                    title)
                             .start();
             if (search.waitFor(1, TimeUnit.SECONDS) && search.exitValue() == 0)
                 return new String(search.getInputStream().readAllBytes(), StandardCharsets.US_ASCII)
@@ -477,7 +628,7 @@ class IsolationTest {
                         .orElseThrow();
             Thread.sleep(100);
         }
-        throw new AssertionError("JavaFX stage did not open");
+        throw new AssertionError("JavaFX stage did not open: " + title);
     }
 
     /** Runs a bounded native desktop action in the isolated qualification container. */
@@ -722,12 +873,18 @@ class IsolationTest {
 
         /** Opens a real SSH PTY and registers the chosen fixed helper trust policy. */
         Terminal(String user, SSHClient client, boolean restricted) throws Exception {
+            this(user, client, restricted, false);
+        }
+
+        /** Opens a fixture SSH PTY with the selected trust and presentation. */
+        Terminal(String user, SSHClient client, boolean restricted, boolean rootless) throws Exception {
             ssh = connect(client, "known");
             try {
                 login(ssh, user);
                 Session session = ssh.startSession();
                 session.allocatePTY("xterm", 80, 24, 0, 0, Map.of());
-                display = new PrivateDisplay(Path.of(System.getProperty("x11.images")), ignored -> {}, restricted);
+                display = new PrivateDisplay(Path.of(System.getProperty("x11.images")),
+                        ignored -> {}, restricted, rootless);
                 display.negotiate(ssh, session);
                 shell = session.startShell();
                 lines = new BufferedReader(new InputStreamReader(shell.getInputStream(), StandardCharsets.UTF_8));

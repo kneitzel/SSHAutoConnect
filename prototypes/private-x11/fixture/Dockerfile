@@ -9,6 +9,8 @@ COPY shared-client.c /tmp/shared-client.c
 RUN cc -Wall -Werror -o /usr/local/bin/shared-client /tmp/shared-client.c -lX11 -lX11-xcb -lxcb
 COPY ui-events.c /tmp/ui-events.c
 RUN cc -Wall -Werror -o /usr/local/bin/ui-events /tmp/ui-events.c -lX11
+COPY rootless-client.c /tmp/rootless-client.c
+RUN cc -Wall -Werror -o /usr/local/bin/rootless-client /tmp/rootless-client.c -lX11
 
 FROM transport AS extensions
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
@@ -16,5 +18,11 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
 COPY security-probe.c /tmp/security-probe.c
 RUN cc -Wall -Werror -o /usr/local/bin/security-probe /tmp/security-probe.c -lX11 -lXext
 COPY desktop-probe.sh /usr/local/bin/desktop-probe
+
+FROM transport AS rootless
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    libgtk-3-dev fonts-dejavu-core && rm -rf /var/lib/apt/lists/*
+COPY rootless-gtk.c /tmp/
+RUN cc -Wall -Werror -o /usr/local/bin/rootless-gtk /tmp/rootless-gtk.c $(pkg-config --cflags --libs gtk+-3.0)
 
 FROM transport

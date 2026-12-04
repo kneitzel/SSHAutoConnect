@@ -17,6 +17,7 @@
             <DirectBinding control="xauthPath" property="text" path="xauthPath" direction="both"/>
             <DirectBinding control="x11Mode" property="value" path="x11Mode" direction="both"/>
             <DirectBinding control="allowPrivateX11" property="selected" path="allowPrivateX11" direction="both"/>
+            <DirectBinding control="rootlessX11" property="selected" path="rootlessX11" direction="both"/>
             <DirectBinding control="trustedX11" property="selected" path="trustedX11" direction="both"/>
             <DirectBinding control="uploadDirectory" property="text" path="uploadDirectory" direction="both"/>
             <DirectBinding control="autoConnect" property="selected" path="autoConnect" direction="both"/>
@@ -61,6 +62,7 @@
                     <Label text="Display backend"/>
                     <ComboBox fx:id="x11Mode"/>
                     <CheckBox fx:id="allowPrivateX11" text="Automatic mode may use the integrated display at the selected trust level"/>
+                    <CheckBox fx:id="rootlessX11" text="Open separate windows on the integrated display (rootless)"/>
                     <Label wrapText="true" text="Applications using the same account can read that account’s Xauthority entries. Keep trusted and untrusted applications under separate remote accounts when they need separate security domains."/>
                     <Label text="Local display override"/>
                     <TextField fx:id="x11Display" promptText="Use the local display"/>
