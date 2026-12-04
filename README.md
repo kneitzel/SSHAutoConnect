@@ -11,11 +11,14 @@ Use JDK 25 and Git to verify and package the app.
 java scripts/Build.java clean verify
 ```
 
-The build fetches pinned source revisions of NeitzelLib, JediTermFX and WeirdX,
-builds them in disposable checkouts and installs their snapshots into the
-isolated `.build/maven-repository` cache. The build obtains the WeirdX commit
-from the checkout named by `WEIRDX_CHECKOUT`, a sibling WeirdX checkout, or
-the GitHub fork, in that order. Each source supplies the same pinned revision.
+The build installs the pinned NeitzelLib source revision into the isolated
+`.build/maven-repository` cache. Maven resolves timestamped JediTermFX and
+WeirdX snapshots from Gitea. Packaging creates the native WeirdX helper image
+from the published JARs and includes the source ZIP from the same snapshot.
+[Gitea Maven package registry](https://gitea.neitzel.de/konrad/-/packages?type=maven)
+
+To update the library pins, set `jeditermfx.version` and `weirdx.version` in
+`pom.xml` to the desired timestamped snapshots.
 To use a different local cache, pass `-Dmaven.repo.local=/path/to/cache`.
 After bootstrapping, you can invoke Maven directly with the same cache:
 
@@ -305,12 +308,12 @@ Additional Maven options are forwarded by both wrappers.
 
 The image's `notices/` directory contains the runtime inventory in
 `components.properties` and `runtime-dependencies.txt`, the WeirdX source
-ZIP from the pinned commit, and the OpenJFX license and third-party notices.
+ZIP from the pinned snapshot, and the OpenJFX license and third-party notices.
 The WeirdX launcher uses its own bundled runtime and platform JavaFX modules.
 It renders with the JVM's logical monospaced font. The build supplies no font
 files for the helper's renderer.
 
-Run `./prototypes/private-x11/verify-ui.sh --package` to rebuild from sources
+Run `./prototypes/private-x11/verify-ui.sh --package` to build the app image
 on Linux and drive the installed launcher against an isolated OpenSSH fixture.
 The script tests an xmessage click, xterm typing, xclock resize, independent
 profile lifecycles and child-process cleanup. Xvfb supplies the local GTK

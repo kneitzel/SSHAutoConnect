@@ -55,6 +55,10 @@ and a private Xvfb desktop. Its native test driver operates only on that
 desktop. The two containers share loopback for SSH. The script publishes
 no host ports. Maven runs inside the desktop container.
 
+The `--package` and `--tabs` modes build SSHAutoConnect using the Gitea snapshots
+in the application POM. The helper qualification modes use the sibling WeirdX
+checkout or `WEIRDX_CHECKOUT` to exercise local source changes.
+
 At 1× the script runs all transport and UI cases. At 2× it repeats the four
 UI cases. A rendered xmessage button must contain text pixels before the
 native click. The test checks both its printed label and its distinct exit

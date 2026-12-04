@@ -9,7 +9,11 @@ if [[ $mode != helper && $mode != --tabs && $mode != --package && $mode != --ext
   exit 2
 fi
 app=$(cd ../.. && pwd)
-fork=$(cd "${WEIRDX_CHECKOUT:-../../../WeirdX}" && pwd)
+project_mounts=(-v "$proof:/proof:ro" -v "$app:/app:ro")
+if [[ $mode != --package && $mode != --tabs ]]; then
+  fork=$(cd "${WEIRDX_CHECKOUT:-../../../WeirdX}" && pwd)
+  project_mounts+=(-v "$fork:/fork:ro")
+fi
 scratch=$(mktemp -d)
 sshd=
 desktop=
@@ -45,14 +49,13 @@ touch "$scratch/unknown"
 openssl rand -hex 24 > "$scratch/interactive"
 { printf 'interactive:'; cat "$scratch/interactive"; } | docker exec -i "$sshd" chpasswd
 desktop=$(docker run --rm --init -d --network "container:$sshd" -e DISPLAY=:77 \
-  -v "$scratch:/fixture:ro" -v "$fork:/fork:ro" -v "$proof:/proof:ro" -v "$app:/app:ro" \
+  -v "$scratch:/fixture:ro" "${project_mounts[@]}" \
   -v "${X11_UI_MAVEN_CACHE:-weirdx-ui-maven}:/root/.m2/repository" "$ui_image" \
   Xvfb :77 -screen 0 1700x1200x24 -noreset -nolisten tcp)
 if [[ $mode == --package ]]; then
   result=0
   docker exec "$desktop" bash -ec '
-    mkdir -p /work/{SSHAutoConnect,WeirdX}
-    cp -R /fork/.git /work/WeirdX/
+    mkdir -p /work/SSHAutoConnect
     cd /work/SSHAutoConnect
     cp -R /app/{.mvn,pom.xml,LICENSE.md,scripts,src} .
     java scripts/Build.java -Dmaven.repo.local=/root/.m2/repository clean verify
@@ -66,10 +69,9 @@ if [[ $mode == --package ]]; then
 fi
 if [[ $mode == --tabs ]]; then
   docker exec "$desktop" bash -ec '
-    mkdir -p /root/.ssh /work/{SSHAutoConnect,WeirdX/core,WeirdX/helper}
+    mkdir -p /root/.ssh /work/SSHAutoConnect
     cp /fixture/known /root/.ssh/known_hosts
     chmod 600 /root/.ssh/known_hosts
-    cp -R /fork/.git /work/WeirdX/
     cd /work/SSHAutoConnect
     cp -r /app/{.mvn,pom.xml,LICENSE.md,scripts,src} .
     java scripts/Build.java -Dmaven.repo.local=/root/.m2/repository -DskipTests package
