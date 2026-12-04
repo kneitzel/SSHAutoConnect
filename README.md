@@ -11,11 +11,10 @@ Use JDK 25 and Git to verify and package the app.
 java scripts/Build.java clean verify
 ```
 
-The build fetches pinned source revisions of NeitzelLib, JediTermFX and WeirdX,
+The build fetches pinned source revisions of NeitzelLib and JediTermFX,
 builds them in disposable checkouts and installs their snapshots into the
-isolated `.build/maven-repository` cache. The build obtains the WeirdX commit
-from the checkout named by `WEIRDX_CHECKOUT`, a sibling WeirdX checkout, or
-the GitHub fork, in that order. Each source supplies the same pinned revision.
+isolated `.build/maven-repository` cache. The optional X11 server is built
+and installed separately.
 To use a different local cache, pass `-Dmaven.repo.local=/path/to/cache`.
 After bootstrapping, you can invoke Maven directly with the same cache:
 
@@ -182,9 +181,28 @@ trusted integrated backend.
 | Display backend | Behavior |
 | --- | --- |
 | System display | The existing Unix OpenSSH connection forwards to the profile’s display override, the launch environment’s `DISPLAY`, or the XQuartz launchd socket. OpenSSH owns authentication and cookies. Untrusted forwarding is the default. The profile can explicitly allow trusted forwarding. |
-| Integrated display | A dedicated SSHJ login negotiates X11 forwarding. The first client with a valid setup starts the bundled WeirdX helper. WeirdX presents the tab’s private display as a virtual desktop or as separate windows according to the profile. Closing the last X window leaves the shell and helper available for the next program. Closing the terminal ends the owned login and helper. |
-| Integrated display — untrusted forwarding | The same private helper starts with a generated untrusted authorization for all forwarded clients. This profile hides SECURITY administration and protects trusted resources, root image data and global input. Individual applications can require operations outside the restricted policy. |
+| Integrated display | A dedicated SSHJ login negotiates X11 forwarding. The first client with a valid setup starts the separately installed WeirdX server. WeirdX presents the tab’s private display as a virtual desktop or as separate windows according to the profile. Closing the last X window leaves the shell and helper available for the next program. Closing the terminal ends the owned login and helper. |
+| Integrated display — untrusted forwarding | The same private server starts with a restricted authorization for all forwarded clients. This profile hides SECURITY administration and protects trusted resources, root image data and global input. Individual applications can require operations outside the restricted policy. |
 | Automatic | An authenticated `xdpyinfo` check selects a usable system display. A missing discovered display can use WeirdX when the profile allows integrated fallback. The selected trust level determines the integrated policy. Display and authorization failures, missing probe tools and timeouts are reported in the tab. |
+
+### Optional private display server
+
+Build the [separate SSHAutoConnect-WeirdX module](https://github.com/kneitzel/WeirdX)
+with `./mvnw clean verify` in the WeirdX checkout. Its app image is under
+`sshautoconnect-weirdx/target/app/`. Keep the whole image together. On macOS,
+install `SSHAutoConnect-WeirdX.app` in Applications. On any supported platform,
+set the `SSHAUTOCONNECT_WEIRDX` environment variable or the
+`sshautoconnect.weirdx.launcher` Java system property to the absolute path of
+its executable. The app also looks for `SSHAutoConnect-WeirdX` or
+`SSHAutoConnect-WeirdX.exe` on `PATH`.
+
+When a private X11 tab opens, it looks for the launcher. If the launcher is
+unavailable, the tab opens a regular SSH shell and reports how to enable X11.
+An authorized X11 client starts one server per tab. Each forwarded connection
+uses standard X11 over its own stream on the tab's local Unix-domain socket.
+The socket and its Xauthority file live in a per-tab directory with access
+restricted to the local user. Closing the tab ends the server and removes
+those files.
 
 The system backend requires OpenSSH and local `xauth`. Use **Local xauth
 executable** to set an absolute override. Automatic mode also needs
@@ -304,11 +322,9 @@ On Windows use `-SkipTests` (alias `-SkipBuild`) with the PowerShell wrapper.
 Additional Maven options are forwarded by both wrappers.
 
 The image's `notices/` directory contains the runtime inventory in
-`components.properties` and `runtime-dependencies.txt`, the WeirdX source
-ZIP from the pinned commit, and the OpenJFX license and third-party notices.
-The WeirdX launcher uses its own bundled runtime and platform JavaFX modules.
-It renders with the JVM's logical monospaced font. The build supplies no font
-files for the helper's renderer.
+`components.properties` and `runtime-dependencies.txt`, and the OpenJFX
+license and third-party notices. The optional WeirdX image has its own Java
+runtime and license notices and is installed separately.
 
 Run `./prototypes/private-x11/verify-ui.sh --package` to rebuild from sources
 on Linux and drive the installed launcher against an isolated OpenSSH fixture.
@@ -316,7 +332,7 @@ The script tests an xmessage click, xterm typing, xclock resize, independent
 profile lifecycles and child-process cleanup. Xvfb supplies the local GTK
 desktop in this test. JavaFX needs a graphical desktop on Linux, typically
 X11 or Xwayland on a Wayland session. The private X11 forwarding stays on the
-SSH connection and the helper's inherited pipes.
+SSH connection and the local Unix-domain socket.
 
 Rebuilding refreshes the packaging input and `target/app` output directory,
 so repeated builds work without `clean`. To remove artifacts from older packaging
@@ -337,4 +353,4 @@ report records the test environments and remaining checks.
 
 ## License
 
-This project is licensed under the [MIT License](LICENSE.md). Earlier versions were published under the Unlicense. The bundled WeirdX helper retains its GPL-2.0-or-later license and notices.
+This project is licensed under the [MIT License](LICENSE.md). Earlier versions were published under the Unlicense. The independently distributed WeirdX server uses GPL-2.0-or-later.

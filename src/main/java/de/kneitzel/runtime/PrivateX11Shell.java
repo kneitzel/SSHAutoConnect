@@ -58,7 +58,8 @@ public final class PrivateX11Shell implements SshShell {
             throws IOException, InterruptedException {
         var ssh = new SSHClient();
         var status = new Status();
-        var display = new PrivateDisplay(helperImages(), status::set, restricted, target.isRootlessX11());
+        Path launcher = LocalX11Server.discover();
+        var display = new PrivateDisplay(launcher, status::set, restricted, target.isRootlessX11());
         boolean attached = false;
         try {
             login.cancelWith(() -> closeSocket(ssh));
@@ -87,20 +88,23 @@ public final class PrivateX11Shell implements SshShell {
             }
             var session = (SessionChannel) ssh.startSession();
             session.allocatePTY("xterm-256color", columns, rows, 0, 0, Map.of());
-            try {
-                display.negotiate(ssh, session);
-                String support = java.io.File.separatorChar == '/' ? "" : " · Windows pilot";
-                status.set("WeirdX · private SSH display · "
-                        + (target.isRootlessX11() ? "separate windows · " : "")
-                        + (restricted ? "untrusted forwarding selected"
-                                : "applications in this remote account share trust")
-                        + support);
-            } catch (ConnectionException refused) {
-                if (!ssh.isConnected()
-                        || !session.isOpen()
-                        || Thread.currentThread().isInterrupted()) throw refused;
+            if (launcher == null) {
                 display.close();
-                status.set("WeirdX · server refused X11 forwarding · SSH shell available");
+                status.set("WeirdX server unavailable. Install SSHAutoConnect-WeirdX or choose System display. SSH shell available.");
+            } else {
+                try {
+                    display.negotiate(ssh, session);
+                    status.set("WeirdX · private SSH display · "
+                            + (target.isRootlessX11() ? "separate windows · " : "")
+                            + (restricted ? "untrusted forwarding selected"
+                                    : "applications in this remote account share trust"));
+                } catch (ConnectionException refused) {
+                    if (!ssh.isConnected()
+                            || !session.isOpen()
+                            || Thread.currentThread().isInterrupted()) throw refused;
+                    display.close();
+                    status.set("WeirdX · server refused X11 forwarding · SSH shell available");
+                }
             }
             session.startShell();
             var result = new PrivateX11Shell(ssh, session, display, status);
@@ -141,22 +145,6 @@ public final class PrivateX11Shell implements SshShell {
             }
         } else {
             ssh.authPassword(target.getUsername(), credentials.password().toCharArray());
-        }
-    }
-
-    /** Locates the helper image adjacent to the packaged JAR or in the Maven target directory. */
-    private static Path helperImages() throws IOException {
-        try {
-            Path location =
-                    Path.of(
-                            PrivateX11Shell.class
-                                    .getProtectionDomain()
-                                    .getCodeSource()
-                                    .getLocation()
-                                    .toURI());
-            return location.getParent().resolve("weirdx");
-        } catch (java.net.URISyntaxException | IllegalArgumentException failure) {
-            throw new IOException("Cannot locate the installed WeirdX helper image", failure);
         }
     }
 

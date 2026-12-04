@@ -2,9 +2,9 @@
 
 Run `./prototypes/private-x11/verify.sh` from the application checkout with
 JDK 25, Docker, Bash, ssh-keygen, openssl, nc and lsof. The script builds the
-sibling WeirdX checkout (override with WEIRDX_CHECKOUT), packages the helper image, installs its snapshot
-into a dedicated Maven cache, and runs an independent test reactor. The prototype
-uses the WeirdX `2.0.0-SNAPSHOT` helper. No credentials, DISPLAY,
+sibling WeirdX checkout (override with `WEIRDX_CHECKOUT`), packages its standalone
+server and runs the test module against that executable. The prototype uses the
+WeirdX `2.0.0-SNAPSHOT` server. No credentials, DISPLAY,
 sshd, xauth, X server or X11 libraries from the workstation are needed for
 the login or Xlib checks. The disposable container binds SSH to a dynamic
 loopback port, generates a host key and configures three key-based test
@@ -17,8 +17,8 @@ supplies only a synthetic authorization from the test fixture. It never writes
 the cookie value to test output. The host checks both helpers with lsof, exercises
 PTY resize, closes one transport, opens a new one and checks revocation.
 
-Each transport has a separate listener, remote proxy cookie, private cookie,
-helper PID and display identity. This protects the local X11 port boundary.
+Each transport has a separate Unix-domain socket, remote proxy cookie, private
+cookie, server PID and display identity.
 **Remote Unix identity matters.** Stock sshd and xauth install both cookies
 in one authority file for two logins under one UID. The tests expect a
 normal client of that UID to reach either display using its matching
@@ -28,8 +28,10 @@ other's display in this fixture. Treat a shared remote account as a single
 trust domain. Strong separation between mutually untrusted sessions requires
 server-side isolation that also protects the credentials.
 
-The helper accepts up to eight channels on one display. The harness compiles the production adapter from the application sources. The harness resolves the fixed launcher
-inside the freshly built application image. The packaged X11 Terminal uses this same adapter and starts its helper on demand.
+The server accepts up to eight channels on one display. The harness compiles
+the production adapter from the application sources and points it at the
+separately built server executable. The packaged X11 Terminal uses this same
+adapter and starts the server on demand.
 
 The slow-reader check uses three persistent real X clients on two PTYs'
 forwarded displays. One client issues GetInputFocus with XCB and defers reading
@@ -109,13 +111,12 @@ with real Xauthority and the existing OpenSSH backend.
 ## Packaged launcher
 
 Run `./prototypes/private-x11/verify-ui.sh --package` to qualify the normal
-`app-image` on Linux. It copies clean build inputs into a disposable container,
-resolves the WeirdX pin from Git and runs the normal Maven verification and
-packaging path. The native app launcher starts with OpenSSH and xauth absent
+`app-image` on Linux. It copies clean build inputs into a disposable container
+and builds the app and standalone server separately. The native app launcher starts with OpenSSH and xauth absent
 from its command path. Xvfb supplies only the local GTK desktop.
 
 The driver presses the real Connection and X11 Terminal controls. It checks
-the child's executable path in the image, the xmessage button label and exit
+the child's executable path in the separate server image, the xmessage button label and exit
 status, xterm's received text, and xclock's pixels before and after a resize.
 After opening a second profile, it records resident memory and verifies both
 helpers have no listening TCP socket. Closing the first tab reaps its child.

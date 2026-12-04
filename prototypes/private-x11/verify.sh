@@ -31,6 +31,11 @@ write_host_entry < "$scratch/key.pub" > "$scratch/changed"
 touch "$scratch/unknown"
 openssl rand -hex 24 > "$scratch/interactive"
 { printf 'interactive:'; cat "$scratch/interactive"; } | docker exec -i "$container_id" chpasswd
-(cd "$fork_dir" && ./mvnw -q -Dmaven.repo.local="$cache_dir" clean install)
+(cd "$fork_dir" && ./mvnw -q -Dmaven.repo.local="$cache_dir" clean verify)
+image="$fork_dir/sshautoconnect-weirdx/target/app"
+launcher="$image/SSHAutoConnect-WeirdX/bin/SSHAutoConnect-WeirdX"
+if [[ $(uname) == Darwin ]]; then
+  launcher="$image/SSHAutoConnect-WeirdX.app/Contents/MacOS/SSHAutoConnect-WeirdX"
+fi
 "$app_dir/mvnw" -f "$proof_dir/pom.xml" -Dmaven.repo.local="$cache_dir" \
-  --batch-mode --no-transfer-progress -Dx11.fixture="$scratch" -Dx11.port="$port" -Dx11.images="$fork_dir/helper/target/app" clean verify
+  --batch-mode --no-transfer-progress -Dx11.fixture="$scratch" -Dx11.port="$port" -Dx11.launcher="$launcher" clean verify

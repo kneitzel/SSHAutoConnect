@@ -942,25 +942,21 @@ class IsolationTest {
         }
     }
 
-    /** Starts the actual image and closes the parent's pipes during startup and after readiness. */
+    /** Confirms a separately installed server exits when the owner's input pipe closes. */
     @Test void bootstrapAndParentEof() throws Exception {
-        Path images = Path.of(System.getProperty("x11.images"));
+        Path launcher = Path.of(System.getProperty("x11.launcher"));
         for (boolean ready : List.of(false, true)) {
-            Process helper = new ProcessBuilder(PrivateDisplay.launcher(images).toString()).start();
-            try {
-                try (var input = new DataOutputStream(helper.getOutputStream())) {
-                    input.writeInt(de.neitzel.weirdx.core.DisplayProtocol.VERSION);
-                    if (ready) {
-                        input.write(new byte[16]);
-                        input.flush();
-                        assertEquals(de.neitzel.weirdx.core.DisplayProtocol.VERSION,
-                                new DataInputStream(helper.getInputStream()).readInt());
+            var server = LocalX11Server.start(launcher, new byte[16], false, false);
+            Process child = server.process();
+            try (server) {
+                if (ready) {
+                    try (var connection = server.connect()) {
+                        assertTrue(connection.isConnected());
                     }
                 }
-                assertTrue(helper.waitFor(3, TimeUnit.SECONDS));
-                assertEquals(ready, helper.exitValue() == 0);
-            } finally {
-                if (helper.isAlive()) helper.destroyForcibly().waitFor();
+                child.getOutputStream().close();
+                assertTrue(child.waitFor(5, TimeUnit.SECONDS));
+                assertEquals(0, child.exitValue());
             }
         }
     }
@@ -970,7 +966,7 @@ class IsolationTest {
         try (var a = new Terminal("alice")) {
             var observers = new java.util.ArrayList<Observer>();
             try {
-                for (int i = 0; i < de.neitzel.weirdx.core.DisplayProtocol.CLIENTS; i++)
+                for (int i = 0; i < 8; i++)
                     observers.add(new Observer(a, "99"));
                 a.run("display-probe \"$DISPLAY\"", 1);
                 for (var observer : observers) observer.check("independent");
@@ -1010,7 +1006,7 @@ class IsolationTest {
                 login(ssh, user);
                 Session session = ssh.startSession();
                 session.allocatePTY("xterm", 80, 24, 0, 0, Map.of());
-                display = new PrivateDisplay(Path.of(System.getProperty("x11.images")),
+                display = new PrivateDisplay(Path.of(System.getProperty("x11.launcher")),
                         ignored -> {}, restricted, rootless);
                 display.negotiate(ssh, session);
                 shell = session.startShell();
@@ -1151,7 +1147,7 @@ class IsolationTest {
 
     /** A server may accept a PTY while refusing x11-req. */
     @Test void forwardingRefused() throws Exception {
-        try (var ssh = connect("known"); var display = new PrivateDisplay(Path.of(System.getProperty("x11.images")))) {
+        try (var ssh = connect("known"); var display = new PrivateDisplay(Path.of(System.getProperty("x11.launcher")), message -> {}, false, false)) {
             login(ssh, "denied");
             try (var session = ssh.startSession()) {
                 session.allocateDefaultPTY();

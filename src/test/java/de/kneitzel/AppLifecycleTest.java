@@ -294,7 +294,7 @@ class AppLifecycleTest {
     /** Lists the native helper children of the app, excluding unrelated processes. */
     private static Set<Long> helperPids() {
         try (var children = ProcessHandle.current().children()) {
-            return children.filter(p -> p.info().command().orElse("").endsWith("/WeirdXHelper"))
+            return children.filter(p -> p.info().command().orElse("").endsWith("/SSHAutoConnect-WeirdX"))
                     .map(ProcessHandle::pid).collect(java.util.stream.Collectors.toSet());
         }
     }

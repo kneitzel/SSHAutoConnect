@@ -1,17 +1,17 @@
 package de.kneitzel.runtime;
 
-import de.neitzel.weirdx.core.Setup;
-import static de.neitzel.weirdx.core.DisplayProtocol.*;
 import java.io.*;
 import java.nio.*;
+import java.nio.channels.Channels;
+import java.nio.channels.SocketChannel;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.Arrays;
 import java.util.HexFormat;
-import java.util.Locale;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.locks.ReentrantLock;
 import net.schmizz.sshj.SSHClient;
 import net.schmizz.sshj.common.SSHPacket;
 import net.schmizz.sshj.common.Message;
@@ -21,32 +21,31 @@ import net.schmizz.sshj.connection.channel.direct.Session;
 
 /** One authenticated SSH transport with a bounded set of clients sharing a private display process. */
 final class PrivateDisplay implements AutoCloseable {
+    /** Display admission and I/O limits, independent of the selected server. */
+    private static final int CLIENTS = 8, SETUPS = 2, TIMEOUT_SECONDS = 5;
+
+    /** Standard X11 connection setup fields for MIT-MAGIC-COOKIE-1. */
+    private static final byte[] AUTHENTICATION = LocalX11Server.AUTHENTICATION.getBytes(StandardCharsets.US_ASCII);
+    private static final int HEADER_SIZE = 12, AUTHENTICATION_SIZE = 20, COOKIE_SIZE = 16;
+
     /** Proxy authority registered with the remote sshd. */
-    private final byte[] proxy = new byte[16];
+    private final byte[] proxy = new byte[COOKIE_SIZE];
     /** Independent private authority for the child process. */
-    private final byte[] local = new byte[16];
+    private final byte[] local = new byte[COOKIE_SIZE];
     /** Whether forwarded clients must be admitted with a restricted SECURITY authorization. */
     private final boolean restricted;
-    /** Local helper protocol selecting the presentation mode for this transport. */
-    private final int version;
-    /** Helper-generated authorization used only for the restricted forwarding policy. */
-    private byte[] restrictedCookie;
-    /** Dedicated child, never shared between transports. */
-    private volatile Process helper;
-    /** Distinguishes bootstrap from a process ready to accept the first setup. */
+    /** Whether the display presents one native window per top-level X11 window. */
+    private final boolean rootless;
+    /** Dedicated server, never shared between transports. */
+    private volatile LocalX11Server server;
+    /** Whether the server has accepted a local connection. */
     private volatile boolean ready;
     /** Serializes bootstrap and final process cleanup. */
     private final Object startup = new Object();
-    /** Fixed launcher group resolved from application packaging. */
-    private final Path images;
+    /** Separately installed local server launcher. */
+    private final Path launcher;
     /** Publishes display faults independently from the SSH shell. */
     private final java.util.function.Consumer<String> failureStatus;
-    /** Framed writes protected by the fair IPC lock. */
-    private DataOutputStream toHelper;
-    /** Framed responses paired with writes under the same lock. */
-    private DataInputStream fromHelper;
-    /** One in-flight IPC exchange, FIFO access for waiting client threads. No SSH I/O under this lock. */
-    private final ReentrantLock pipe = new ReentrantLock(true);
     /** Bounded candidate set, including client threads still authenticating. Slot zero is reserved. */
     private final Thread[] owners = new Thread[CLIENTS + 1];
     /** Limits concurrently waiting unauthenticated channels. */
@@ -63,143 +62,51 @@ final class PrivateDisplay implements AutoCloseable {
     /** Restricts this display to one transport registration. */
     private boolean registered;
 
-    /** Creates the transport's authorization and defers the helper until an X client arrives. */
-    PrivateDisplay(Path images) { this(images, message -> {}); }
-
-    /** Creates a private display and reports helper failures to the owning terminal. */
-    PrivateDisplay(Path images, java.util.function.Consumer<String> failureStatus) {
-        this(images, failureStatus, false);
-    }
-
-    /** Creates a private display with a fixed transport trust policy. */
-    PrivateDisplay(Path images, java.util.function.Consumer<String> failureStatus, boolean restricted) {
-        this(images, failureStatus, restricted, false);
-    }
-
-    /** Creates a display with fixed authorization and local presentation settings. */
-    PrivateDisplay(Path images, java.util.function.Consumer<String> failureStatus, boolean restricted,
+    /** Creates per-session authorizations and defers the server until an X client arrives. */
+    PrivateDisplay(Path launcher, java.util.function.Consumer<String> failureStatus, boolean restricted,
                    boolean rootless) {
-        this.images = images;
+        this.launcher = launcher;
         this.failureStatus = failureStatus;
         this.restricted = restricted;
-        this.version = rootless ? ROOTLESS_VERSION : VERSION;
+        this.rootless = rootless;
         var random = new SecureRandom();
         random.nextBytes(proxy);
         random.nextBytes(local);
         deadlines.setRemoveOnCancelPolicy(true);
     }
 
-    /** Starts at most one helper after a valid setup, joining a concurrent first client. */
-    private void ensureStarted() throws IOException {
+    /** Starts exactly one server and opens a standard X11 connection for the arriving client. */
+    private SocketChannel connect() throws IOException {
         synchronized (startup) {
-            if (!granted) throw new IOException("Private display closed");
-            if (helper != null) return;
-            var launcher = new ProcessBuilder(launcher(images).toString());
-            launcher.environment().keySet().retainAll(java.util.Set.of("DISPLAY", "XAUTHORITY",
-                    "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "GDK_SCALE", "HOME", "SystemRoot"));
+            if (!granted) throw new IOException("Display closed");
+            if (server != null) return server.connect();
             try {
-                helper = launcher.redirectError(ProcessBuilder.Redirect.INHERIT).start();
-                toHelper = new DataOutputStream(helper.getOutputStream());
-                fromHelper = new DataInputStream(helper.getInputStream());
-                var expiry = killOnTimeout();
-                try {
-                    toHelper.writeInt(version);
-                    synchronized (this) {
-                        if (closed) throw new IOException("Private display closed");
-                        toHelper.write(local);
-                    }
-                    toHelper.flush();
-                    if (fromHelper.readInt() != version) throw new IOException("Unexpected display greeting");
-                } finally {
-                    expiry.cancel(false);
-                }
-                byte[] authorization = restricted ? generateRestrictedAuthorization() : null;
                 synchronized (this) {
-                    if (!granted) {
-                        if (authorization != null) Arrays.fill(authorization, (byte) 0);
-                        throw new IOException("Private display closed");
-                    }
-                    restrictedCookie = authorization;
-                    ready = true;
+                    if (!granted) throw new IOException("Display closed");
+                    server = LocalX11Server.start(launcher, local, restricted, rootless);
                 }
-                helper.onExit().thenRun(() -> {
+                SocketChannel socket = server.connect();
+                ready = true;
+                server.process().onExit().thenRun(() -> {
                     if (!closed) {
                         revoke();
-                        failureStatus.accept("WeirdX helper stopped. This SSH shell remains available.");
+                        failureStatus.accept("WeirdX server stopped. This SSH shell remains available.");
                     }
                 });
+                return socket;
             } catch (IOException | RuntimeException failure) {
-                if (helper != null) helper.destroyForcibly();
-                revoke();
-                if (!closed) failureStatus.accept(restricted
-                        ? "WeirdX could not establish an untrusted authorization. This SSH shell remains available."
-                        : "WeirdX helper could not start. Check the installed helper image.");
+                if (server != null) {
+                    try { server.close(); }
+                    catch (IOException cleanup) { failure.addSuppressed(cleanup); }
+                    server = null;
+                }
+                if (!closed) {
+                    revoke();
+                    failureStatus.accept("Could not start the optional WeirdX server. Check its installation.");
+                }
                 throw failure;
             }
         }
-    }
-
-    /** Uses a private control setup to mint the cookie for all forwarded untrusted clients. */
-    private byte[] generateRestrictedAuthorization() throws IOException {
-        int control = CLIENTS;
-        byte[] setup = ByteBuffer.allocate(Setup.SIZE).put((byte) 'B').putShort(2, (short) 11)
-                .putShort(6, (short) 18).putShort(8, (short) 16)
-                .put(12, "MIT-MAGIC-COOKIE-1".getBytes(java.nio.charset.StandardCharsets.US_ASCII))
-                .array();
-        synchronized (this) {
-            if (!granted) throw new IOException("Private display closed");
-            Setup.replaceCookie(setup, local);
-        }
-        try {
-            exchange(control, OPEN, setup);
-        } finally {
-            Arrays.fill(setup, (byte) 0);
-        }
-        try {
-            var discovery = ByteBuffer.allocate(16).put(0, (byte) 98).putShort(2, (short) 4)
-                    .putShort(4, (short) 8)
-                    .put(8, "SECURITY".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
-            var extension = securityReply(control, discovery, 32);
-            int opcode = Byte.toUnsignedInt(extension.get(9));
-            if (extension.get(8) != 1 || opcode < 128) throw new IOException("Helper lacks X11 SECURITY");
-            var query = ByteBuffer.allocate(8).put(0, (byte) opcode).putShort(2, (short) 2)
-                    .putShort(4, (short) 1);
-            var version = securityReply(control, query, 32);
-            if (version.getShort(8) != 1 || version.getShort(10) != 0)
-                throw new IOException("Unsupported helper X11 SECURITY version");
-            var request = ByteBuffer.allocate(40).put(0, (byte) opcode).put(1, (byte) 1)
-                    .putShort(2, (short) 10).putShort(4, (short) 18)
-                    .putInt(8, 3).put(12, "MIT-MAGIC-COOKIE-1".getBytes(java.nio.charset.StandardCharsets.US_ASCII))
-                    .putInt(32, 0).putInt(36, 1);
-            var generated = securityReply(control, request, 48);
-            try {
-                if (generated.getShort(12) != 16 || generated.getInt(8) == 0)
-                    throw new IOException("Invalid helper authorization");
-                return Arrays.copyOfRange(generated.array(), 32, 48);
-            } finally {
-                Arrays.fill(generated.array(), (byte) 0);
-            }
-        } finally {
-            exchange(control, CLOSE, new byte[0]);
-        }
-    }
-
-    /** Checks the fixed reply format from the isolated helper's control connection. */
-    private ByteBuffer securityReply(int slot, ByteBuffer request, int expected) throws IOException {
-        byte[] response = exchange(slot, REQUEST, request.array());
-        if (response.length != expected || response[0] != 1) {
-            Arrays.fill(response, (byte) 0);
-            throw new IOException("Helper rejected X11 SECURITY setup");
-        }
-        return ByteBuffer.wrap(response);
-    }
-
-    /** Resolves the installed launcher from the application-owned package root. */
-    static Path launcher(Path images) {
-        String os = System.getProperty("os.name").toLowerCase(Locale.ROOT);
-        String binary = os.startsWith("mac") ? "WeirdXHelper.app/Contents/MacOS/WeirdXHelper"
-                : os.startsWith("win") ? "WeirdXHelper/WeirdXHelper.exe" : "WeirdXHelper/bin/WeirdXHelper";
-        return images.resolve(binary).toAbsolutePath();
     }
 
     /** Installs this transport's listener and enables admission after x11-req succeeds. */
@@ -218,7 +125,7 @@ final class PrivateDisplay implements AutoCloseable {
                 }
             });
         }
-        session.reqX11Forwarding("MIT-MAGIC-COOKIE-1", HexFormat.of().formatHex(proxy), 0);
+        session.reqX11Forwarding(LocalX11Server.AUTHENTICATION, HexFormat.of().formatHex(proxy), 0);
         synchronized (this) {
             if (closed) throw new IOException("Display has stopped");
             granted = true;
@@ -237,16 +144,14 @@ final class PrivateDisplay implements AutoCloseable {
         return 0;
     }
 
-    /** Runs on SSHJ's per-channel callback thread. No SSH stream operations on the helper loop. */
+    /** Relays one stream while owning its SSH setup, socket and final channel cleanup. */
     private void handle(SSHClient ssh, Channel.Forwarded channel) throws IOException {
         int slot = acquire();
         if (slot == 0) {
             refuse(ssh, channel);
             return;
         }
-        boolean opened = false;
         boolean confirmed = false;
-        Thread events = null;
         try {
             if (!setups.tryAcquire()) {
                 refuse(ssh, channel);
@@ -258,96 +163,141 @@ final class PrivateDisplay implements AutoCloseable {
                 channel.setAutoExpand(false);
                 channel.confirm();
                 confirmed = true;
-                var deadline = interruptOnTimeout();
-                try {
-                    setup = Setup.read(in);
-                    synchronized (this) {
-                        if (!granted || ((restricted || !ready) && !Setup.usesCookie(setup, proxy))) {
-                            Arrays.fill(setup, (byte) 0);
-                            throw new IOException("X11 setup rejected");
-                        }
-                    }
-                } finally {
-                    deadline.cancel(false);
-                }
+                setup = readSetup(in);
             } catch (IOException invalid) {
                 rejected.incrementAndGet();
                 return;
             } finally {
                 setups.release();
             }
-            var order = Setup.order(setup[0]);
-            var out = channel.getOutputStream();
             try {
-                ensureStarted();
-                synchronized (this) {
-                    if (!granted) return;
-                    if (Setup.usesCookie(setup, proxy)) {
-                        if (restricted && restrictedCookie == null) return;
-                        Setup.replaceCookie(setup, restricted ? restrictedCookie : local);
-                    }
-                }
-                byte[] response;
-                try {
-                    response = exchange(slot, OPEN, setup);
-                } catch (IOException denied) {
-                    rejected.incrementAndGet();
-                    return;
-                }
-                opened = true;
-                deliver(out, response);
+                relay(channel, in, setup);
             } finally {
                 Arrays.fill(setup, (byte) 0);
             }
-            Object deliveryOrder = new Object();
-            Thread reader = Thread.currentThread();
-            events = Thread.ofVirtual().name("X11 events").start(() -> {
+        } finally {
+            Thread.interrupted(); // SSHJ must still send CLOSE after a timed-out transfer.
+            try { if (confirmed) channel.close(); }
+            finally { synchronized (this) { owners[slot] = null; } }
+        }
+    }
+
+    /** Reads the bounded X11 setup and checks authorization before starting the server. */
+    private byte[] readSetup(DataInputStream in) throws IOException {
+        var timeout = interruptOnTimeout(Thread.currentThread());
+        int credential = HEADER_SIZE + AUTHENTICATION_SIZE;
+        var message = new byte[credential + COOKIE_SIZE];
+        try {
+            in.readFully(message, 0, HEADER_SIZE);
+            var header = ByteBuffer.wrap(message).order(byteOrder(message[0]));
+            if (header.getShort(2) != 11 || header.getShort(4) != 0
+                    || header.getShort(6) != AUTHENTICATION.length || header.getShort(8) != COOKIE_SIZE)
+                throw new IOException("Unsupported X11 setup");
+            in.readFully(message, HEADER_SIZE, message.length - HEADER_SIZE);
+            if (!Arrays.equals(message, HEADER_SIZE, HEADER_SIZE + AUTHENTICATION.length,
+                    AUTHENTICATION, 0, AUTHENTICATION.length)) throw new IOException("Unsupported X11 authorization");
+            synchronized (this) {
+                if (!granted) throw new IOException("Display closed");
+                byte[] candidate = Arrays.copyOfRange(message, credential, message.length);
                 try {
-                    while (granted) {
-                        Thread.sleep(25);
-                        synchronized (deliveryOrder) {
-                            deliver(out, exchange(slot, EVENTS, new byte[0]));
-                        }
-                    }
-                } catch (InterruptedException stopped) {
-                    Thread.currentThread().interrupt();
-                } catch (IOException failure) {
-                    reader.interrupt();
-                }
-            });
-            while (granted) {
-                int opcode = in.read(); // Idle clients own only their slot.
-                if (opcode < 0) break;
-                var deadline = interruptOnTimeout();
-                byte[] request;
-                try {
-                    byte[] header = {(byte) opcode, 0, 0, 0};
-                    in.readFully(header, 1, 3);
-                    int size = 4 * Short.toUnsignedInt(ByteBuffer.wrap(header).order(order).getShort(2));
-                    if (size < 4 || size > FRAME_BYTES) throw new IOException("Invalid request length");
-                    request = Arrays.copyOf(header, size);
-                    in.readFully(request, 4, size - 4);
+                    if (MessageDigest.isEqual(proxy, candidate))
+                        System.arraycopy(local, 0, message, credential, COOKIE_SIZE);
+                    else if (restricted || !ready)
+                        throw new IOException("X11 proxy authorization rejected");
+                    // A running trusted display can also admit its own generated SECURITY cookies.
                 } finally {
-                    deadline.cancel(false);
+                    Arrays.fill(candidate, (byte) 0);
                 }
-                synchronized (deliveryOrder) { deliver(out, exchange(slot, REQUEST, request)); }
+            }
+            return message;
+        } catch (IOException failure) {
+            Arrays.fill(message, (byte) 0);
+            throw failure;
+        } finally {
+            timeout.cancel(false);
+        }
+    }
+
+    /** Interprets an X11 setup byte-order marker. */
+    private static ByteOrder byteOrder(byte marker) throws IOException {
+        return switch (marker) {
+            case 'B' -> ByteOrder.BIG_ENDIAN;
+            case 'l' -> ByteOrder.LITTLE_ENDIAN;
+            default -> throw new IOException("Invalid X11 byte order");
+        };
+    }
+
+    /** Forwards the server's setup response, then streams ordinary bytes in both directions. */
+    private void relay(Channel.Forwarded channel, InputStream sshInput, byte[] setup) throws IOException {
+        Thread down = null;
+        try (var socket = connect()) {
+            var localInput = new DataInputStream(Channels.newInputStream(socket));
+            var sshOutput = channel.getOutputStream();
+            var owner = Thread.currentThread();
+            if (!forwardSetup(socket, localInput, sshOutput, setup)) return;
+            down = Thread.ofVirtual().name("X11 server to SSH").start(() -> copyReplies(localInput, sshOutput, owner));
+            var data = new byte[8192];
+            int size;
+            while (granted && (size = sshInput.read(data)) != -1) {
+                var timeout = interruptOnTimeout(owner);
+                try { write(socket, ByteBuffer.wrap(data, 0, size)); }
+                finally { timeout.cancel(false); }
             }
         } finally {
-            if (events != null) {
-                events.interrupt();
-                // Do not recycle this slot while its event writer can still reach it.
-                while (events.isAlive()) {
-                    try { events.join(); } catch (InterruptedException stopped) { events.interrupt(); }
+            if (down != null) {
+                down.interrupt();
+                while (down.isAlive()) {
+                    try { down.join(); }
+                    catch (InterruptedException stopped) { down.interrupt(); }
                 }
             }
-            Thread.interrupted(); // A timed-out SSH read must still release its display state.
-            try {
-                if (opened && granted) exchange(slot, CLOSE, new byte[0]);
-            } finally {
-                try { if (confirmed) channel.close(); }
-                finally { synchronized (this) { owners[slot] = null; } }
-            }
         }
+    }
+
+    /** Reads a bounded setup reply before starting the streaming relay. */
+    private boolean forwardSetup(SocketChannel socket, DataInputStream in, OutputStream out, byte[] setup)
+            throws IOException {
+        var timeout = interruptOnTimeout(Thread.currentThread());
+        try {
+            try { write(socket, ByteBuffer.wrap(setup)); }
+            finally { Arrays.fill(setup, HEADER_SIZE, setup.length, (byte) 0); }
+            byte[] header = new byte[8];
+            in.readFully(header);
+            int words = Short.toUnsignedInt(ByteBuffer.wrap(header).order(byteOrder(setup[0])).getShort(6));
+            if (words > 16384) throw new IOException("X11 setup response too large");
+            byte[] body = new byte[words * 4];
+            in.readFully(body);
+            boolean accepted = header[0] == 1;
+            if (!accepted) rejected.incrementAndGet();
+            out.write(header);
+            out.write(body);
+            out.flush();
+            return accepted;
+        } finally {
+            timeout.cancel(false);
+        }
+    }
+
+    /** Forwards server replies and spontaneous events without modifying X11 packets. */
+    private void copyReplies(InputStream in, OutputStream out, Thread owner) {
+        try {
+            var data = new byte[8192];
+            int size;
+            while ((size = in.read(data)) != -1) {
+                var timeout = interruptOnTimeout(Thread.currentThread());
+                try { out.write(data, 0, size); out.flush(); }
+                finally { timeout.cancel(false); }
+            }
+        } catch (IOException disconnected) {
+            // Releasing either peer ends this forwarding stream.
+        } finally {
+            owner.interrupt();
+        }
+    }
+
+    /** Writes directly to the channel so simultaneous stream reads can proceed. */
+    private static void write(SocketChannel socket, ByteBuffer buffer) throws IOException {
+        while (buffer.hasRemaining()) socket.write(buffer);
     }
 
     /** Declines requests beyond this display's admission budgets. */
@@ -360,104 +310,36 @@ final class PrivateDisplay implements AutoCloseable {
                 .putString("Display unavailable").putString(""));
     }
 
-    /** Writes a bounded reply outside the IPC lock, applying backpressure to this client only. */
-    private void deliver(OutputStream out, byte[] response) throws IOException {
-        if (response.length == 0) return;
-        var deadline = interruptOnTimeout();
-        try {
-            out.write(response);
-            out.flush();
-        } finally {
-            deadline.cancel(false);
-        }
+    /** Interrupts incomplete I/O without giving idle clients a deadline. */
+    private synchronized ScheduledFuture<?> interruptOnTimeout(Thread owner) throws IOException {
+        if (closed) throw new IOException("Display closed");
+        return deadlines.schedule(owner::interrupt, TIMEOUT_SECONDS, TimeUnit.SECONDS);
     }
 
-    /** An unresponsive child invalidates only this transport's display. */
-    private ScheduledFuture<?> killOnTimeout() {
-        return deadlines.schedule(helper::destroyForcibly, TIMEOUT_SECONDS, TimeUnit.SECONDS);
-    }
+    /** Process identifier for OS-level verification. */
+    long pid() { return server == null ? 0 : server.process().pid(); }
 
-    /** SSHJ's input wait and remote-window wait honor interruption. */
-    private ScheduledFuture<?> interruptOnTimeout() {
-        return deadlines.schedule(Thread.currentThread()::interrupt, TIMEOUT_SECONDS, TimeUnit.SECONDS);
-    }
-
-    /** Drains a single bounded pipe transaction before another client is scheduled. */
-    private byte[] exchange(int slot, int type, byte[] frame) throws IOException {
-        pipe.lock();
-        try {
-            if (!granted) throw new IOException("Display closed");
-            var expiry = killOnTimeout();
-            try {
-                toHelper.writeByte(type);
-                toHelper.writeByte(slot);
-                toHelper.writeInt(frame.length);
-                toHelper.write(frame);
-                toHelper.flush();
-                int size = fromHelper.readInt();
-                if (size == REJECTED) throw new IOException("Display rejected client frame");
-                if (size < 0 || size > FRAME_BYTES) {
-                    helper.destroyForcibly();
-                    throw new IOException("Invalid display reply");
-                }
-                byte[] response = new byte[size];
-                fromHelper.readFully(response);
-                return response;
-            } finally {
-                expiry.cancel(false);
-            }
-        } finally {
-            pipe.unlock();
-        }
-    }
-
-    /** Process identifier for OS-level qualification. */
-    long pid() { return helper == null ? 0 : helper.pid(); }
-
-    /** Stops admission and wakes active clients, including clients waiting on an SSH window. */
+    /** Revokes authorization and wakes active clients, including SSH window waits. */
     private synchronized void revoke() {
         granted = false;
         Arrays.fill(proxy, (byte) 0);
         Arrays.fill(local, (byte) 0);
-        if (restrictedCookie != null) Arrays.fill(restrictedCookie, (byte) 0);
-        for (Thread owner : owners) if (owner != null) owner.interrupt();
+        for (Thread owner : owners) if (owner != null && owner != Thread.currentThread()) owner.interrupt();
     }
 
-    /** Revokes the channels, closes the bootstrap pipe, bounds shutdown and reaps the child. */
+    /** Reaps this tab's display process and releases the deadlines. */
     @Override public void close() throws IOException {
         synchronized (this) {
             if (closed) return;
             closed = true;
             revoke();
-            // Keep the rejecting callback until its dedicated SSH transport closes.
         }
-        Process starting = helper;
-        if (starting != null && !ready) starting.destroyForcibly();
-        synchronized (startup) {
-            if (helper == null) {
-                deadlines.shutdownNow();
-                return;
+        try {
+            synchronized (startup) {
+                if (server != null) server.close();
             }
-            var expiry = killOnTimeout();
-            try {
-                try {
-                    toHelper.close();
-                } catch (IOException closedPipe) {
-                    if (helper.isAlive()) throw closedPipe;
-                }
-            } finally {
-                try {
-                    if (helper.onExit().completeOnTimeout(null, 2, TimeUnit.SECONDS).join() == null) {
-                        helper.destroyForcibly();
-                        if (helper.onExit().completeOnTimeout(null, 3, TimeUnit.SECONDS).join() == null)
-                            throw new IOException("Display failed to exit");
-                    }
-                } finally {
-                    expiry.cancel(false);
-                    deadlines.shutdownNow();
-                    fromHelper.close();
-                }
-            }
+        } finally {
+            deadlines.shutdown();
         }
     }
 }
