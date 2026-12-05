@@ -8,6 +8,7 @@ import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.attribute.AclEntry;
 import java.nio.file.attribute.AclEntryFlag;
@@ -59,8 +60,8 @@ final class LocalX11Server implements AutoCloseable {
     static Path discover() {
         String configured = System.getProperty("sshautoconnect.weirdx.launcher", System.getenv("SSHAUTOCONNECT_WEIRDX"));
         if (configured != null && !configured.isBlank()) {
-            Path path = Path.of(configured);
-            return path.isAbsolute() && executable(path) ? path : null;
+            Path path = absolutePath(configured);
+            return path != null && executable(path) ? path : null;
         }
         String os = System.getProperty("os.name").toLowerCase(Locale.ROOT);
         if (os.startsWith("mac")) {
@@ -71,13 +72,26 @@ final class LocalX11Server implements AutoCloseable {
                 if (executable(launcher)) return launcher;
             }
         }
+        String path = System.getenv("PATH");
+        if (path == null) return null;
         String executable = os.startsWith("win") ? NAME + ".exe" : NAME;
-        for (String entry : System.getenv().getOrDefault("PATH", "").split(Pattern.quote(File.pathSeparator))) {
-            Path directory = Path.of(entry);
-            if (directory.isAbsolute() && executable(directory.resolve(executable)))
-                return directory.resolve(executable);
+        for (String entry : path.split(Pattern.quote(File.pathSeparator))) {
+            Path directory = absolutePath(entry);
+            if (directory == null) continue;
+            Path candidate = directory.resolve(executable);
+            if (executable(candidate)) return candidate;
         }
         return null;
+    }
+
+    /** Parses a launcher or search directory without accepting relative or malformed paths. */
+    private static Path absolutePath(String value) {
+        try {
+            Path path = Path.of(value);
+            return path.isAbsolute() ? path : null;
+        } catch (InvalidPathException ignored) {
+            return null;
+        }
     }
 
     /** Checks whether a path names an installed launcher. */

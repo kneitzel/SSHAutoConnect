@@ -798,7 +798,7 @@ class IsolationTest {
         @Override public X11Forwarder registerX11Forwarder(ConnectListener listener) {
             return super.registerX11Forwarder(channel -> {
                 var out = new FilterOutputStream(channel.getOutputStream()) {
-                    @Override public void write(byte[] bytes) throws IOException {
+                    @Override public void write(byte[] bytes, int offset, int length) throws IOException {
                         if (armed.compareAndSet(true, false)) {
                             blocked.countDown();
                             try {
@@ -808,7 +808,7 @@ class IsolationTest {
                                 throw new InterruptedIOException("Channel cancelled");
                             }
                         }
-                        out.write(bytes);
+                        out.write(bytes, offset, length);
                     }
                 };
                 listener.gotConnect(replaceStream(channel, "getOutputStream", out));
@@ -895,7 +895,7 @@ class IsolationTest {
                 assertEquals("ROUNDTRIP", a.lines.readLine());
                 a.send("a\n");
                 assertEquals("PRODUCER-0", a.lines.readLine());
-                observer.check("retired");
+                observer.awaitRetirement();
                 independent.check("independent");
                 // Unexpected child death on A must leave both the shell and B's open X client responsive.
                 var child = ProcessHandle.of(a.display.pid()).orElseThrow();
@@ -930,11 +930,27 @@ class IsolationTest {
 
         /** Checks shared state and imposes an upper bound below the blocked writer's deadline. */
         void check(String mode) throws IOException {
-            org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(java.time.Duration.ofSeconds(2), () -> {
-                cmd.getOutputStream().write((mode + "\n").getBytes(StandardCharsets.US_ASCII));
-                cmd.getOutputStream().flush();
-                assertEquals("CHECK-0", replies.readLine(), mode);
-            });
+            assertTimeoutPreemptively(java.time.Duration.ofSeconds(2),
+                    () -> assertEquals("CHECK-0", query(mode), mode));
+        }
+
+        /** Waits for the forwarded disconnect, which can arrive after the producer's shell reports exit. */
+        void awaitRetirement() {
+            assertTimeoutPreemptively(java.time.Duration.ofSeconds(2), () -> {
+                String result = query("retired");
+                while ("CHECK-2".equals(result)) {
+                    Thread.sleep(25);
+                    result = query("retired");
+                }
+                assertEquals("CHECK-0", result, "retired");
+            }, "The observer did not see the producer's resources retire");
+        }
+
+        /** Sends one observation request and returns its result line. */
+        private String query(String mode) throws IOException {
+            cmd.getOutputStream().write((mode + "\n").getBytes(StandardCharsets.US_ASCII));
+            cmd.getOutputStream().flush();
+            return replies.readLine();
         }
 
         @Override public void close() throws IOException {
