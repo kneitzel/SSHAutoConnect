@@ -463,11 +463,13 @@ public class SSHAutoConnect extends Application {
         if (profile == null || profile.sshTarget() == null || closing) return;
         SshConfig settings = Configurations.copy(profile.sshTarget(), SshConfig.class);
         Credentials cached = credentials.get(settings.getId());
+        var keyboard = new X11Keyboard(config.getKeyboardSource(), settings.getX11KeyboardLayout(),
+                config.resolveKeyboardRules(settings.getKeyboardRuleSetId()));
         var opening = new X11Opening(settings, () -> {
             if (cached != null) return cached;
             if (settings.getEncryptedCredentials() == null) return null;
             return protection.decrypt(settings.getId(), settings.getEncryptedCredentials());
-        }, stage);
+        }, stage, keyboard);
         openTerminal(profile, "X11 Terminal", null, opening, "SSH connected");
     }
 

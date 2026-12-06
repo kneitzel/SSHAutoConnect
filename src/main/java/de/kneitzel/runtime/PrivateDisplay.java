@@ -36,6 +36,8 @@ final class PrivateDisplay implements AutoCloseable {
     private final boolean restricted;
     /** Whether the display presents one native window per top-level X11 window. */
     private final boolean rootless;
+    /** Keyboard settings captured before opening this transport. */
+    private final X11Keyboard keyboard;
     /** Dedicated server, never shared between transports. */
     private volatile LocalX11Server server;
     /** Whether the server has accepted a local connection. */
@@ -64,11 +66,12 @@ final class PrivateDisplay implements AutoCloseable {
 
     /** Creates per-session authorizations and defers the server until an X client arrives. */
     PrivateDisplay(Path launcher, java.util.function.Consumer<String> failureStatus, boolean restricted,
-                   boolean rootless) {
+                   boolean rootless, X11Keyboard keyboard) {
         this.launcher = launcher;
         this.failureStatus = failureStatus;
         this.restricted = restricted;
         this.rootless = rootless;
+        this.keyboard = keyboard;
         var random = new SecureRandom();
         random.nextBytes(proxy);
         random.nextBytes(local);
@@ -83,7 +86,7 @@ final class PrivateDisplay implements AutoCloseable {
             try {
                 synchronized (this) {
                     if (!granted) throw new IOException("Display closed");
-                    server = LocalX11Server.start(launcher, local, restricted, rootless);
+                    server = LocalX11Server.start(launcher, local, restricted, rootless, keyboard);
                 }
                 SocketChannel socket = server.connect();
                 ready = true;
@@ -102,7 +105,9 @@ final class PrivateDisplay implements AutoCloseable {
                 }
                 if (!closed) {
                     revoke();
-                    failureStatus.accept("Could not start the optional WeirdX server. Check its installation.");
+                    failureStatus.accept(failure instanceof LocalX11Server.UnsupportedKeyboardException
+                            ? failure.getMessage() + " SSH shell available."
+                            : "Could not start the optional WeirdX server. Check its installation.");
                 }
                 throw failure;
             }

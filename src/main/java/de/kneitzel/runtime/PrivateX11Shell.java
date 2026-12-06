@@ -54,12 +54,13 @@ public final class PrivateX11Shell implements SshShell {
     }
 
     /** Opens the dedicated transport and negotiates forwarding before starting the remote shell. */
-    static SshShell open(SshConfig target, int columns, int rows, Login login, boolean restricted)
+    static SshShell open(SshConfig target, int columns, int rows, Login login, boolean restricted,
+                         X11Keyboard keyboard)
             throws IOException, InterruptedException {
         var ssh = new SSHClient();
         var status = new Status();
         Path launcher = LocalX11Server.discover();
-        var display = new PrivateDisplay(launcher, status::set, restricted, target.isRootlessX11());
+        var display = new PrivateDisplay(launcher, status::set, restricted, target.isRootlessX11(), keyboard);
         boolean attached = false;
         try {
             login.cancelWith(() -> closeSocket(ssh));

@@ -192,6 +192,21 @@ Rootless menus and tooltips open as undecorated popups attached to their
 application window. GTK and Qt popup interaction is qualified with the
 trusted integrated backend.
 
+In the X11 profile settings, choose the German or US virtual keyboard for the
+integrated display. The global keyboard source and the SSH target's rules apply
+independently to each new display, including integrated fallback in Automatic
+mode. Use the WeirdX helper from the same test release for German Apple text,
+the German virtual keyboard or custom rules. The X11 Terminal reports the
+active backend. If the installed helper cannot accept the keyboard settings,
+the terminal reports that an update is needed and the SSH shell stays available.
+
+For **System display**, the local X server handles keystrokes in its own
+windows. In XQuartz on macOS, enable keymap synchronization (`sync_keymap`)
+to follow the active macOS layout. The `option_sends_alt` setting selects
+whether Option sends Alt or acts as the X11 layout group switch. Review these
+settings in XQuartz when typing characters such as `@` with Option.
+[XQuartz manual](https://github.com/XQuartz/xorg-server/blob/master/hw/xquartz/man/Xquartz.man)
+
 | Display backend | Behavior |
 | --- | --- |
 | System display | The existing Unix OpenSSH connection forwards to the profile’s display override, the launch environment’s `DISPLAY`, or the XQuartz launchd socket. OpenSSH owns authentication and cookies. Untrusted forwarding is the default. The profile can explicitly allow trusted forwarding. |

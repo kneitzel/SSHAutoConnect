@@ -49,11 +49,23 @@ final class LocalX11Server implements AutoCloseable {
     /** Child process with no SSH transport or credentials. */
     private final Process process;
 
+    /** Whether the selected keyboard features require the helper's acknowledgement. */
+    private final boolean awaitKeyboard;
+
+    /** Reports that the installed helper rejected the requested keyboard configuration. */
+    static final class UnsupportedKeyboardException extends IOException {
+        /** Provides an actionable diagnostic without exposing the private settings path. */
+        UnsupportedKeyboardException() {
+            super("WeirdX did not accept the requested keyboard layout or rules. Install the matching WeirdX keyboard build.");
+        }
+    }
+
     /** Records a successful process launch. */
-    private LocalX11Server(Path directory, Path socket, Process process) {
+    private LocalX11Server(Path directory, Path socket, Process process, boolean awaitKeyboard) {
         this.directory = directory;
         this.address = UnixDomainSocketAddress.of(socket);
         this.process = process;
+        this.awaitKeyboard = awaitKeyboard;
     }
 
     /** Discovers an explicitly configured or separately installed launcher. */
@@ -100,7 +112,8 @@ final class LocalX11Server implements AutoCloseable {
     }
 
     /** Launches the server with a private socket and independent local authorization. */
-    static LocalX11Server start(Path launcher, byte[] cookie, boolean restricted, boolean rootless) throws IOException {
+    static LocalX11Server start(Path launcher, byte[] cookie, boolean restricted, boolean rootless,
+                                X11Keyboard keyboard) throws IOException {
         Path directory = privateDirectory();
         try {
             Path authority = directory.resolve("auth");
@@ -110,10 +123,16 @@ final class LocalX11Server implements AutoCloseable {
                     "--authority", authority.toString(), "--exit-on-stdin-eof"));
             if (restricted) command.add("--untrusted");
             if (rootless) command.add("--rootless");
+            if (keyboard.enabled()) {
+                Path settings = directory.resolve(X11Keyboard.FILE);
+                keyboard.write(settings);
+                command.add(X11Keyboard.OPTION);
+                command.add(settings.toString());
+            }
             var builder = new ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.INHERIT)
                     .redirectOutput(ProcessBuilder.Redirect.DISCARD);
             builder.environment().keySet().retainAll(DISPLAY_ENVIRONMENT);
-            return new LocalX11Server(directory, socket, builder.start());
+            return new LocalX11Server(directory, socket, builder.start(), keyboard.enabled());
         } catch (IOException | RuntimeException failure) {
             try { deleteDirectory(directory); }
             catch (IOException cleanup) { failure.addSuppressed(cleanup); }
@@ -125,21 +144,30 @@ final class LocalX11Server implements AutoCloseable {
     SocketChannel connect() throws IOException {
         long expires = System.nanoTime() + STARTUP_NANOS;
         while (process.isAlive()) {
-            if (Files.exists(address.getPath())) {
+            if (keyboardReady() && Files.exists(address.getPath())) {
                 try { return SocketChannel.open(address); }
                 catch (java.net.ConnectException | java.nio.file.NoSuchFileException notReady) {
                     if (System.nanoTime() - expires >= 0)
                         throw new IOException("Local X11 server did not accept connections", notReady);
                 }
             }
-            if (System.nanoTime() - expires >= 0) throw new IOException("Local X11 server did not create its socket");
+            if (System.nanoTime() - expires >= 0) {
+                if (!keyboardReady()) throw new UnsupportedKeyboardException();
+                throw new IOException("Local X11 server did not create its socket");
+            }
             try { Thread.sleep(25); }
             catch (InterruptedException stopped) {
                 Thread.currentThread().interrupt();
                 throw new IOException("Local X11 connection cancelled", stopped);
             }
         }
+        if (!keyboardReady()) throw new UnsupportedKeyboardException();
         throw new IOException("Local X11 server exited before accepting a connection");
+    }
+
+    /** Checks whether the helper parsed and acknowledged the configured keyboard protocol. */
+    private boolean keyboardReady() {
+        return !awaitKeyboard || Files.isRegularFile(directory.resolve(X11Keyboard.READY));
     }
 
     /** Returns the process for exit observation and diagnostic PID reporting. */
@@ -195,6 +223,8 @@ final class LocalX11Server implements AutoCloseable {
     private static void deleteDirectory(Path directory) throws IOException {
         Files.deleteIfExists(directory.resolve("X"));
         Files.deleteIfExists(directory.resolve("auth"));
+        Files.deleteIfExists(directory.resolve(X11Keyboard.READY));
+        Files.deleteIfExists(directory.resolve(X11Keyboard.FILE));
         Files.deleteIfExists(directory);
     }
 }

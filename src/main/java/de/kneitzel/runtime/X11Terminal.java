@@ -89,9 +89,16 @@ public final class X11Terminal {
         return display;
     }
 
-    /** Selects and opens the effective backend, retaining the exact probe display and authority context. */
+    /** Opens the effective backend with the existing default input policy. */
     public static SshShell openSelected(SshConfig target, int columns, int rows,
                                         PrivateX11Shell.Login login)
+            throws IOException, InterruptedException {
+        return openSelected(target, columns, rows, login, X11Keyboard.LEGACY);
+    }
+
+    /** Selects and opens the effective backend, retaining the exact probe display and authority context. */
+    public static SshShell openSelected(SshConfig target, int columns, int rows,
+                                        PrivateX11Shell.Login login, X11Keyboard keyboard)
             throws IOException, InterruptedException {
         Map<String, String> environment = new HashMap<>(System.getenv());
         boolean mac = System.getProperty("os.name").toLowerCase(Locale.ROOT).startsWith("mac");
@@ -100,7 +107,7 @@ public final class X11Terminal {
         var mode = X11DisplayChoice.select(target, settings -> probe(settings, resolved, mac, environment));
         if (Thread.currentThread().isInterrupted()) throw new InterruptedException("X11 opening cancelled");
         if (mode == X11Mode.PRIVATE || mode == X11Mode.PRIVATE_UNTRUSTED)
-            return PrivateX11Shell.open(target, columns, rows, login, mode == X11Mode.PRIVATE_UNTRUSTED);
+            return PrivateX11Shell.open(target, columns, rows, login, mode == X11Mode.PRIVATE_UNTRUSTED, keyboard);
         if (target.getX11Mode() != X11Mode.AUTOMATIC)
             return open(target, columns, rows);
         return open(target, columns, rows, environment, mac, sshExecutable(mac, environment), resolved);
