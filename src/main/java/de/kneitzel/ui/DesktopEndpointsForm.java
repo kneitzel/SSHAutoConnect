@@ -51,6 +51,8 @@ public final class DesktopEndpointsForm extends VBox {
         this.sshEnabled = sshEnabled;
         this.config = config;
         endpoints = new ListView<>(FXCollections.observableArrayList(values));
+        endpoints.setId("desktopEndpointList");
+        endpoints.setAccessibleText("Remote desktop endpoints");
         Button rdp = new Button("Add RDP");
         rdp.setOnAction(event -> edit(DesktopProtocol.RDP, null));
         Button vnc = new Button("Add VNC");

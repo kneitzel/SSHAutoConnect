@@ -852,7 +852,7 @@ class AppLifecycleTest {
         Fx.call(() -> {
             button(stage, "Edit").fire();
             var window = editor();
-            var list = (ListView<?>) window.getScene().getRoot().lookup(".list-view");
+            var list = (ListView<?>) window.getScene().lookup("#desktopEndpointList");
             list.getSelectionModel().selectFirst();
             changeEndpoint(window, "Edit endpoint", "Edit RDP endpoint", dialog -> {
                 assertEquals("win.example.test", field(dialog, "windowsHost").getText());
