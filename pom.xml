@@ -16,6 +16,7 @@
         <neitzellib.revision>3e75175f72b06915c6e2546657dcfdd75a484c8c</neitzellib.revision>
 
         <!-- Dependency versions -->
+        <ceffx.version>1.0.0-20261112.230452-99</ceffx.version>
         <gson.version>2.13.2</gson.version>
         <java-keyring.version>1.0.4</java-keyring.version>
         <javafx.version>27.0.1.1</javafx.version>
@@ -48,6 +49,13 @@
             <snapshots>
                 <enabled>false</enabled>
             </snapshots>
+        </repository>
+        <repository>
+            <id>techsenger-snapshots</id>
+            <url>https://repo.repsy.io/mvn/techsenger/snapshots</url>
+            <releases>
+                <enabled>false</enabled>
+            </releases>
         </repository>
     </repositories>
     <dependencyManagement>
@@ -95,6 +103,11 @@
         </dependencies>
     </dependencyManagement>
     <dependencies>
+        <dependency>
+            <groupId>com.techsenger.ceffx</groupId>
+            <artifactId>ceffx-core</artifactId>
+            <version>${ceffx.version}</version>
+        </dependency>
         <dependency>
             <groupId>com.hierynomus</groupId>
             <artifactId>sshj</artifactId>

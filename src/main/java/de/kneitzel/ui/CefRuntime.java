@@ -1,0 +1,186 @@
+package de.kneitzel.ui;
+
+import com.techsenger.ceffx.core.CefApp;
+import com.techsenger.ceffx.core.CefSettings;
+import com.techsenger.ceffx.core.SystemBootstrap;
+import com.techsenger.ceffx.core.callback.CefCommandLine;
+import com.techsenger.ceffx.core.handler.CefAppHandlerAdapter;
+
+import java.io.IOException;
+import java.net.URISyntaxException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.Comparator;
+import java.util.concurrent.CompletableFuture;
+
+/** Owns the process-wide CEFFX startup, application context and shutdown. */
+final class CefRuntime {
+    /** Package-relative CEF directory override for development. */
+    private static final String RUNTIME_PATH = "sshautoconnect.cef.path";
+    /** Length of time to wait for Chromium to release its helpers after disposal. */
+    private static final Duration SHUTDOWN_TIMEOUT = Duration.ofSeconds(10);
+    /** Whether CEFFX needs the Apple framework and bundle paths. */
+    private static final boolean MAC = System.getProperty("os.name").startsWith("Mac");
+    /** Whether Xlib must be prepared before the JavaFX toolkit starts. */
+    private static final boolean LINUX = System.getProperty("os.name").startsWith("Linux");
+    /** Validated root of the local distribution. */
+    private static Path root;
+    /** CEF instance created on first use and shared by all browser tabs. */
+    private static CefApp current;
+    /** Private cache root for the current process. Web sessions use in-memory request contexts. */
+    private static Path temporaryCache;
+    /** Startup failure, if the installed runtime could not be loaded. */
+    private static IllegalStateException startupFailure;
+    /** Idempotent asynchronous runtime cleanup once the app quits. */
+    private static CompletableFuture<Void> shutdown;
+
+    /**
+     * Initializes native Xlib threading before JavaFX on Linux when the runtime is present.
+     * Missing or unusable CEF is reported when opening a KVM tab.
+     */
+    static void prepareLinux() {
+        if (LINUX) {
+            try {
+                prepare();
+            } catch (IllegalStateException unavailable) {
+                startupFailure = unavailable;
+            }
+        }
+    }
+
+    /**
+     * Returns the existing initialized Java-side CEF context, or prepares it on first use.
+     * @return process-wide CEF instance
+     * @throws IOException if a private cache directory cannot be created
+     */
+    static CefApp application() throws IOException {
+        if (shutdown != null) {
+            throw new IllegalStateException("The browser is closing.");
+        }
+        if (current == null) {
+            prepare();
+            temporaryCache = Files.createTempDirectory("sshautoconnect-cef-");
+            current = CefApp.getInstance(settings());
+        }
+        return current;
+    }
+
+    /** Configures and loads the locally installed native runtime once. */
+    private static void prepare() {
+        if (startupFailure != null) {
+            throw startupFailure;
+        }
+        if (root != null) {
+            return;
+        }
+        Path install = runtimeDirectory();
+        Path libraries = MAC ? install.resolve("Lib") : install;
+        if (!Files.isRegularFile(libraries.resolve(System.mapLibraryName("ceffx")))) {
+            throw new IllegalStateException("This application image is missing the KVM browser runtime.");
+        }
+        var frameworks = install.resolve("Frameworks");
+        var framework = frameworks.resolve("Chromium Embedded Framework.framework");
+        SystemBootstrap.setLoader(name -> System.load(libraries.resolve(System.mapLibraryName(name)).toString()));
+        try {
+            String[] arguments = MAC ? new String[] {"--framework-dir-path=" + framework} : new String[0];
+            if (!CefApp.startup(arguments)) {
+                throw new IllegalStateException("Could not start the installed Chromium browser runtime.");
+            }
+            if (MAC) {
+                CefApp.addAppHandler(new CefAppHandlerAdapter(null) {
+                    /** {@inheritDoc} */
+                    @Override
+                    public void onBeforeCommandLineProcessing(String processType, CefCommandLine commandLine) {
+                        commandLine.appendSwitchWithValue("framework-dir-path", framework.toString());
+                        commandLine.appendSwitchWithValue("main-bundle-path",
+                                frameworks.resolve("ceffx Helper.app").toString());
+                    }
+                });
+            }
+        } catch (LinkageError unavailable) {
+            throw new IllegalStateException("Could not load the installed Chromium browser runtime.", unavailable);
+        }
+        root = install;
+    }
+
+    /**
+     * Chooses the distribution alongside the app JAR, or a development override.
+     * @return absolute CEF root directory
+     */
+    private static Path runtimeDirectory() {
+        String override = System.getProperty(RUNTIME_PATH);
+        if (override != null && !override.isBlank()) {
+            return Path.of(override).toAbsolutePath().normalize();
+        }
+        try {
+            var application = Path.of(CefRuntime.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+            return application.resolveSibling("cef").toAbsolutePath();
+        } catch (URISyntaxException invalid) {
+            throw new IllegalStateException("Could not locate the KVM browser runtime.", invalid);
+        }
+    }
+
+    /**
+     * Configures a windowless renderer and platform-specific helper paths.
+     * @return settings used for the single process-wide CEF context
+     */
+    private static CefSettings settings() {
+        var settings = new CefSettings();
+        settings.windowless_rendering_enabled = true;
+        settings.multi_threaded_message_loop = !MAC;
+        settings.external_message_pump = MAC;
+        settings.root_cache_path = temporaryCache.toString();
+        settings.log_file = temporaryCache.resolve("chromium.log").toString();
+        if (MAC) {
+            settings.browser_subprocess_path =
+                    root.resolve("Frameworks/ceffx Helper.app/Contents/MacOS/ceffx Helper").toString();
+        } else {
+            settings.browser_subprocess_path = root.resolve(LINUX ? "ceffx_helper" : "ceffx_helper.exe").toString();
+            settings.resources_dir_path = root.toString();
+            settings.locales_dir_path = root.resolve("locales").toString();
+        }
+        return settings;
+    }
+
+    /**
+     * Disposes CEF after all application browsers have been asked to close.
+     * @return asynchronous result of the browser shutdown
+     */
+    static CompletableFuture<Void> shutdown() {
+        if (shutdown != null) {
+            return shutdown;
+        }
+        if (current == null) {
+            return CompletableFuture.completedFuture(null);
+        }
+        shutdown = new CompletableFuture<>();
+        CefApp.runLater(current::dispose);
+        Thread.startVirtualThread(CefRuntime::awaitShutdown);
+        return shutdown;
+    }
+
+    /** Observes the CEF terminal state and removes its private cache. */
+    private static void awaitShutdown() {
+        long deadline = System.nanoTime() + SHUTDOWN_TIMEOUT.toNanos();
+        try {
+            while (CefApp.getState() != CefApp.CefAppState.TERMINATED) {
+                if (System.nanoTime() >= deadline) {
+                    throw new IllegalStateException("The browser did not stop in time.");
+                }
+                Thread.sleep(Duration.ofMillis(50));
+            }
+            try (var files = Files.walk(temporaryCache)) {
+                for (Path file : files.sorted(Comparator.reverseOrder()).toList()) {
+                    Files.deleteIfExists(file);
+                }
+            }
+            shutdown.complete(null);
+        } catch (IOException | InterruptedException | RuntimeException error) {
+            shutdown.completeExceptionally(error);
+        }
+    }
+
+    /** Prevents construction of the process-wide browser service. */
+    private CefRuntime() {}
+}
