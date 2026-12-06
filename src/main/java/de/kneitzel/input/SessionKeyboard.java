@@ -232,7 +232,8 @@ public final class SessionKeyboard {
      * @param source JavaFX route that supplied the text
      */
     private void commit(String text, CommittedText.Source source) {
-        if (!suppressCommit && committedText.accept(text, source)) {
+        if (!suppressCommit && text.codePoints().noneMatch(Character::isISOControl)
+                && committedText.accept(text, source)) {
             usedModifiers.addAll(modifiers);
             sendText(text);
         }

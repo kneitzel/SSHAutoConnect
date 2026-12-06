@@ -24,11 +24,10 @@ public final class CommittedText {
      * Accepts finalized text once when either event route supplies the same value.
      * @param text committed text
      * @param source JavaFX route that supplied the text
-     * @return whether the string is printable and has not been reported by the other route
+     * @return whether the string is present and has not been reported by the other route
      */
     public boolean accept(String text, Source source) {
-        if (text.isEmpty() || KeyEvent.CHAR_UNDEFINED.equals(text)
-                || text.codePoints().anyMatch(Character::isISOControl)) return false;
+        if (text.isEmpty() || KeyEvent.CHAR_UNDEFINED.equals(text)) return false;
         if (source != previousSource && text.equals(previous)) {
             reset();
             return false;
