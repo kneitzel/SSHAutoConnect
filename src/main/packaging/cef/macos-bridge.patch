@@ -1,5 +1,5 @@
 diff --git a/native/src/CefBrowser_N.cpp b/native/src/CefBrowser_N.cpp
-index 7803fb7..169056b 100644
+index 7803fb7..7aac5df 100644
 --- a/native/src/CefBrowser_N.cpp
 +++ b/native/src/CefBrowser_N.cpp
 @@ -965,2 +965,3 @@ int JavaFXKeyCodeToMacKeyCode(int javafx_key_code) {
@@ -65,6 +65,20 @@ index 7803fb7..169056b 100644
 +    key_char = GetMacPhysicalKeyCharacter(env, cls, key_event, javafx_key_code);
 +  }
    cef_event.unmodified_character = key_char;
+@@ -2011,4 +2065,4 @@ Java_com_techsenger_ceffx_core_browser_CefBrowser_1N_N_1SendKeyEvent(
+
+-  // Handle shift key character transformations
+-  if (cef_event.modifiers & EVENTFLAG_SHIFT_DOWN) {
++  // KEY_TYPED already contains the character composed by the platform.
++  if (cef_event_type != KEYEVENT_CHAR && (cef_event.modifiers & EVENTFLAG_SHIFT_DOWN)) {
+     if (key_char >= '0' && key_char <= '9') {
+@@ -2022,4 +2076,4 @@ Java_com_techsenger_ceffx_core_browser_CefBrowser_1N_N_1SendKeyEvent(
+
+-  // Handle control characters
+-  if (cef_event.modifiers & EVENTFLAG_CONTROL_DOWN) {
++  // Convert physical control combinations without rewriting committed text.
++  if (cef_event_type != KEYEVENT_CHAR && (cef_event.modifiers & EVENTFLAG_CONTROL_DOWN)) {
+     if (key_char >= 'A' && key_char <= 'Z')
 diff --git a/native/src/context.cpp b/native/src/context.cpp
 index 4bdd14a..5be1225 100644
 --- a/native/src/context.cpp

@@ -147,9 +147,8 @@ public final class KvmSessionView extends BorderPane {
             installHandlers(client);
             context = CefRequestContext.createContext(null);
             var settings = new CefBrowserSettings();
-            var browser = CefBrowserFactory.create(client, uri.toASCIIString(), true, false, context, settings);
-            browser.createImmediately();
-            Platform.runLater(() -> attach(browser));
+            CefBrowserFactory.create(client, uri.toASCIIString(), true, false, context, settings)
+                    .createImmediately();
         } catch (RuntimeException | LinkageError failure) {
             if (context != null) {
                 context.dispose();
@@ -180,11 +179,9 @@ public final class KvmSessionView extends BorderPane {
                 if (closed) {
                     CefApp.runLater(KvmSessionView.this::closeNativeBrowser);
                 } else {
-                    Platform.runLater(() -> {
-                        if (!closed && focusTarget.isFocused()) {
-                            CefApp.runLater(() -> browser.setFocus(true));
-                        }
-                    });
+                    // Early scene attachment can request a second native browser
+                    // while CEFFX is still creating the first one.
+                    Platform.runLater(() -> attach(browser));
                 }
             }
 
