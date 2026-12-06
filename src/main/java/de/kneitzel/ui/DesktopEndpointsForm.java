@@ -4,6 +4,7 @@ import de.kneitzel.SshConfig;
 import de.kneitzel.config.Configurations;
 import de.kneitzel.model.DesktopEndpoint;
 import de.kneitzel.model.DesktopProtocol;
+import de.kneitzel.model.RdpKeyboardLayout;
 import de.neitzel.fx.injection.NeitzelViewDependencies;
 import de.neitzel.fx.view.ViewLoader;
 import de.neitzel.fx.view.ViewModelContext;
@@ -85,6 +86,10 @@ public final class DesktopEndpointsForm extends VBox {
             var rdpFields = root.lookup("#rdpFields");
             rdpFields.setVisible(protocol == DesktopProtocol.RDP);
             rdpFields.setManaged(rdpFields.isVisible());
+            @SuppressWarnings("unchecked")
+            var keyboardLayout = (ComboBox<RdpKeyboardLayout>) root.lookup("#rdpKeyboardLayout");
+            keyboardLayout.getItems().setAll(RdpKeyboardLayout.values());
+            keyboardLayout.setValue(saved == null ? RdpKeyboardLayout.LEGACY : saved.keyboardLayout());
             root.lookup("#desktopViaSsh").setDisable(protocol == DesktopProtocol.VNC);
             var validation = (Label) root.lookup("#desktopValidation");
             var dialog = new Dialog<DesktopEndpoint>();

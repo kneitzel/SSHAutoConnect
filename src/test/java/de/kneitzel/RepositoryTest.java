@@ -61,23 +61,25 @@ class RepositoryTest {
         var gson = new com.google.gson.Gson();
         var v1 = gson.toJsonTree(source).getAsJsonObject();
         v1.addProperty("schemaVersion", 1);
+        v1.remove("keyboardSource");
         var storedProfile = v1.getAsJsonArray("profiles").get(0).getAsJsonObject();
         storedProfile.remove("desktopEndpoints");
         var storedTarget = storedProfile.getAsJsonArray("targets").get(0).getAsJsonObject();
         storedTarget.remove("x11Display");
         storedTarget.remove("xauthPath");
         storedTarget.remove("trustedX11");
+        storedTarget.remove("x11KeyboardLayout");
         Path file = temp.resolve("config.json");
         Files.writeString(file, v1.toString());
 
         var repository = new ConfigurationRepository(file);
         var loaded = repository.load();
-        assertEquals(3, loaded.getSchemaVersion());
+        assertEquals(AppConfig.VERSION, loaded.getSchemaVersion());
         assertEquals(v1.toString(), Files.readString(file));
         assertEquals(gson.toJsonTree(source), gson.toJsonTree(loaded));
         repository.save(loaded);
         assertEquals(gson.toJsonTree(source), gson.toJsonTree(repository.load()));
-        assertTrue(Files.readString(file).contains("\"schemaVersion\": 3"));
+        assertTrue(Files.readString(file).contains("\"schemaVersion\": " + AppConfig.VERSION));
     }
 
     /** Preserves the external system policy and options when upgrading a v2 document. */
@@ -91,11 +93,13 @@ class RepositoryTest {
         var gson = new com.google.gson.Gson();
         var root = gson.toJsonTree(settings).getAsJsonObject();
         root.addProperty("schemaVersion", 2);
+        root.remove("keyboardSource");
         var stored = root.getAsJsonArray("profiles").get(0).getAsJsonObject()
                 .getAsJsonArray("targets").get(0).getAsJsonObject();
         stored.remove("x11Mode");
         stored.remove("allowPrivateX11");
         stored.remove("rootlessX11");
+        stored.remove("x11KeyboardLayout");
         var file = temp.resolve("x11.json");
         Files.writeString(file, gson.toJson(root));
         var repository = new ConfigurationRepository(file);
@@ -119,6 +123,56 @@ class RepositoryTest {
         var recovery = new ConfigurationRepository(file);
         assertThrows(IOException.class, recovery::load);
         assertThrows(IOException.class, () -> recovery.save(upgraded));
+    }
+
+    /**
+     * Upgrades v3 endpoints and private X11 settings, then saves independent layouts.
+     *
+     * @throws IOException if the fixture cannot be read or saved
+     */
+    @Test
+    void migratesVersionThreeAndPreservesSavedKeyboardLayouts() throws IOException {
+        var source = config();
+        var profile = source.getProfiles().getFirst();
+        var target = profile.sshTarget();
+        target.setX11Mode(X11Mode.AUTOMATIC);
+        target.setAllowPrivateX11(true);
+        target.setRootlessX11(true);
+        var direct = new DesktopEndpoint("direct", "Direct", DesktopProtocol.RDP,
+                "office.example.test", 3389, null, "office.example.test", null, null);
+        var forwarded = new DesktopEndpoint("via-ssh", "Forwarded", DesktopProtocol.RDP,
+                "localhost", 3389, target.getId(), "lab.example.test", null, null);
+        profile.getDesktopEndpoints().addAll(java.util.List.of(direct, forwarded));
+
+        var gson = new com.google.gson.Gson();
+        var stored = gson.toJsonTree(source).getAsJsonObject();
+        stored.addProperty("schemaVersion", 3);
+        stored.remove("keyboardSource");
+        var storedProfile = stored.getAsJsonArray("profiles").get(0).getAsJsonObject();
+        storedProfile.getAsJsonArray("targets").get(0).getAsJsonObject().remove("x11KeyboardLayout");
+        for (var desktop : storedProfile.getAsJsonArray("desktopEndpoints")) {
+            desktop.getAsJsonObject().remove("keyboardLayout");
+        }
+        Path file = temp.resolve("v3.json");
+        Files.writeString(file, stored.toString());
+        var repository = new ConfigurationRepository(file);
+        var loaded = repository.load();
+        assertEquals(stored.toString(), Files.readString(file));
+        assertEquals(gson.toJsonTree(source), gson.toJsonTree(loaded));
+
+        loaded.setKeyboardSource(KeyboardSource.GERMAN_APPLE);
+        var edited = loaded.getProfiles().getFirst();
+        edited.sshTarget().setX11KeyboardLayout(X11KeyboardLayout.GERMAN);
+        edited.getDesktopEndpoints().clear();
+        edited.getDesktopEndpoints().addAll(java.util.List.of(
+                new DesktopEndpoint(direct.id(), direct.name(), direct.protocol(), direct.host(),
+                        direct.port(), direct.sshTargetId(), direct.windowsHost(), null, null,
+                        RdpKeyboardLayout.GERMAN),
+                new DesktopEndpoint(forwarded.id(), forwarded.name(), forwarded.protocol(),
+                        forwarded.host(), forwarded.port(), forwarded.sshTargetId(),
+                        forwarded.windowsHost(), null, null, RdpKeyboardLayout.US)));
+        repository.save(loaded);
+        assertEquals(gson.toJsonTree(loaded), gson.toJsonTree(new ConfigurationRepository(file).load()));
     }
 
     /**

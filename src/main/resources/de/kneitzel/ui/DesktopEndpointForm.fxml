@@ -2,6 +2,7 @@
 <?import de.neitzel.fx.view.BindingList?>
 <?import de.neitzel.fx.view.DirectBinding?>
 <?import javafx.scene.control.CheckBox?>
+<?import javafx.scene.control.ComboBox?>
 <?import javafx.scene.control.Label?>
 <?import javafx.scene.control.TextField?>
 <?import javafx.scene.layout.VBox?>
@@ -15,6 +16,7 @@
             <DirectBinding control="windowsHost" property="text" path="windowsHost" direction="both"/>
             <DirectBinding control="desktopUsername" property="text" path="username" direction="both"/>
             <DirectBinding control="desktopDomain" property="text" path="domain" direction="both"/>
+            <DirectBinding control="rdpKeyboardLayout" property="value" path="keyboardLayout" direction="both"/>
         </BindingList>
     </fx:define>
     <Label text="Endpoint name"/>
@@ -31,6 +33,8 @@
         <TextField fx:id="desktopUsername"/>
         <Label text="Windows domain or computer name (optional)"/>
         <TextField fx:id="desktopDomain"/>
+        <Label text="Windows keyboard layout"/>
+        <ComboBox fx:id="rdpKeyboardLayout" accessibleText="Windows keyboard layout"/>
     </VBox>
     <Label fx:id="desktopValidation" wrapText="true"/>
 </VBox>

@@ -50,9 +50,17 @@ certificate name. VNC uses the profile's SSH target. A profile containing only
 direct RDP endpoints needs no SSH target. The **X11** tab stores the local
 display backend, display and xauth overrides, and forwarding trust settings.
 
-Versions 1 and 2 open in memory with their original profile and target
-IDs, mappings, commands and saved credentials. Existing X11 settings migrate
-to **System display**. A successful save writes version 3. Renaming a profile, target or endpoint preserves its ID.
+Versions 1–3 open in memory with their original IDs, mappings, commands,
+desktop endpoints and saved credentials. Versions 1 and 2 migrate to
+**System display**. Version 3 keeps its saved backend. A successful save
+writes version 4. Renaming a profile, target or endpoint preserves its ID.
+
+Choose the active local keyboard input source in **Application settings**.
+For RDP, set the Windows layout in each desktop endpoint. **Previous
+behavior** keeps the original suggestion based on the application language.
+The RDP tab shows the effective layout and offers a temporary override before
+sign-in. New tabs use the latest saved settings. In the **X11** tab, select
+the initial virtual layout for the integrated display.
 
 Use **Connect** for SSH. Multiple SSH profiles can connect concurrently.
 Configured mappings bind to local loopback and connect to the remote host's

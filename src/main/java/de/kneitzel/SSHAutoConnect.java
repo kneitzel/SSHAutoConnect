@@ -561,7 +561,8 @@ public class SSHAutoConnect extends Application {
             Supplier<TargetCoordinator> route = () -> coordinators.get(endpoint.sshTargetId());
             Runnable fullScreen = () -> SessionFullScreen.toggle(docking, id, title);
             DesktopSessionView view = switch (protocol) {
-                case RDP -> new RdpSessionView(endpoint, route, fullScreen, this::trackDesktopCleanup);
+                case RDP -> new RdpSessionView(
+                        endpoint, config.getKeyboardSource(), route, fullScreen, this::trackDesktopCleanup);
                 case VNC -> new VncSessionView(endpoint, route, fullScreen, this::trackDesktopCleanup);
             };
             Dockable dockable = new Dockable(id, view);
@@ -1433,7 +1434,7 @@ public class SSHAutoConnect extends Application {
                                 }));
     }
 
-    /** Opens the application-level startup and cleanup settings. */
+    /** Opens the application-level startup, cleanup and keyboard settings. */
     private void applicationSettings() {
         if (recovery || closing) return;
         Dialog<ButtonType> dialog = new Dialog<>();
@@ -1441,19 +1442,26 @@ public class SSHAutoConnect extends Application {
         CheckBox trayOnly = new CheckBox("Start in system tray only");
         trayOnly.setSelected(config.isStartInTray());
         TextField timeout = new TextField("" + config.getCleanupTimeoutSeconds());
+        ComboBox<KeyboardSource> keyboardSource = new ComboBox<>();
+        keyboardSource.getItems().setAll(KeyboardSource.values());
+        keyboardSource.setValue(config.getKeyboardSource());
+        keyboardSource.setAccessibleText("Local keyboard input source");
         dialog.getDialogPane()
                 .setContent(
                         new VBox(
                                 8,
                                 trayOnly,
                                 new Label("Overall cleanup timeout seconds"),
-                                timeout));
+                                timeout,
+                                new Label("Local keyboard input source"),
+                                keyboardSource));
         dialog.getDialogPane().getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
         if (dialog.showAndWait().orElse(ButtonType.CANCEL) == ButtonType.OK)
             try {
                 AppConfig candidate = Configurations.copy(config, AppConfig.class);
                 candidate.setStartInTray(trayOnly.isSelected());
                 candidate.setCleanupTimeoutSeconds(Integer.parseInt(timeout.getText()));
+                candidate.setKeyboardSource(keyboardSource.getValue());
                 Configurations.validate(candidate);
                 if (migration) config = candidate;
                 else saveConfiguration(candidate, () -> config = candidate);

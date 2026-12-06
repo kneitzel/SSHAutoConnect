@@ -65,6 +65,7 @@ public final class Configurations {
         require(
                 config.getCleanupTimeoutSeconds() > 0 && config.getCleanupTimeoutSeconds() <= 3600,
                 "Cleanup timeout must be 1–3600 seconds");
+        require(config.getKeyboardSource() != null, "Unknown local keyboard source");
         require(config.getProfiles() != null, "Profiles missing");
         Set<String> ids = new HashSet<>(), names = new HashSet<>();
         for (Profile p : config.getProfiles()) {
@@ -100,13 +101,17 @@ public final class Configurations {
         text(endpoint.host(), "Desktop host");
         port(endpoint.port());
         require(endpoint.protocol() != null, "Desktop protocol is required");
+        require(endpoint.keyboardLayout() != null, "Unknown Windows keyboard layout");
         if (endpoint.sshTargetId() != null)
             require(target != null && endpoint.sshTargetId().equals(target.getId()),
                     "Desktop endpoint " + endpoint.name() + " needs this profile's SSH target");
-        if (endpoint.protocol() == DesktopProtocol.RDP)
+        if (endpoint.protocol() == DesktopProtocol.RDP) {
             text(endpoint.windowsHost(), "Windows certificate name");
-        else
+        } else {
             require(endpoint.sshTargetId() != null, "VNC requires an SSH route");
+            require(endpoint.keyboardLayout() == RdpKeyboardLayout.LEGACY,
+                    "Windows keyboard layout requires an RDP endpoint");
+        }
     }
 
     /**
@@ -123,6 +128,7 @@ public final class Configurations {
         text(t.getUsername(), "Username");
         port(t.getPort());
         require(t.getX11Mode() != null, "Unknown X11 display mode");
+        require(t.getX11KeyboardLayout() != null, "Unknown integrated X11 keyboard layout");
         require(
                 !t.getHostname().startsWith("-") && !t.getUsername().startsWith("-"),
                 "Host/user must not start with '-' ");

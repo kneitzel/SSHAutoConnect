@@ -1,6 +1,8 @@
 package de.kneitzel.ui;
 
 import de.kneitzel.model.DesktopEndpoint;
+import de.kneitzel.model.KeyboardSource;
+import de.kneitzel.model.RdpKeyboardLayout;
 import de.kneitzel.runtime.DesktopForward;
 import de.kneitzel.runtime.TargetCoordinator;
 import de.neitzel.fx.rdp.RdpDesktopView;
@@ -32,6 +34,12 @@ public final class RdpSessionView extends DesktopSessionView {
     /** Finds the currently connected SSH target for a forwarded endpoint. */
     private final Supplier<TargetCoordinator> route;
 
+    /** Local input source captured when this tab was opened. */
+    private final KeyboardSource keyboardSource;
+
+    /** Concrete layout from the endpoint snapshot. */
+    private final RdpKeyboardLayout defaultLayout;
+
     /** Attempt that may currently receive events. Only the FX thread changes it. */
     private Attempt attempt;
 
@@ -45,7 +53,10 @@ public final class RdpSessionView extends DesktopSessionView {
     @FXML private PasswordField password;
 
     /** Keyboard mapping used by the desktop adapter. */
-    @FXML private ComboBox<RdpOptions.Layout> layout;
+    @FXML private ComboBox<RdpKeyboardLayout> layout;
+
+    /** Shows the local source and effective Windows layout, including during sign-in. */
+    @FXML private Label keyboardSummary;
 
     /** Windows credential controls. */
     @FXML private FlowPane login;
@@ -69,17 +80,21 @@ public final class RdpSessionView extends DesktopSessionView {
      * Loads the login controls and desktop without starting a connection.
      *
      * @param endpoint endpoint selected in the profile
+     * @param keyboardSource configured local source at the time the tab opens
      * @param route lookup for the endpoint's SSH target, or a supplier of null for a direct route
      * @param fullScreenAction docking action for this view
      * @param trackCleanup receiver of asynchronous resource cleanup
      */
     public RdpSessionView(
             DesktopEndpoint endpoint,
+            KeyboardSource keyboardSource,
             Supplier<TargetCoordinator> route,
             Runnable fullScreenAction,
             Consumer<CompletableFuture<Void>> trackCleanup) {
         super(endpoint, fullScreenAction, trackCleanup);
         this.route = route;
+        this.keyboardSource = keyboardSource;
+        defaultLayout = endpoint.keyboardLayout().effective(Locale.getDefault());
         var loader = new FXMLLoader(RdpSessionView.class.getResource("RdpSessionView.fxml"));
         loader.setController(this);
         loader.setRoot(this);
@@ -95,16 +110,16 @@ public final class RdpSessionView extends DesktopSessionView {
     private void initialize() {
         username.setText(Objects.toString(endpoint.username(), ""));
         domain.setText(Objects.toString(endpoint.domain(), ""));
-        layout.getItems().setAll(RdpOptions.Layout.values());
-        layout.setValue(
-                Locale.getDefault().getLanguage().equals("de")
-                        ? RdpOptions.Layout.GERMAN
-                        : RdpOptions.Layout.US);
+        layout.getItems().setAll(RdpKeyboardLayout.GERMAN, RdpKeyboardLayout.US);
+        layout.setValue(defaultLayout);
+        keyboardSummary.textProperty().bind(layout.valueProperty()
+                .map(target -> "Keyboard: " + keyboardSource + " → " + target));
         status.setText("Sign in to " + endpoint.windowsHost());
         connect.disableProperty()
                 .bind(
                         running.or(username.textProperty().isEmpty())
-                                .or(password.textProperty().isEmpty()));
+                                .or(password.textProperty().isEmpty())
+                                .or(layout.valueProperty().isNull()));
         login.visibleProperty().bind(running.not());
         login.managedProperty().bind(login.visibleProperty());
         disconnect.disableProperty().bind(running.not());
@@ -150,7 +165,7 @@ public final class RdpSessionView extends DesktopSessionView {
                                 domain.getText().strip(),
                                 user,
                                 current::takePassword,
-                                layout.getValue(),
+                                layout.getValue().resolve(Locale.getDefault()),
                                 1280,
                                 720,
                                 Duration.ofSeconds(60),
@@ -359,6 +374,7 @@ public final class RdpSessionView extends DesktopSessionView {
     private CompletableFuture<Void> finish(Attempt current, String message) {
         attempt = null;
         desktop.detach();
+        layout.setValue(defaultLayout);
         resetDesktopState(status, message);
         var cleanup = current.close();
         trackCleanup(cleanup);

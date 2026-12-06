@@ -40,6 +40,8 @@ public class SshConfigForm extends VBox implements HasViewModel {
     @FXML private PasswordField passphrase;
     /** Display backend selector populated from the supported modes. */
     @FXML private ComboBox<X11Mode> x11Mode;
+    /** Layout selector for the integrated display. */
+    @FXML private ComboBox<X11KeyboardLayout> x11KeyboardLayout;
     /** Area shared by SSH settings and any profile-level settings tabs. */
     @FXML @Getter private TabPane settingsTabs;
     /** Ordered local forwardings displayed in the editor. */
@@ -78,9 +80,10 @@ public class SshConfigForm extends VBox implements HasViewModel {
         boundModel.set(value);
     }
 
-    /** Lists the available X11 display backends. */
+    /** Lists the available X11 display backends and virtual keyboard layouts. */
     @FXML private void initialize() {
         x11Mode.getItems().setAll(X11Mode.values());
+        x11KeyboardLayout.getItems().setAll(X11KeyboardLayout.values());
     }
 
     @Override
@@ -131,6 +134,7 @@ public class SshConfigForm extends VBox implements HasViewModel {
         set("x11Mode", config.getX11Mode());
         set("allowPrivateX11", config.isAllowPrivateX11());
         set("rootlessX11", config.isRootlessX11());
+        set("x11KeyboardLayout", config.getX11KeyboardLayout());
         set("uploadDirectory", config.getUploadDirectory());
         set("autoConnect", config.isAutoConnect());
         set("saveCredentials", config.isSaveCredentials());
@@ -181,6 +185,7 @@ public class SshConfigForm extends VBox implements HasViewModel {
         result.setX11Mode(d.getX11Mode());
         result.setAllowPrivateX11(d.isAllowPrivateX11());
         result.setRootlessX11(d.isRootlessX11());
+        result.setX11KeyboardLayout(d.getX11KeyboardLayout());
         result.setUploadDirectory(d.getUploadDirectory());
         result.setAutoConnect(d.isAutoConnect());
         result.setSaveCredentials(d.isSaveCredentials());

@@ -369,11 +369,12 @@ class AppLifecycleTest {
         try (var windows = new ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"))) {
             windows.setSoTimeout(5_000);
             var config = RepositoryTest.config();
+            config.setKeyboardSource(KeyboardSource.GERMAN_APPLE);
             var profile = config.getProfiles().getFirst();
             profile.getTargets().clear();
             profile.getDesktopEndpoints().add(new DesktopEndpoint(UUID.randomUUID().toString(),
                     "Windows fixture", DesktopProtocol.RDP, "127.0.0.1", windows.getLocalPort(),
-                    null, "win-fixture.example.test", "tester", "WIN-FIXTURE"));
+                    null, "win-fixture.example.test", "tester", "WIN-FIXTURE", RdpKeyboardLayout.US));
             start(config, (target, credentials) -> fail("Direct RDP must not open SSH"));
             Tab tab = Fx.call(() -> {
                 assertTrue(button(stage, "Connect").isDisabled());
@@ -384,6 +385,15 @@ class AppLifecycleTest {
                         .flatMap(pane -> pane.getTabs().stream())
                         .filter(candidate -> candidate.getContent() instanceof RdpSessionView)
                         .findFirst().orElseThrow();
+            });
+            Fx.call(() -> {
+                var summary = (Label) tab.getContent().lookup("#keyboardSummary");
+                assertEquals("Keyboard: Deutsch (Apple) → US (Windows)", summary.getText());
+                @SuppressWarnings("unchecked")
+                var layout = (ComboBox<RdpKeyboardLayout>) tab.getContent().lookup("#layout");
+                layout.setValue(RdpKeyboardLayout.GERMAN);
+                assertEquals("Keyboard: Deutsch (Apple) → Deutsch (Windows)", summary.getText());
+                return null;
             });
             for (boolean closeTab : List.of(false, true)) {
                 Fx.call(() -> {
@@ -406,6 +416,11 @@ class AppLifecycleTest {
                 if (!closeTab) {
                     waitUntil(() -> Fx.call(() -> ((Label) tab.getContent().lookup("#status"))
                             .getText().equals("Connection cancelled.")));
+                    Fx.call(() -> {
+                        assertEquals(RdpKeyboardLayout.US,
+                                ((ComboBox<?>) tab.getContent().lookup("#layout")).getValue());
+                        return null;
+                    });
                 }
             }
         }

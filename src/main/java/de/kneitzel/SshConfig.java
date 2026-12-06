@@ -47,6 +47,8 @@ public class SshConfig {
     private boolean allowPrivateX11;
     /** Presents integrated X11 toplevels in separate native windows. */
     private boolean rootlessX11;
+    /** Initial virtual keyboard layout for this target's integrated display. */
+    private X11KeyboardLayout x11KeyboardLayout = X11KeyboardLayout.US;
     /** Initial remote directory for uploads. */
     private String uploadDirectory = "/tmp/";
     /** Local forwarding rules in configured order. */

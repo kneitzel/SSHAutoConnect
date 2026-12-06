@@ -1,6 +1,7 @@
 package de.kneitzel.ui;
 
 import de.kneitzel.model.X11Mode;
+import de.kneitzel.model.X11KeyboardLayout;
 
 import lombok.Getter;
 import lombok.Setter;
@@ -39,6 +40,8 @@ public class TargetDraft {
     private boolean allowPrivateX11;
     /** Whether the integrated display uses separate native windows. */
     private boolean rootlessX11;
+    /** Initial virtual keyboard layout selected for the integrated display. */
+    private X11KeyboardLayout x11KeyboardLayout = X11KeyboardLayout.US;
     /** Remote directory proposed for uploads. */
     private String uploadDirectory = "/tmp/";
     /** Whether the edited target should connect at startup. */
