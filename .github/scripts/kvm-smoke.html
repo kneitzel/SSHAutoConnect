@@ -31,6 +31,7 @@
         context.fillStyle = frame++ % 2 === 0 ? "red" : "cyan";
         context.fillRect(0, 0, canvas.width, canvas.height);
     }, 60);
+    let verified;
     try {
         const stream = canvas.captureStream(16);
         const track = stream.getVideoTracks()[0];
@@ -57,18 +58,19 @@
                 const codec = reports.get(report.codecId)?.mimeType;
                 if (codec?.toLowerCase() === "video/vp8" && report.framesDecoded >= minimumFrames
                         && prior > 0 && report.framesDecoded > prior && video.videoWidth === canvas.width) {
-                    const result = new URLSearchParams({codec, frames: report.framesDecoded, h264Receive});
-                    await fetch(location.pathname + "/verified?" + result);
-                    return;
+                    verified = new URLSearchParams({codec, frames: report.framesDecoded, h264Receive});
+                    break;
                 }
                 prior = report.framesDecoded;
             }
+            if (verified) break;
         }
-        throw new Error("Local VP8 loopback did not decode an increasing number of frames.");
+        if (!verified) throw new Error("Local VP8 loopback did not decode an increasing number of frames.");
     } finally {
         clearInterval(paint);
         sender.close();
         receiver.close();
     }
+    await fetch(location.pathname + "/verified?" + verified);
 })().catch(error => fetch(location.pathname + "/failed", {method: "POST", body: String(error)}));
 </script>
