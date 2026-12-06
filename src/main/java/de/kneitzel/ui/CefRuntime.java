@@ -13,6 +13,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Comparator;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
 /** Owns the process-wide CEFFX startup, application context and shutdown. */
@@ -194,13 +195,21 @@ final class CefRuntime {
             return CompletableFuture.completedFuture(null);
         }
         shutdown = new CompletableFuture<>();
+        var helpers = ProcessHandle.current().descendants()
+                .filter(process -> process.info().command()
+                        .map(command -> Path.of(command).toAbsolutePath().normalize().startsWith(root))
+                        .orElse(false))
+                .toList();
         CefApp.runLater(current::dispose);
-        Thread.startVirtualThread(CefRuntime::awaitShutdown);
+        Thread.startVirtualThread(() -> awaitShutdown(helpers));
         return shutdown;
     }
 
-    /** Observes the CEF terminal state and removes its private cache. */
-    private static void awaitShutdown() {
+    /**
+     * Observes the CEF terminal state before ending lingering helpers and removing its cache.
+     * @param helpers descendants launched from the owned browser runtime
+     */
+    private static void awaitShutdown(List<ProcessHandle> helpers) {
         long deadline = System.nanoTime() + SHUTDOWN_TIMEOUT.toNanos();
         try {
             while (CefApp.getState() != CefApp.CefAppState.TERMINATED) {
@@ -209,6 +218,7 @@ final class CefRuntime {
                 }
                 Thread.sleep(Duration.ofMillis(50));
             }
+            stopRemainingHelpers(helpers);
             try {
                 deleteCacheAfterShutdown(temporaryCache);
             } catch (IOException locked) {
@@ -218,6 +228,30 @@ final class CefRuntime {
         } catch (InterruptedException | RuntimeException error) {
             shutdown.completeExceptionally(error);
         }
+    }
+
+    /**
+     * Stops helper processes that outlive their already terminated browser runtime.
+     * @param helpers exact process handles captured before native shutdown
+     * @throws InterruptedException if waiting for a helper is interrupted
+     */
+    private static void stopRemainingHelpers(List<ProcessHandle> helpers) throws InterruptedException {
+        var running = helpers.stream().filter(CefRuntime::isRunningHelper).toList();
+        running.forEach(ProcessHandle::destroy);
+        long deadline = System.nanoTime() + Duration.ofSeconds(2).toNanos();
+        while (running.stream().anyMatch(CefRuntime::isRunningHelper) && System.nanoTime() < deadline) {
+            Thread.sleep(Duration.ofMillis(100));
+        }
+        running.stream().filter(CefRuntime::isRunningHelper).forEach(ProcessHandle::destroyForcibly);
+    }
+
+    /**
+     * Checks that an owned process is still executing rather than awaiting PID collection.
+     * @param helper tracked process launched from the runtime directory
+     * @return whether the process still has an executable image
+     */
+    private static boolean isRunningHelper(ProcessHandle helper) {
+        return helper.isAlive() && helper.info().command().isPresent();
     }
 
     /**
