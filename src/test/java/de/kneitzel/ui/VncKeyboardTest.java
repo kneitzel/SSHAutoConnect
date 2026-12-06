@@ -27,7 +27,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /** Captures keyboard messages accepted by a loopback RFB server. */
 class VncKeyboardTest {
-    /** One RFB key transition as received over the wire. */
+    /**
+     * One RFB key transition as received over the wire.
+     * @param keysym X11 symbol sent by the client
+     * @param pressed whether the key was pressed
+     */
     private record Transition(int keysym, boolean pressed) {}
 
     /**

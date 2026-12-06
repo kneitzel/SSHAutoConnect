@@ -16,7 +16,10 @@ import java.util.Set;
 public final class SessionKeyboard {
     /** Receives translated input before protocol encoding. */
     public interface Sink {
-        /** @param text the finalized text to write */
+        /**
+         * Writes the text finalized by the operating system or a user rule.
+         * @param text the finalized text to write
+         */
         void text(String text);
 
         /**
@@ -27,11 +30,19 @@ public final class SessionKeyboard {
         void key(KeyCode key, boolean down);
     }
 
-    /** Target keys in press order, with the final key last. */
+    /**
+     * Records the complete output of a stroke.
+     * @param keys target keys in press order, with the final key last
+     */
     private record Stroke(List<KeyCode> keys) {}
 
     /** Source of the last finalized text for the current press. */
-    private enum CommitSource { TYPED, IME }
+    private enum CommitSource {
+        /** Committed by a JavaFX typed event. */
+        TYPED,
+        /** Committed by the operating system input method. */
+        IME
+    }
 
     /** Whether Option on the selected input source normally produces text. */
     private final boolean optionText;
@@ -251,10 +262,18 @@ public final class SessionKeyboard {
      * @param text committed text or the output of a text rule
      */
     private void sendText(String text) {
-        for (KeyCode modifier : List.copyOf(held.keySet()).reversed()) {
-            if (sentModifiers.remove(modifier)) relinquish(modifier);
-        }
+        releaseNaturalModifiersExcept(Set.of());
         sink.text(text);
+    }
+
+    /**
+     * Ends locally held source modifiers incompatible with the new action.
+     * @param retained target modifiers also required for the new chord
+     */
+    private void releaseNaturalModifiersExcept(Set<KeyCode> retained) {
+        for (KeyCode modifier : List.copyOf(held.keySet()).reversed()) {
+            if (!retained.contains(modifier) && sentModifiers.remove(modifier)) relinquish(modifier);
+        }
     }
 
     /**
@@ -265,6 +284,7 @@ public final class SessionKeyboard {
      * @param natural whether locally held modifiers should stay down across natural strokes
      */
     private void sendStroke(KeyCode local, KeyCode target, Set<KeyCode> required, boolean natural) {
+        if (!natural) releaseNaturalModifiersExcept(required);
         List<KeyCode> keys = new ArrayList<>();
         var ordered = EnumSet.noneOf(KeyCode.class);
         ordered.addAll(required);

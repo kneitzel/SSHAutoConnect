@@ -99,6 +99,19 @@ class SessionKeyboardTest {
         assertEquals(List.of("+CONTROL", "+C", "-C", "-CONTROL", "@"), sent);
     }
 
+    /** A mapped chord omits an already sent, incompatible modifier from the source. */
+    @Test
+    void releasesNaturalModifierBeforeTargetChord() {
+        var keyboard = keyboard(new KeyboardRule(L, Set.of(ALT), null, DIGIT2, Set.of(SHIFT)));
+        keyboard.press(key(KEY_PRESSED, ALT, false, false, true));
+        keyboard.press(key(KEY_PRESSED, LEFT, false, false, true));
+        keyboard.release(key(KEY_RELEASED, LEFT, false, false, true));
+        keyboard.press(key(KEY_PRESSED, L, false, false, true));
+        keyboard.release(key(KEY_RELEASED, L, false, false, true));
+        keyboard.release(key(KEY_RELEASED, ALT, false, false, false));
+        assertEquals(List.of("+ALT", "+LEFT", "-LEFT", "-ALT", "+SHIFT", "+DIGIT2", "-DIGIT2", "-SHIFT"), sent);
+    }
+
     /** An unmodified tap and an Option navigation chord still reach the target. */
     @Test
     void sendsGenuineAltShortcuts() {
