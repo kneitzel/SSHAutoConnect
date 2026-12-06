@@ -89,13 +89,23 @@ public final class SessionKeyboard {
      * @return normalized modifier keys
      */
     public Set<KeyCode> activeModifiers(KeyEvent event) {
+        return activeModifiers(event, modifiers);
+    }
+
+    /**
+     * Resolves the local shortcut identically in a session and in the shortcut recording field.
+     * @param event local key event
+     * @param held separately pressed local modifiers
+     * @return normalized shortcut modifiers
+     */
+    public static Set<KeyCode> activeModifiers(KeyEvent event, Set<KeyCode> held) {
         var active = EnumSet.noneOf(KeyCode.class);
         if (event.isShiftDown()) active.add(KeyCode.SHIFT);
         if (event.isControlDown()
-                && (!modifiers.contains(KeyCode.ALT_GRAPH) || modifiers.contains(KeyCode.CONTROL))) {
+                && (!held.contains(KeyCode.ALT_GRAPH) || held.contains(KeyCode.CONTROL))) {
             active.add(KeyCode.CONTROL);
         }
-        if (modifiers.contains(KeyCode.ALT_GRAPH)) active.add(KeyCode.ALT_GRAPH);
+        if (held.contains(KeyCode.ALT_GRAPH)) active.add(KeyCode.ALT_GRAPH);
         else if (event.isAltDown()) active.add(KeyCode.ALT);
         if (event.isMetaDown()) active.add(KeyCode.META);
         return active;

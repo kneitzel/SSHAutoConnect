@@ -1,5 +1,6 @@
 package de.kneitzel.ui;
 
+import de.kneitzel.input.SessionKeyboard;
 import de.kneitzel.model.KeyboardRule;
 import de.kneitzel.model.KeyboardRuleSet;
 import javafx.collections.FXCollections;
@@ -285,14 +286,8 @@ final class KeyboardRuleDialog {
             KeyCode pressed = event.getCode();
             held.add(pressed);
             if (!armed || !KeyboardRule.isChordKey(pressed)) return;
-            var active = EnumSet.noneOf(KeyCode.class);
-            if (event.isControlDown()) active.add(KeyCode.CONTROL);
-            if (held.contains(KeyCode.ALT_GRAPH)) active.add(KeyCode.ALT_GRAPH);
-            else if (event.isAltDown()) active.add(KeyCode.ALT);
-            if (event.isShiftDown()) active.add(KeyCode.SHIFT);
-            if (event.isMetaDown()) active.add(KeyCode.META);
             key = pressed;
-            modifiers = Set.copyOf(active);
+            modifiers = Set.copyOf(SessionKeyboard.activeModifiers(event, held));
             armed = false;
             field.setText(KeyboardRulePreview.chord(key, modifiers));
         }

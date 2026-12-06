@@ -113,6 +113,20 @@ class SessionKeyboardTest {
         assertEquals(List.of("+ALT", "-ALT", "+ALT", "+LEFT", "-LEFT", "-ALT"), sent);
     }
 
+    /** A recorded AltGr chord matches a session even when JavaFX also reports synthetic Control. */
+    @Test
+    void normalizesRecordedAltGrAgainstSessionEvents() {
+        KeyEvent press = key(KEY_PRESSED, Q, false, true, true);
+        var recorded = SessionKeyboard.activeModifiers(press, Set.of(ALT_GRAPH));
+        assertEquals(Set.of(ALT_GRAPH), recorded);
+        assertEquals(Set.of(ALT_GRAPH, CONTROL),
+                SessionKeyboard.activeModifiers(press, Set.of(ALT_GRAPH, CONTROL)));
+        var keyboard = keyboard(new KeyboardRule(Q, recorded, "@", null, Set.of()));
+        keyboard.press(key(KEY_PRESSED, ALT_GRAPH, false, true, true));
+        keyboard.press(press);
+        assertEquals(List.of("@"), sent);
+    }
+
     /**
      * Creates independent Apple input state writing to the observation list.
      * @param rules optional user replacements
