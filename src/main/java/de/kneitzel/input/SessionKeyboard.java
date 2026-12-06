@@ -91,7 +91,10 @@ public final class SessionKeyboard {
     public Set<KeyCode> activeModifiers(KeyEvent event) {
         var active = EnumSet.noneOf(KeyCode.class);
         if (event.isShiftDown()) active.add(KeyCode.SHIFT);
-        if (event.isControlDown()) active.add(KeyCode.CONTROL);
+        if (event.isControlDown()
+                && (!modifiers.contains(KeyCode.ALT_GRAPH) || modifiers.contains(KeyCode.CONTROL))) {
+            active.add(KeyCode.CONTROL);
+        }
         if (modifiers.contains(KeyCode.ALT_GRAPH)) active.add(KeyCode.ALT_GRAPH);
         else if (event.isAltDown()) active.add(KeyCode.ALT);
         if (event.isMetaDown()) active.add(KeyCode.META);
@@ -182,8 +185,9 @@ public final class SessionKeyboard {
      */
     public boolean typed(KeyEvent event) {
         if (delegatedPress) return false;
-        if (!event.isControlDown() && !event.isMetaDown()
-                && (!event.isAltDown() || optionText || modifiers.contains(KeyCode.ALT_GRAPH))) {
+        Set<KeyCode> active = activeModifiers(event);
+        if (!active.contains(KeyCode.CONTROL) && !active.contains(KeyCode.META)
+                && (!active.contains(KeyCode.ALT) || optionText)) {
             commit(event.getCharacter(), CommitSource.TYPED);
         }
         return true;
@@ -237,7 +241,7 @@ public final class SessionKeyboard {
      * @param text committed text or the output of a text rule
      */
     private void sendText(String text) {
-        for (KeyCode modifier : List.of(KeyCode.ALT, KeyCode.ALT_GRAPH, KeyCode.SHIFT)) {
+        for (KeyCode modifier : List.copyOf(held.keySet()).reversed()) {
             if (sentModifiers.remove(modifier)) relinquish(modifier);
         }
         sink.text(text);

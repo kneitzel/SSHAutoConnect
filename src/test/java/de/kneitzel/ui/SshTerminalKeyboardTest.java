@@ -46,7 +46,7 @@ class SshTerminalKeyboardTest {
     @Test
     @Timeout(10)
     void writesFinalizedUtf8AndKeepsTerminalKeys() throws Exception {
-        byte[] expected = "@äöüe\u0301\\|\u0003\u001b[D".getBytes(StandardCharsets.UTF_8);
+        byte[] expected = "@äöü\\|e\u0301\u0003\u001b[D".getBytes(StandardCharsets.UTF_8);
         try (var capture = new Capture()) {
             var terminal = startTerminal(capture, true, List.of());
             try {

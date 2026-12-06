@@ -87,6 +87,18 @@ class SessionKeyboardTest {
         assertEquals(List.of("+SHIFT", "+LEFT", "+DIGIT2", "-DIGIT2", "-LEFT", "-SHIFT"), sent);
     }
 
+    /** A text rule removes a source modifier already sent by an earlier shortcut. */
+    @Test
+    void releasesNaturalModifierBeforeTextRule() {
+        var keyboard = keyboard(new KeyboardRule(F, Set.of(CONTROL), "@", null, Set.of()));
+        keyboard.press(key(KEY_PRESSED, CONTROL, false, true, false));
+        keyboard.press(key(KEY_PRESSED, C, false, true, false));
+        keyboard.release(key(KEY_RELEASED, C, false, true, false));
+        keyboard.press(key(KEY_PRESSED, F, false, true, false));
+        keyboard.release(key(KEY_RELEASED, CONTROL, false, false, false));
+        assertEquals(List.of("+CONTROL", "+C", "-C", "-CONTROL", "@"), sent);
+    }
+
     /** An unmodified tap and an Option navigation chord still reach the target. */
     @Test
     void sendsGenuineAltShortcuts() {
