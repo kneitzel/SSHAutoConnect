@@ -563,7 +563,9 @@ public class SSHAutoConnect extends Application {
             DesktopSessionView view = switch (protocol) {
                 case RDP -> new RdpSessionView(
                         endpoint, config.getKeyboardSource(), route, fullScreen, this::trackDesktopCleanup);
-                case VNC -> new VncSessionView(endpoint, route, fullScreen, this::trackDesktopCleanup);
+                case VNC -> new VncSessionView(
+                        endpoint, config.getKeyboardSource(), List.of(), route, fullScreen,
+                        this::trackDesktopCleanup);
             };
             Dockable dockable = new Dockable(id, view);
             dockable.setTitle(title);

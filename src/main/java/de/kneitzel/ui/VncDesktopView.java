@@ -1,5 +1,7 @@
 package de.kneitzel.ui;
 
+import de.kneitzel.input.SessionKeyboard;
+import de.kneitzel.model.KeyboardRule;
 import de.kneitzel.runtime.VncConnection;
 
 import javafx.geometry.Point2D;
@@ -13,6 +15,7 @@ import javafx.stage.Window;
 
 import java.util.EnumMap;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Locale;
 
 /** Scales the latest VNC framebuffer and translates focused JavaFX input into RFB input. */
@@ -25,6 +28,9 @@ public final class VncDesktopView extends StackPane {
 
     /** Buttons that must be released even if focus is lost or the pointer leaves the image. */
     private final EnumSet<MouseButton> heldButtons = EnumSet.noneOf(MouseButton.class);
+
+    /** Optional session-local mapping, enabled by a source profile or custom rules. */
+    private SessionKeyboard keyboard;
 
     /** Connection receiving input for the image currently being rendered. */
     private VncConnection connection;
@@ -49,6 +55,10 @@ public final class VncDesktopView extends StackPane {
         setOnKeyReleased(this::releaseKey);
         setOnKeyTyped(
                 event -> {
+                    if (isFocused() && usable() && keyboard != null && keyboard.typed(event)) {
+                        event.consume();
+                        return;
+                    }
                     if (isFocused()
                             && usable()
                             && !event.isControlDown()
@@ -61,7 +71,8 @@ public final class VncDesktopView extends StackPane {
         setOnInputMethodTextChanged(
                 event -> {
                     if (isFocused() && usable()) {
-                        type(event.getCommitted());
+                        if (keyboard != null) keyboard.composed(event);
+                        else type(event.getCommitted());
                         event.consume();
                     }
                 });
@@ -82,6 +93,27 @@ public final class VncDesktopView extends StackPane {
                         (property, previous, focused) -> {
                             if (!Boolean.TRUE.equals(focused)) releaseInput();
                         });
+    }
+
+    /**
+     * Configures the new session's keyboard before its connection opens.
+     * @param appleOptionText whether the operating system uses Option for text
+     * @param rules user replacements for this endpoint
+     */
+    void configureKeyboard(boolean appleOptionText, List<KeyboardRule> rules) {
+        if (!appleOptionText && rules.isEmpty()) return;
+        keyboard = new SessionKeyboard(appleOptionText, rules, new SessionKeyboard.Sink() {
+            @Override
+            public void text(String text) {
+                type(text);
+            }
+
+            @Override
+            public void key(KeyCode key, boolean down) {
+                int symbol = targetKeysym(key);
+                if (symbol != 0 && usable()) connection.key(symbol, down);
+            }
+        });
     }
 
     /**
@@ -158,6 +190,10 @@ public final class VncDesktopView extends StackPane {
      */
     private void pressKey(KeyEvent event) {
         if (!isFocused() || !usable()) return;
+        if (keyboard != null) {
+            if (keyboard.press(event)) event.consume();
+            return;
+        }
         int keysym = physicalKeysym(event);
         if (keysym == 0) return;
         if (heldKeys.putIfAbsent(event.getCode(), keysym) == null) connection.key(keysym, true);
@@ -170,6 +206,10 @@ public final class VncDesktopView extends StackPane {
      * @param event local key release
      */
     private void releaseKey(KeyEvent event) {
+        if (keyboard != null) {
+            if (isFocused() && usable() && keyboard.release(event)) event.consume();
+            return;
+        }
         Integer keysym = heldKeys.remove(event.getCode());
         if (keysym != null && usable()) {
             connection.key(keysym, false);
@@ -184,7 +224,30 @@ public final class VncDesktopView extends StackPane {
      * @return keysym, or zero when an ordinary key should use a committed text event
      */
     static int physicalKeysym(KeyEvent event) {
-        return switch (event.getCode()) {
+        int symbol = namedKeysym(event.getCode());
+        return symbol != 0 ? symbol : shortcutKeysym(event);
+    }
+
+    /**
+     * Converts a requested target key into the matching RFB symbol.
+     * @param key virtual target key
+     * @return keysym or zero for an undefined key
+     */
+    static int targetKeysym(KeyCode key) {
+        int symbol = namedKeysym(key);
+        if (symbol != 0) return symbol;
+        String text = key.getChar();
+        return text != null && text.codePointCount(0, text.length()) == 1
+                ? textKeysym(Character.toLowerCase(text.codePointAt(0))) : 0;
+    }
+
+    /**
+     * Converts nonprinting keys without needing the event's printable text.
+     * @param key virtual target key
+     * @return named keysym or zero if unmapped
+     */
+    private static int namedKeysym(KeyCode key) {
+        return switch (key) {
             case BACK_SPACE -> 0xff08;
             case TAB -> 0xff09;
             case ENTER -> 0xff0d;
@@ -206,8 +269,16 @@ public final class VncDesktopView extends StackPane {
             case ALT_GRAPH -> 0xfe03;
             case META, COMMAND, WINDOWS -> 0xffeb;
             case F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12 ->
-                    0xffbe + event.getCode().getCode() - KeyCode.F1.getCode();
-            default -> shortcutKeysym(event);
+                    0xffbe + key.getCode() - KeyCode.F1.getCode();
+            case F13, F14, F15, F16, F17, F18, F19, F20, F21, F22, F23, F24 ->
+                    0xffca + key.getCode() - KeyCode.F13.getCode();
+            case NUM_LOCK -> 0xff7f;
+            case SCROLL_LOCK -> 0xff14;
+            case PAUSE -> 0xff13;
+            case PRINTSCREEN -> 0xff61;
+            case CONTEXT_MENU -> 0xff67;
+            case HELP -> 0xff6a;
+            default -> 0;
         };
     }
 
@@ -245,7 +316,7 @@ public final class VncDesktopView extends StackPane {
      * @param point Unicode code point
      * @return Latin-1 keysym or an X11 Unicode keysym
      */
-    private static int textKeysym(int point) {
+    static int textKeysym(int point) {
         return point <= 0xff ? point : 0x01000000 | point;
     }
 
@@ -334,6 +405,7 @@ public final class VncDesktopView extends StackPane {
 
     /** Releases held keys and buttons when the view or its window loses focus. */
     private void releaseInput() {
+        if (keyboard != null) keyboard.clear();
         if (usable()) {
             heldKeys.values().forEach(keysym -> connection.key(keysym, false));
             heldButtons.forEach(button -> connection.button(buttonNumber(button), false));
