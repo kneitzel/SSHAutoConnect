@@ -1,5 +1,6 @@
 package de.kneitzel.ui;
 
+import de.kneitzel.input.CommittedText;
 import de.kneitzel.input.SessionKeyboard;
 import de.kneitzel.model.KeyboardRule;
 import de.kneitzel.runtime.VncConnection;
@@ -28,6 +29,9 @@ public final class VncDesktopView extends StackPane {
 
     /** Buttons that must be released even if focus is lost or the pointer leaves the image. */
     private final EnumSet<MouseButton> heldButtons = EnumSet.noneOf(MouseButton.class);
+
+    /** Pairs native commits while the unchanged legacy shortcut policy is in use. */
+    private final CommittedText legacyText = new CommittedText();
 
     /** Optional session-local mapping, enabled by a source profile or custom rules. */
     private SessionKeyboard keyboard;
@@ -64,7 +68,9 @@ public final class VncDesktopView extends StackPane {
                             && !event.isControlDown()
                             && !event.isMetaDown()
                             && (!event.isAltDown() || heldKeys.containsKey(KeyCode.ALT_GRAPH))) {
-                        type(event.getCharacter());
+                        if (legacyText.accept(event.getCharacter(), CommittedText.Source.TYPED)) {
+                            type(event.getCharacter());
+                        }
                         event.consume();
                     }
                 });
@@ -73,7 +79,9 @@ public final class VncDesktopView extends StackPane {
                 event -> {
                     if (isFocused() && usable()) {
                         if (keyboard != null) keyboard.composed(event);
-                        else type(event.getCommitted());
+                        else if (legacyText.accept(event.getCommitted(), CommittedText.Source.IME)) {
+                            type(event.getCommitted());
+                        }
                         event.consume();
                     }
                 });
@@ -222,6 +230,7 @@ public final class VncDesktopView extends StackPane {
             if (keyboard.press(event)) event.consume();
             return;
         }
+        if (!KeyboardRule.isModifier(event.getCode())) legacyText.reset();
         int keysym = physicalKeysym(event);
         if (keysym == 0) return;
         if (heldKeys.putIfAbsent(event.getCode(), keysym) == null) connection.key(keysym, true);
@@ -434,6 +443,7 @@ public final class VncDesktopView extends StackPane {
     /** Releases held keys and buttons when the view or its window loses focus. */
     private void releaseInput() {
         if (keyboard != null) keyboard.clear();
+        legacyText.reset();
         if (usable()) {
             heldKeys.values().forEach(keysym -> connection.key(keysym, false));
             heldButtons.forEach(button -> connection.button(buttonNumber(button), false));

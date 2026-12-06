@@ -36,14 +36,6 @@ public final class SessionKeyboard {
      */
     private record Stroke(List<KeyCode> keys) {}
 
-    /** Source of the last finalized text for the current press. */
-    private enum CommitSource {
-        /** Committed by a JavaFX typed event. */
-        TYPED,
-        /** Committed by the operating system input method. */
-        IME
-    }
-
     /** Whether Option on the selected input source normally produces text. */
     private final boolean optionText;
     /** Rules in the order saved for this session. */
@@ -64,10 +56,8 @@ public final class SessionKeyboard {
     private boolean suppressCommit;
     /** Whether the terminal handles the most recent natural shortcut. */
     private boolean delegatedPress;
-    /** Saved text for suppressing the equivalent commit from the other event source. */
-    private String lastCommit;
-    /** Source that produced the saved text. */
-    private CommitSource lastSource;
+    /** Coalesces typed events and input-method commits for the same stroke. */
+    private final CommittedText committedText = new CommittedText();
 
     /**
      * Creates independent keyboard state for a session.
@@ -145,8 +135,7 @@ public final class SessionKeyboard {
         }
 
         delegatedPress = false;
-        lastCommit = null;
-        lastSource = null;
+        committedText.reset();
         usedModifiers.addAll(modifiers);
         Stroke repeated = strokes.get(key);
         if (repeated != null) {
@@ -209,7 +198,7 @@ public final class SessionKeyboard {
         Set<KeyCode> active = activeModifiers(event);
         if (!active.contains(KeyCode.CONTROL) && !active.contains(KeyCode.META)
                 && (!active.contains(KeyCode.ALT) || optionText)) {
-            commit(event.getCharacter(), CommitSource.TYPED);
+            commit(event.getCharacter(), CommittedText.Source.TYPED);
         }
         return true;
     }
@@ -220,7 +209,7 @@ public final class SessionKeyboard {
      * @return whether the session handled it
      */
     public boolean composed(InputMethodEvent event) {
-        commit(event.getCommitted(), CommitSource.IME);
+        commit(event.getCommitted(), CommittedText.Source.IME);
         return true;
     }
 
@@ -234,8 +223,7 @@ public final class SessionKeyboard {
         sentModifiers.clear();
         suppressCommit = false;
         delegatedPress = false;
-        lastCommit = null;
-        lastSource = null;
+        committedText.reset();
     }
 
     /**
@@ -243,18 +231,11 @@ public final class SessionKeyboard {
      * @param text committed text
      * @param source JavaFX route that supplied the text
      */
-    private void commit(String text, CommitSource source) {
-        if (suppressCommit || text.isEmpty() || KeyEvent.CHAR_UNDEFINED.equals(text)
-                || text.codePoints().anyMatch(Character::isISOControl)) return;
-        if (source != lastSource && text.equals(lastCommit)) {
-            lastCommit = null;
-            lastSource = null;
-            return;
+    private void commit(String text, CommittedText.Source source) {
+        if (!suppressCommit && committedText.accept(text, source)) {
+            usedModifiers.addAll(modifiers);
+            sendText(text);
         }
-        usedModifiers.addAll(modifiers);
-        sendText(text);
-        lastCommit = text;
-        lastSource = source;
     }
 
     /**
