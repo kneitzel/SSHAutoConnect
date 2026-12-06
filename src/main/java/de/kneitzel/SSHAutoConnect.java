@@ -68,7 +68,9 @@ public class SSHAutoConnect extends Application {
     private final Map<DockableId, DesktopSessionView> desktopViews = new HashMap<>();
     /** Browser views owned by the active docking workspace. */
     private final Set<KvmSessionView> kvmViews = new HashSet<>();
-    /** Desktop sessions, browser views and forwarding listeners still being closed. */
+    /** Browser views still closing their native clients. */
+    private final Set<CompletableFuture<Void>> kvmCleanup = new HashSet<>();
+    /** Desktop sessions and forwarding listeners still being closed. */
     private final Set<CompletableFuture<Void>> desktopCleanup = new HashSet<>();
     /** Distinguishes multiple open desktop sessions for one profile. */
     private long desktopNumber;
@@ -615,7 +617,7 @@ public class SSHAutoConnect extends Application {
         String title = profile.getName() + " — " + endpoint.name() + " · KVM";
         ActionResult result = openSessionView(id, () -> {
             var view = new KvmSessionView(endpoint.uri(), () -> SessionFullScreen.toggle(docking, id, title),
-                    this::trackDesktopCleanup);
+                    cleanup -> trackSessionCleanup(kvmCleanup, cleanup));
             Dockable dockable = new Dockable(id, view);
             dockable.setTitle(title);
             dockable.setFocusTarget(view::focusTarget);
@@ -658,12 +660,21 @@ public class SSHAutoConnect extends Application {
      * @param cleanup completion of the attempt's cleanup
      */
     private void trackDesktopCleanup(CompletableFuture<Void> cleanup) {
-        desktopCleanup.add(cleanup);
+        trackSessionCleanup(desktopCleanup, cleanup);
+    }
+
+    /**
+     * Retains a closing session until its resources have been released.
+     * @param pending close operations owned by the session type
+     * @param cleanup completion of this session
+     */
+    private void trackSessionCleanup(Set<CompletableFuture<Void>> pending, CompletableFuture<Void> cleanup) {
+        pending.add(cleanup);
         cleanup.whenComplete((unused, failure) -> Platform.runLater(() -> {
-            desktopCleanup.remove(cleanup);
+            pending.remove(cleanup);
             if (failure != null)
                 System.getLogger(SSHAutoConnect.class.getName()).log(System.Logger.Level.WARNING,
-                        "Could not finish desktop session cleanup", failure);
+                        "Could not finish session cleanup", failure);
         }));
     }
 
@@ -1771,18 +1782,25 @@ public class SSHAutoConnect extends Application {
         if (tray != null) tray.close();
         List<CompletableFuture<Void>> tasks = new ArrayList<>(terminalCleanup);
         tasks.addAll(desktopCleanup);
-        tasks.add(KvmSessionView.shutdownBrowserRuntime());
         tasks.addAll(disconnectingTargets.values());
         for (TargetCoordinator target : coordinators.values()) {
             if (!disconnectingTargets.containsKey(target.targetId()))
                 tasks.add(target.disconnect(config.getCleanupTimeoutSeconds()));
         }
-        CompletableFuture.allOf(tasks.toArray(CompletableFuture[]::new))
-                .orTimeout(config.getCleanupTimeoutSeconds() + 2L, TimeUnit.SECONDS)
+        var otherSessions = CompletableFuture.allOf(tasks.toArray(CompletableFuture[]::new))
+                .orTimeout(config.getCleanupTimeoutSeconds() + 2L, TimeUnit.SECONDS);
+        var browserRuntime = CompletableFuture.allOf(kvmCleanup.toArray(CompletableFuture[]::new))
+                .handle((unused, failure) -> null)
+                .thenComposeAsync(unused -> KvmSessionView.shutdownBrowserRuntime(), Platform::runLater);
+        CompletableFuture.allOf(otherSessions, browserRuntime)
                 .whenComplete(
                         (unused, error) ->
                                 Platform.runLater(
                                         () -> {
+                                            if (error != null) {
+                                                System.getLogger(SSHAutoConnect.class.getName()).log(
+                                                        System.Logger.Level.WARNING, "Session cleanup incomplete", error);
+                                            }
                                             coordinators.values().forEach(TargetCoordinator::close);
                                             Platform.exit();
                                         }));
