@@ -21,6 +21,8 @@ final class CefRuntime {
     private static final String RUNTIME_PATH = "sshautoconnect.cef.path";
     /** Length of time to wait for Chromium to release its helpers after disposal. */
     private static final Duration SHUTDOWN_TIMEOUT = Duration.ofSeconds(10);
+    /** Time for terminating Chromium processes to relinquish private cache files. */
+    private static final Duration CACHE_CLEANUP_TIMEOUT = Duration.ofSeconds(5);
     /** Whether CEFFX needs the Apple framework and bundle paths. */
     private static final boolean MAC = System.getProperty("os.name").startsWith("Mac");
     /** Whether Xlib must be prepared before the JavaFX toolkit starts. */
@@ -201,10 +203,29 @@ final class CefRuntime {
                 }
                 Thread.sleep(Duration.ofMillis(50));
             }
-            deleteCache(temporaryCache);
+            deleteCacheAfterShutdown(temporaryCache);
             shutdown.complete(null);
         } catch (IOException | InterruptedException | RuntimeException error) {
             shutdown.completeExceptionally(error);
+        }
+    }
+
+    /**
+     * Retries deletion while closing browser processes or Windows file scanning hold temporary files.
+     * @param directory private cache owned by this invocation
+     * @throws IOException if the cache cannot be deleted before the retry deadline
+     * @throws InterruptedException if shutdown cleanup is interrupted
+     */
+    private static void deleteCacheAfterShutdown(Path directory) throws IOException, InterruptedException {
+        long deadline = System.nanoTime() + CACHE_CLEANUP_TIMEOUT.toNanos();
+        while (true) {
+            try {
+                deleteCache(directory);
+                return;
+            } catch (IOException pending) {
+                if (System.nanoTime() >= deadline) throw pending;
+                Thread.sleep(Duration.ofMillis(100));
+            }
         }
     }
 
