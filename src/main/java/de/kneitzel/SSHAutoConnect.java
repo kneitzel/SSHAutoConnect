@@ -131,6 +131,10 @@ public class SSHAutoConnect extends Application {
     private final ComboBox<DesktopEndpoint> vncEndpoint = new ComboBox<>();
     /** Opens the chosen VNC endpoint in a Dockable. */
     private final Button openVnc = new Button("Open VNC");
+    /** KVM device selected in the current profile. */
+    private final ComboBox<KvmEndpoint> kvmEndpoint = new ComboBox<>();
+    /** Opens the selected KVM console once its dockable adapter is available. */
+    private final Button openKvm = new Button("Open KVM");
     /** Selector for a named command on the current target. */
     private final ComboBox<NamedCommand> command = new ComboBox<>();
     /** Starts the selected target's SSH session. */
@@ -210,6 +214,11 @@ public class SSHAutoConnect extends Application {
         command.setPromptText("Select a command");
         configureDesktopControl(rdpEndpoint, openRdp, "rdpEndpoint", "Select a Windows endpoint");
         configureDesktopControl(vncEndpoint, openVnc, "vncEndpoint", "Select a VNC endpoint");
+        kvmEndpoint.setId("kvmEndpoint");
+        kvmEndpoint.setPromptText("Select a KVM endpoint");
+        kvmEndpoint.setPrefWidth(260);
+        openKvm.disableProperty().bind(kvmEndpoint.valueProperty().isNull()
+                .or(kvmEndpoint.disableProperty()).or(openKvm.onActionProperty().isNull()));
         stage.setTitle("SSH Auto Connect");
         stage.getIcons().add(new Image(SSHAutoConnect.class.getResource("/icon.png").toExternalForm()));
         details.setEditable(false);
@@ -295,6 +304,7 @@ public class SSHAutoConnect extends Application {
                         new HBox(6, embeddedTerminal, x11Terminal, terminal),
                         new HBox(6, rdpEndpoint, openRdp),
                         new HBox(6, vncEndpoint, openVnc),
+                        new HBox(6, kvmEndpoint, openKvm),
                         terminalNote,
                         details);
         VBox.setVgrow(details, Priority.ALWAYS);
@@ -637,15 +647,28 @@ public class SSHAutoConnect extends Application {
         List<DesktopEndpoint> endpoints = profile == null ? List.of()
                 : profile.getDesktopEndpoints().stream()
                         .filter(endpoint -> endpoint.protocol() == protocol).toList();
+        refreshEndpointChoices(endpoints, selector, DesktopEndpoint::id);
+    }
+
+    /**
+     * Refreshes the endpoints available on a selector while keeping a still-valid choice.
+     *
+     * @param <T> endpoint type used by the selector
+     * @param endpoints endpoints belonging to the currently selected profile
+     * @param selector control offering those endpoints
+     * @param identity stable endpoint ID for preserving a selection after a profile edit
+     */
+    private <T> void refreshEndpointChoices(List<T> endpoints, ComboBox<T> selector,
+                                             Function<T, String> identity) {
         if (!selector.getItems().equals(endpoints)) {
-            DesktopEndpoint previous = selector.getValue();
+            T previous = selector.getValue();
             selector.getItems().setAll(endpoints);
             if (endpoints.isEmpty()) {
                 selector.getSelectionModel().clearSelection();
                 selector.setValue(null);
             } else {
-                DesktopEndpoint selected = previous == null ? endpoints.getFirst()
-                        : endpoints.stream().filter(endpoint -> endpoint.id().equals(previous.id()))
+                T selected = previous == null ? endpoints.getFirst()
+                        : endpoints.stream().filter(endpoint -> identity.apply(endpoint).equals(identity.apply(previous)))
                                 .findFirst().orElse(endpoints.getFirst());
                 selector.getSelectionModel().select(selected);
             }
@@ -984,6 +1007,7 @@ public class SSHAutoConnect extends Application {
         x11Terminal.setDisable(configured == null || recovery || migration || closing);
         refreshDesktopEndpoints(p, DesktopProtocol.RDP, rdpEndpoint);
         refreshDesktopEndpoints(p, DesktopProtocol.VNC, vncEndpoint);
+        refreshEndpointChoices(p == null ? List.of() : p.getKvmEndpoints(), kvmEndpoint, KvmEndpoint::id);
         desktopViews.values().forEach(DesktopSessionView::checkRoute);
         fileViews.forEach((owner, open) -> {
             if (!owner.connected()) open.view().disconnected();
@@ -1008,7 +1032,7 @@ public class SSHAutoConnect extends Application {
         if (command.getValue() == null && !commands.isEmpty())
             command.getSelectionModel().selectFirst();
         if (p == null) {
-            details.setText("Create a profile to configure SSH or remote desktops.");
+            details.setText("Create a profile to configure SSH, remote desktops or KVM devices.");
             return;
         }
         StringBuilder text = new StringBuilder(p.getName()).append("\n");
@@ -1020,6 +1044,12 @@ public class SSHAutoConnect extends Application {
                         .append(endpoint.sshTargetId() == null ? " (direct)" : " (via SSH)").append("\n");
             }
             text.append("\n");
+        }
+        if (!p.getKvmEndpoints().isEmpty()) {
+            text.append("\nKVM devices\n");
+            for (KvmEndpoint endpoint : p.getKvmEndpoints()) {
+                text.append(endpoint.name()).append(" — ").append(endpoint.url()).append("\n");
+            }
         }
         if (configured == null) {
             details.setText(text.toString());
@@ -1172,14 +1202,20 @@ public class SSHAutoConnect extends Application {
         tabs.getTabs().add(keyboardTab);
         var sshTabs = List.copyOf(tabs.getTabs());
         var desktopTab = new Tab("Desktop endpoints", endpoints);
-        tabs.getTabs().add(desktopTab);
+        var kvmDevices = new KvmEndpointsForm(profile.getKvmEndpoints());
+        var kvmTab = new Tab("KVM endpoints", kvmDevices);
+        tabs.getTabs().addAll(desktopTab, kvmTab);
         for (Tab tab : sshTabs) tab.disableProperty().bind(sshEnabled.selectedProperty().not());
         sshEnabled.selectedProperty().addListener((property, before, enabled) -> {
-            if (!enabled) tabs.getSelectionModel().select(desktopTab);
+            if (!enabled && sshTabs.contains(tabs.getSelectionModel().getSelectedItem()))
+                tabs.getSelectionModel().select(desktopTab);
         });
-        tabs.getSelectionModel().select(sshEnabled.isSelected() ? sshTabs.getFirst() : desktopTab);
+        if (sshEnabled.isSelected()) tabs.getSelectionModel().select(sshTabs.getFirst());
+        else tabs.getSelectionModel().select(profile.getDesktopEndpoints().isEmpty()
+                && !profile.getKvmEndpoints().isEmpty() ? kvmTab : desktopTab);
         editorDirty = () -> sshEnabled.isSelected() != (previousTarget != null)
                 || form.dirty() || !endpoints.values().equals(profile.getDesktopEndpoints())
+                || !kvmDevices.values().equals(profile.getKvmEndpoints())
                 || !Objects.equals(targetRules.selectedId(), target.getKeyboardRuleSetId());
         Button save = new Button(migration ? "Apply to migration review" : "Save"),
                 discard = new Button("Cancel");
@@ -1194,7 +1230,7 @@ public class SSHAutoConnect extends Application {
                 () -> {
                     form.clearSecrets();
                     window.hide();
-                    tabs.getTabs().removeAll(desktopTab, keyboardTab);
+                    tabs.getTabs().removeAll(desktopTab, kvmTab, keyboardTab);
                     for (Tab tab : sshTabs) tab.disableProperty().unbind();
                     editor = null;
                     editorDirty = null;
@@ -1222,6 +1258,7 @@ public class SSHAutoConnect extends Application {
                         edited.getTargets().clear();
                         if (value != null) edited.getTargets().add(value);
                         edited.setDesktopEndpoints(endpoints.values());
+                        edited.setKvmEndpoints(kvmDevices.values());
                         if (isNew) candidate.getProfiles().add(edited);
                         else candidate.getProfiles().set(index(candidate, profile.getId()), edited);
                         if (value != null && !value.isSaveCredentials()) value.setEncryptedCredentials(null);

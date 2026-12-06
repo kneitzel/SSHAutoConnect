@@ -65,6 +65,7 @@ class RepositoryTest {
         v1.remove("keyboardSource");
         var storedProfile = v1.getAsJsonArray("profiles").get(0).getAsJsonObject();
         storedProfile.remove("desktopEndpoints");
+        storedProfile.remove("kvmEndpoints");
         var storedTarget = storedProfile.getAsJsonArray("targets").get(0).getAsJsonObject();
         storedTarget.remove("x11Display");
         storedTarget.remove("xauthPath");
@@ -150,6 +151,7 @@ class RepositoryTest {
         stored.addProperty("schemaVersion", 3);
         stored.remove("keyboardSource");
         var storedProfile = stored.getAsJsonArray("profiles").get(0).getAsJsonObject();
+        storedProfile.remove("kvmEndpoints");
         storedProfile.getAsJsonArray("targets").get(0).getAsJsonObject().remove("x11KeyboardLayout");
         for (var desktop : storedProfile.getAsJsonArray("desktopEndpoints")) {
             desktop.getAsJsonObject().remove("keyboardLayout");
@@ -214,6 +216,37 @@ class RepositoryTest {
                 () -> new KeyboardRuleSet("duplicate", "Duplicate", java.util.List.of(plain, shifted)));
         loaded.getKeyboardRuleSets().remove(alternate);
         assertThrows(IllegalArgumentException.class, () -> repository.save(loaded));
+    }
+
+    /**
+     * Restores a KVM-only profile without probing DNS, and retains an explicit HTTPS port.
+     *
+     * @throws IOException if the fixture cannot be saved or loaded
+     */
+    @Test
+    void persistsKvmOnlyProfilesAndRejectsUnsupportedUrls() throws IOException {
+        var config = new AppConfig();
+        var profile = new Profile();
+        profile.setName("KVM devices");
+        var first = new KvmEndpoint("first", "JetKVM 1", "http://jetkvm1/");
+        var second = new KvmEndpoint("second", "JetKVM 2", "http://jetkvm2/");
+        var tls = new KvmEndpoint("tls", "HTTPS KVM", "https://kvm.fixture.invalid:8443/console");
+        profile.getKvmEndpoints().addAll(java.util.List.of(first, second, tls));
+        config.getProfiles().add(profile);
+        Path file = temp.resolve("kvm.json");
+        new ConfigurationRepository(file).save(config);
+        var loaded = new ConfigurationRepository(file).load().getProfiles().getFirst();
+        assertNull(loaded.sshTarget());
+        assertTrue(loaded.getDesktopEndpoints().isEmpty());
+        assertEquals(java.util.List.of(first, second, tls), loaded.getKvmEndpoints());
+        assertEquals(8443, loaded.getKvmEndpoints().getLast().uri().getPort());
+        for (String invalid : java.util.List.of("jetkvm1", "ftp://jetkvm1", "https://",
+                "http://bad host/", "http://user:pass@jetkvm1/", "http://jetkvm1:0/",
+                "https://jetkvm1:65536/", "https://jetkvm1:/")) {
+            assertThrows(IllegalArgumentException.class, () -> new KvmEndpoint("invalid", "Invalid", invalid));
+        }
+        profile.getKvmEndpoints().add(new KvmEndpoint("other", first.name(), "http://other/"));
+        assertThrows(IllegalArgumentException.class, () -> Configurations.validate(config));
     }
 
     /**

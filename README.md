@@ -47,7 +47,9 @@ Create a profile and use **Enable SSH target** if it needs SSH. The
 **Desktop endpoints** tab stores named RDP and VNC settings. RDP can connect
 directly or through the profile's SSH target and can use a separate Windows
 certificate name. VNC uses the profile's SSH target. A profile containing only
-direct RDP endpoints needs no SSH target. The **X11** tab stores the local
+direct RDP or KVM endpoints needs no SSH target. In **KVM endpoints**, store
+each device’s name and HTTP or HTTPS address, including an explicit port if
+the device uses one. The editor checks the URL format when saving. The **X11** tab stores the local
 display backend, display and xauth overrides, and forwarding trust settings.
 
 Versions 1–3 open in memory with their original IDs, mappings, commands,

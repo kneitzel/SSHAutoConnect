@@ -920,6 +920,53 @@ class AppLifecycleTest {
     }
 
     /**
+     * Saves and selects two KVM devices in the production editor without an SSH target.
+     *
+     * @throws Exception if the editor or repository cannot complete the fixture
+     */
+    @Test
+    void kvmOnlyProfileEditsAndSelectsEachDevice() throws Exception {
+        ConfigurationRepository repo = start(false, (target, credentials) -> fail("KVM must not open SSH"));
+        Fx.call(() -> {
+            button(stage, "New profile").fire();
+            var window = editor();
+            field(window, "profileName").setText("KVM lab");
+            ((CheckBox) window.getScene().getRoot().lookupAll(".check-box").stream()
+                    .filter(n -> n instanceof CheckBox c && c.getText().equals("Enable SSH target"))
+                    .findFirst().orElseThrow()).setSelected(false);
+            showSettings(window, "KVM endpoints");
+            changeEndpoint(window, "Add KVM endpoint", "Add KVM endpoint", dialog -> {
+                field(dialog, "kvmName").setText("JetKVM 1");
+                field(dialog, "kvmUrl").setText("ssh://jetkvm1");
+                ((Button) ((DialogPane) dialog.getScene().getRoot()).lookupButton(ButtonType.OK)).fire();
+                assertTrue(dialog.isShowing());
+                assertTrue(((Label) dialog.getScene().lookup("#kvmUrlValidation")).getText().contains("HTTP"));
+                field(dialog, "kvmUrl").setText("http://jetkvm1/");
+            }, ButtonType.OK);
+            changeEndpoint(window, "Add KVM endpoint", "Add KVM endpoint", dialog -> {
+                field(dialog, "kvmName").setText("JetKVM 2");
+                field(dialog, "kvmUrl").setText("http://jetkvm2/");
+            }, ButtonType.OK);
+            button(window, "Save").fire();
+            return null;
+        });
+        waitUntil(AppLifecycleTest::profileEditorClosed);
+        var saved = repo.load().getProfiles().getLast();
+        assertNull(saved.sshTarget());
+        assertEquals(List.of("http://jetkvm1/", "http://jetkvm2/"),
+                saved.getKvmEndpoints().stream().map(KvmEndpoint::url).toList());
+        Fx.call(() -> {
+            var selector = (ComboBox<?>) stage.getScene().lookup("#kvmEndpoint");
+            assertEquals(saved.getKvmEndpoints(), selector.getItems());
+            assertFalse(selector.isDisabled());
+            assertEquals(saved.getKvmEndpoints().getFirst(), selector.getValue());
+            selector.getSelectionModel().selectLast();
+            assertEquals(saved.getKvmEndpoints().getLast(), selector.getValue());
+            return null;
+        });
+    }
+
+    /**
      * Looks up a bound text field in a settings window.
      *
      * @param window settings window to search

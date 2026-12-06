@@ -85,8 +85,10 @@ public final class Configurations {
             require(p.getTargets() != null && p.getTargets().size() <= 1,
                     "A profile can have at most one SSH target");
             require(p.getDesktopEndpoints() != null, "Desktop endpoints missing");
-            require(!p.getTargets().isEmpty() || !p.getDesktopEndpoints().isEmpty(),
-                    "Add an SSH target or a desktop endpoint");
+            require(p.getKvmEndpoints() != null, "KVM endpoints missing");
+            require(!p.getTargets().isEmpty() || !p.getDesktopEndpoints().isEmpty()
+                            || !p.getKvmEndpoints().isEmpty(),
+                    "Add an SSH target, desktop endpoint or KVM endpoint");
             if (!p.getTargets().isEmpty()) {
                 SshConfig target = p.getTargets().getFirst();
                 validateTarget(ids, target);
@@ -99,6 +101,13 @@ public final class Configurations {
                 id(ids, endpoint.id());
                 require(endpointNames.add(endpoint.name().strip()),
                         "Duplicate desktop endpoint name: " + endpoint.name());
+            }
+            Set<String> kvmNames = new HashSet<>();
+            for (KvmEndpoint endpoint : p.getKvmEndpoints()) {
+                require(endpoint != null, "KVM endpoint missing");
+                id(ids, endpoint.id());
+                text(endpoint.name(), "KVM endpoint name");
+                require(kvmNames.add(endpoint.name()), "Duplicate KVM endpoint name: " + endpoint.name());
             }
         }
     }

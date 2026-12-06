@@ -117,7 +117,7 @@ public class ConfigurationRepository {
         JsonObject object = element.getAsJsonObject();
         for (String key :
                 java.util.List.of(
-                        "profiles", "targets", "desktopEndpoints", "portMappings", "commands",
+                        "profiles", "targets", "desktopEndpoints", "kvmEndpoints", "portMappings", "commands",
                         "assignments", "keyboardRuleSets")) {
             if (!object.has(key)) continue;
             JsonElement children = object.get(key);
