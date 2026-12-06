@@ -13,16 +13,21 @@ import com.techsenger.ceffx.core.handler.CefRequestHandlerAdapter;
 import com.techsenger.ceffx.core.network.CefRequest;
 import javafx.application.Platform;
 import javafx.beans.property.SimpleBooleanProperty;
+import javafx.event.Event;
 import javafx.geometry.Insets;
 import javafx.scene.Node;
 import javafx.scene.canvas.Canvas;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
+import javafx.scene.input.KeyCode;
+import javafx.scene.input.KeyEvent;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.HBox;
 
 import java.io.IOException;
 import java.net.URI;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
@@ -45,6 +50,8 @@ public final class KvmSessionView extends BorderPane {
     private volatile boolean closed;
     /** Focusable rendering node owned by JavaFX. */
     private Node focusTarget;
+    /** Keys forwarded to the browser since the focus was acquired. */
+    private final LinkedHashSet<KeyCode> heldKeys = new LinkedHashSet<>();
 
     /**
      * Opens the console in its own browser and in-memory request context.
@@ -83,6 +90,14 @@ public final class KvmSessionView extends BorderPane {
     }
 
     /**
+     * Routes native macOS quit requests through the app's normal shutdown logic.
+     * @param action application-wide quit action
+     */
+    public static void setBrowserQuitAction(Runnable action) {
+        CefRuntime.setQuitAction(action);
+    }
+
+    /**
      * Releases the shared Chromium runtime after open tabs have been asked to close.
      * @return the application-wide browser teardown
      */
@@ -104,12 +119,13 @@ public final class KvmSessionView extends BorderPane {
             return;
         }
         closed = true;
+        releaseBrowserKeys();
         ready.set(false);
         setCenter(null);
         if (!stopped.isDone()) {
             CefApp.runLater(this::closeNativeBrowser);
         }
-        trackCleanup.accept(stopped.orTimeout(10, TimeUnit.SECONDS));
+        trackCleanup.accept(stopped.copy().orTimeout(10, TimeUnit.SECONDS));
     }
 
     /**
@@ -163,6 +179,12 @@ public final class KvmSessionView extends BorderPane {
                 nativeBrowser = browser;
                 if (closed) {
                     CefApp.runLater(KvmSessionView.this::closeNativeBrowser);
+                } else {
+                    Platform.runLater(() -> {
+                        if (!closed && focusTarget.isFocused()) {
+                            CefApp.runLater(() -> browser.setFocus(true));
+                        }
+                    });
                 }
             }
 
@@ -171,7 +193,9 @@ public final class KvmSessionView extends BorderPane {
             public void onBeforeClose(CefBrowser browser) {
                 CefApp.runLater(() -> {
                     nativeBrowser = null;
-                    client.dispose();
+                    if (CefApp.getState() == CefApp.CefAppState.INITIALIZED) {
+                        client.dispose();
+                    }
                     stopped.complete(null);
                 });
             }
@@ -196,7 +220,7 @@ public final class KvmSessionView extends BorderPane {
             public void onLoadError(CefBrowser browser, CefFrame frame, ErrorCode errorCode,
                                     String errorText, String failedUrl) {
                 if (frame.isMain() && errorCode != ErrorCode.ERR_ABORTED) {
-                    showStatus("Could not reach the KVM device. Check its address and open the console again.");
+                    showStatus("Could not reach the KVM device. Check its address, then close and reopen this tab.");
                 }
             }
         });
@@ -224,9 +248,39 @@ public final class KvmSessionView extends BorderPane {
                 .filter(Canvas.class::isInstance)
                 .findFirst()
                 .orElse(pane);
+        pane.addEventFilter(KeyEvent.KEY_PRESSED, event -> trackBrowserKey(event, true));
+        pane.addEventFilter(KeyEvent.KEY_RELEASED, event -> trackBrowserKey(event, false));
+        focusTarget.focusedProperty().addListener((property, previous, focused) -> {
+            if (!focused) releaseBrowserKeys();
+            CefApp.runLater(() -> browser.setFocus(focused));
+        });
         setCenter(pane);
         ready.set(true);
         focusTarget.requestFocus();
+    }
+
+    /**
+     * Observes physical transitions without resending or consuming ordinary browser input.
+     * @param event transition destined for the CEFFX surface
+     * @param down whether this is a press or repeat
+     */
+    private void trackBrowserKey(KeyEvent event, boolean down) {
+        KeyCode code = event.getCode();
+        if (code == KeyCode.UNDEFINED) return;
+        if (down) heldKeys.add(code);
+        else heldKeys.remove(code);
+    }
+
+    /** Ends held keys through the same browser surface before focus leaves it. */
+    private void releaseBrowserKeys() {
+        for (KeyCode key : List.copyOf(heldKeys).reversed()) {
+            heldKeys.remove(key);
+            Event.fireEvent(focusTarget, new KeyEvent(KeyEvent.KEY_RELEASED, KeyEvent.CHAR_UNDEFINED,
+                    "", key, heldKeys.contains(KeyCode.SHIFT), heldKeys.contains(KeyCode.CONTROL),
+                    heldKeys.contains(KeyCode.ALT) || heldKeys.contains(KeyCode.ALT_GRAPH),
+                    heldKeys.contains(KeyCode.META) || heldKeys.contains(KeyCode.COMMAND)
+                            || heldKeys.contains(KeyCode.WINDOWS)));
+        }
     }
 
     /** Closes the native browser when it exists; otherwise its creation callback will close it. */

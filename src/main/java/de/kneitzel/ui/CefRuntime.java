@@ -5,6 +5,7 @@ import com.techsenger.ceffx.core.CefSettings;
 import com.techsenger.ceffx.core.SystemBootstrap;
 import com.techsenger.ceffx.core.callback.CefCommandLine;
 import com.techsenger.ceffx.core.handler.CefAppHandlerAdapter;
+import javafx.application.Platform;
 
 import java.io.IOException;
 import java.net.URISyntaxException;
@@ -34,6 +35,8 @@ final class CefRuntime {
     private static IllegalStateException startupFailure;
     /** Idempotent asynchronous runtime cleanup once the app quits. */
     private static CompletableFuture<Void> shutdown;
+    /** Application quit handler for a macOS termination request intercepted by CEF. */
+    private static volatile Runnable quitAction;
 
     /**
      * Initializes native Xlib threading before JavaFX on Linux when the runtime is present.
@@ -61,9 +64,28 @@ final class CefRuntime {
         if (current == null) {
             prepare();
             temporaryCache = Files.createTempDirectory("sshautoconnect-cef-");
-            current = CefApp.getInstance(settings());
+            try {
+                current = CefApp.getInstance(settings());
+            } catch (RuntimeException | LinkageError failure) {
+                try {
+                    deleteCache(temporaryCache);
+                } catch (IOException cleanupFailure) {
+                    failure.addSuppressed(cleanupFailure);
+                } finally {
+                    temporaryCache = null;
+                }
+                throw failure;
+            }
         }
         return current;
+    }
+
+    /**
+     * Registers the application action that closes all sessions and the JavaFX toolkit.
+     * @param action receiver of native macOS quit requests
+     */
+    static void setQuitAction(Runnable action) {
+        quitAction = action;
     }
 
     /** Configures and loads the locally installed native runtime once. */
@@ -95,6 +117,15 @@ final class CefRuntime {
                         commandLine.appendSwitchWithValue("framework-dir-path", framework.toString());
                         commandLine.appendSwitchWithValue("main-bundle-path",
                                 frameworks.resolve("ceffx Helper.app").toString());
+                    }
+
+                    /** {@inheritDoc} */
+                    @Override
+                    public boolean onBeforeTerminate() {
+                        var action = quitAction;
+                        if (action == null) return false;
+                        Platform.runLater(action);
+                        return true;
                     }
                 });
             }
@@ -170,14 +201,23 @@ final class CefRuntime {
                 }
                 Thread.sleep(Duration.ofMillis(50));
             }
-            try (var files = Files.walk(temporaryCache)) {
-                for (Path file : files.sorted(Comparator.reverseOrder()).toList()) {
-                    Files.deleteIfExists(file);
-                }
-            }
+            deleteCache(temporaryCache);
             shutdown.complete(null);
         } catch (IOException | InterruptedException | RuntimeException error) {
             shutdown.completeExceptionally(error);
+        }
+    }
+
+    /**
+     * Removes the installed browser's private cache without following symbolic links.
+     * @param cache process-local cache directory
+     * @throws IOException if a cache entry cannot be removed
+     */
+    private static void deleteCache(Path cache) throws IOException {
+        try (var files = Files.walk(cache)) {
+            for (Path file : files.sorted(Comparator.reverseOrder()).toList()) {
+                Files.deleteIfExists(file);
+            }
         }
     }
 
