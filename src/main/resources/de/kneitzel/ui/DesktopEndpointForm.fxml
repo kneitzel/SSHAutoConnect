@@ -40,5 +40,8 @@
         <Label text="Changing the keyboard layout in Windows changes how it interprets target keys."
                wrapText="true"/>
     </VBox>
+    <VBox fx:id="desktopKeyboardRules" spacing="6">
+        <Label text="Keyboard rule set"/>
+    </VBox>
     <Label fx:id="desktopValidation" wrapText="true"/>
 </VBox>

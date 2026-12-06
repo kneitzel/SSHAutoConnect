@@ -2,6 +2,7 @@ package de.kneitzel.ui;
 
 import de.kneitzel.SshConfig;
 import de.kneitzel.config.Configurations;
+import de.kneitzel.model.AppConfig;
 import de.kneitzel.model.DesktopEndpoint;
 import de.kneitzel.model.DesktopProtocol;
 import de.kneitzel.model.RdpKeyboardLayout;
@@ -32,6 +33,8 @@ public final class DesktopEndpointsForm extends VBox {
     private final SshConfig sshTarget;
     /** Ordered endpoints in the detached profile draft. */
     private final ListView<DesktopEndpoint> endpoints;
+    /** Rule sets made available by the application settings. */
+    private final AppConfig config;
 
     /**
      * Creates an editor for a detached copy of the endpoint list.
@@ -39,12 +42,14 @@ public final class DesktopEndpointsForm extends VBox {
      * @param values immutable settings belonging to the current profile
      * @param sshTarget SSH target reserved for the profile draft
      * @param sshEnabled whether routing through the reserved target is available
+     * @param config rule-set selection and default to show in the editor
      */
     public DesktopEndpointsForm(List<DesktopEndpoint> values, SshConfig sshTarget,
-                                ObservableBooleanValue sshEnabled) {
+                                ObservableBooleanValue sshEnabled, AppConfig config) {
         super(8);
         this.sshTarget = sshTarget;
         this.sshEnabled = sshEnabled;
+        this.config = config;
         endpoints = new ListView<>(FXCollections.observableArrayList(values));
         Button rdp = new Button("Add RDP");
         rdp.setOnAction(event -> edit(DesktopProtocol.RDP, null));
@@ -91,6 +96,8 @@ public final class DesktopEndpointsForm extends VBox {
             keyboardLayout.getItems().setAll(RdpKeyboardLayout.values());
             keyboardLayout.setValue(saved == null ? RdpKeyboardLayout.LEGACY : saved.keyboardLayout());
             root.lookup("#desktopViaSsh").setDisable(protocol == DesktopProtocol.VNC);
+            var keyboardRules = KeyboardRulesPane.connectionPicker(config, saved == null ? null : saved.keyboardRuleSetId());
+            ((VBox) root.lookup("#desktopKeyboardRules")).getChildren().add(keyboardRules);
             var validation = (Label) root.lookup("#desktopValidation");
             var dialog = new Dialog<DesktopEndpoint>();
             Window owner = getScene().getWindow();
@@ -101,14 +108,15 @@ public final class DesktopEndpointsForm extends VBox {
             var accept = dialog.getDialogPane().lookupButton(ButtonType.OK);
             accept.addEventFilter(javafx.event.ActionEvent.ACTION, event -> {
                 try {
-                    validate(draft, saved);
+                    validate(draft, saved, keyboardRules.selectedId());
                 } catch (IllegalArgumentException e) {
                     validation.setText(e.getMessage());
                     event.consume();
                 }
             });
             dialog.setResultConverter(button ->
-                    button == ButtonType.OK ? draft.endpoint(sshEnabled.get() ? sshTarget.getId() : null) : null);
+                    button == ButtonType.OK ? draft.endpoint(sshEnabled.get() ? sshTarget.getId() : null)
+                            .withKeyboardRuleSetId(keyboardRules.selectedId()) : null);
             dialog.showAndWait().ifPresent(result -> {
                 if (saved == null) endpoints.getItems().add(result);
                 else endpoints.getItems().set(endpoints.getItems().indexOf(saved), result);
@@ -122,11 +130,14 @@ public final class DesktopEndpointsForm extends VBox {
      *
      * @param draft endpoint currently being edited
      * @param saved previous value to exclude from the name check
+     * @param keyboardRuleSetId rule-set preference selected in the editor
      */
-    private void validate(DesktopEndpointDraft draft, DesktopEndpoint saved) {
+    private void validate(DesktopEndpointDraft draft, DesktopEndpoint saved, String keyboardRuleSetId) {
         SshConfig target = sshEnabled.get() ? sshTarget : null;
         DesktopEndpoint value = draft.endpoint(target == null ? null : target.getId());
         Configurations.validateDesktopEndpoint(value, target);
+        KeyboardRulesPane.validateDestination(config.resolveKeyboardRules(keyboardRuleSetId),
+                KeyboardRulePreview.desktop(value.name(), value));
         if (endpoints.getItems().stream().anyMatch(existing ->
                 existing != saved && existing.name().equals(value.name())))
             throw new IllegalArgumentException("An endpoint named " + value.name() + " already exists");

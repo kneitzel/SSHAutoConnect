@@ -25,6 +25,26 @@ public class AppConfig {
     private KeyboardSource keyboardSource = KeyboardSource.LEGACY;
     /** Whether terminal sessions use Option as Meta with an Escape prefix. */
     private boolean terminalOptionAsMeta;
+    /** Named keyboard rule sets available to all profiles. */
+    private List<KeyboardRuleSet> keyboardRuleSets = new ArrayList<>();
+    /** Global default rule-set ID, or null for built-in behavior. */
+    private String defaultKeyboardRuleSetId;
     /** Ordered collection of user-defined profiles. */
     private List<Profile> profiles = new ArrayList<>();
+
+    /**
+     * Resolves keyboard replacements for a session, preserving their immutable snapshot.
+     *
+     * @param connectionRuleSetId selected rule-set ID, null to inherit, or empty for built-in behavior
+     * @return rules to apply before automatic keyboard translation
+     */
+    public List<KeyboardRule> resolveKeyboardRules(String connectionRuleSetId) {
+        String id = connectionRuleSetId == null ? defaultKeyboardRuleSetId : connectionRuleSetId;
+        if (id == null || id.isEmpty()) return List.of();
+        return keyboardRuleSets.stream()
+                .filter(set -> set.id().equals(id))
+                .findFirst()
+                .map(KeyboardRuleSet::rules)
+                .orElseThrow(() -> new IllegalArgumentException("Unknown keyboard rule set: " + id));
+    }
 }

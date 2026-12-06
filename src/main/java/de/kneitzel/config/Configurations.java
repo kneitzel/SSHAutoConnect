@@ -66,6 +66,15 @@ public final class Configurations {
                 config.getCleanupTimeoutSeconds() > 0 && config.getCleanupTimeoutSeconds() <= 3600,
                 "Cleanup timeout must be 1–3600 seconds");
         require(config.getKeyboardSource() != null, "Unknown local keyboard source");
+        require(config.getKeyboardRuleSets() != null, "Keyboard rule sets missing");
+        Set<String> ruleSetIds = new HashSet<>(), ruleSetNames = new HashSet<>();
+        for (KeyboardRuleSet set : config.getKeyboardRuleSets()) {
+            require(set != null, "Null keyboard rule set");
+            id(ruleSetIds, set.id());
+            text(set.name(), "Keyboard rule-set name");
+            require(ruleSetNames.add(set.name()), "Duplicate keyboard rule-set name: " + set.name());
+        }
+        validateRuleSetReference(config.getDefaultKeyboardRuleSetId(), ruleSetIds);
         require(config.getProfiles() != null, "Profiles missing");
         Set<String> ids = new HashSet<>(), names = new HashSet<>();
         for (Profile p : config.getProfiles()) {
@@ -78,15 +87,31 @@ public final class Configurations {
             require(p.getDesktopEndpoints() != null, "Desktop endpoints missing");
             require(!p.getTargets().isEmpty() || !p.getDesktopEndpoints().isEmpty(),
                     "Add an SSH target or a desktop endpoint");
-            if (!p.getTargets().isEmpty()) validateTarget(ids, p.getTargets().getFirst());
+            if (!p.getTargets().isEmpty()) {
+                SshConfig target = p.getTargets().getFirst();
+                validateTarget(ids, target);
+                validateRuleSetReference(target.getKeyboardRuleSetId(), ruleSetIds);
+            }
             Set<String> endpointNames = new HashSet<>();
             for (DesktopEndpoint endpoint : p.getDesktopEndpoints()) {
                 validateDesktopEndpoint(endpoint, p.sshTarget());
+                validateRuleSetReference(endpoint.keyboardRuleSetId(), ruleSetIds);
                 id(ids, endpoint.id());
                 require(endpointNames.add(endpoint.name().strip()),
                         "Duplicate desktop endpoint name: " + endpoint.name());
             }
         }
+    }
+
+    /**
+     * Checks that an explicit rule-set reference exists.
+     *
+     * @param reference a stable ID, null to inherit, or empty for built-in behavior
+     * @param ids currently available rule-set IDs
+     */
+    private static void validateRuleSetReference(String reference, Set<String> ids) {
+        require(reference == null || reference.isEmpty() || ids.contains(reference),
+                "Unknown keyboard rule set: " + reference);
     }
 
     /**

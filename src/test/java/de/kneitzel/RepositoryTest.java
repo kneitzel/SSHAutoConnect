@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import de.kneitzel.config.*;
 import de.kneitzel.model.*;
+import javafx.scene.input.KeyCode;
 
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.io.TempDir;
@@ -174,6 +175,45 @@ class RepositoryTest {
                         forwarded.windowsHost(), null, null, RdpKeyboardLayout.US)));
         repository.save(loaded);
         assertEquals(gson.toJsonTree(loaded), gson.toJsonTree(new ConfigurationRepository(file).load()));
+    }
+
+    /**
+     * Restores independent global and connection rule sets after reload and snapshots them per session.
+     *
+     * @throws IOException if the fixture cannot be saved or loaded
+     */
+    @Test
+    void keyboardRulesRoundTripWithIndependentSnapshots() throws IOException {
+        var settings = config();
+        var profile = settings.getProfiles().getFirst();
+        var plain = new KeyboardRule(KeyCode.L, java.util.Set.of(KeyCode.ALT), "@", null, java.util.Set.of());
+        var shifted = new KeyboardRule(KeyCode.L, java.util.Set.of(KeyCode.ALT), null,
+                KeyCode.DIGIT2, java.util.Set.of(KeyCode.SHIFT));
+        var global = new KeyboardRuleSet("text", "Text", java.util.List.of(plain));
+        var alternate = new KeyboardRuleSet("keys", "Chords", java.util.List.of(shifted));
+        settings.getKeyboardRuleSets().addAll(java.util.List.of(global, alternate));
+        settings.setDefaultKeyboardRuleSetId(global.id());
+        profile.sshTarget().setKeyboardRuleSetId("");
+        var desktop = new DesktopEndpoint("rdp", "Office", DesktopProtocol.RDP, "windows", 3389,
+                null, "windows", "user", null, RdpKeyboardLayout.US, false, alternate.id());
+        profile.getDesktopEndpoints().add(desktop);
+        var repository = new ConfigurationRepository(temp.resolve("rules.json"));
+        repository.save(settings);
+        var loaded = repository.load();
+        var reloaded = loaded.getProfiles().getFirst();
+        var inherited = loaded.resolveKeyboardRules(null);
+        assertEquals(java.util.List.of(plain), inherited);
+        assertEquals(java.util.List.of(shifted),
+                loaded.resolveKeyboardRules(reloaded.getDesktopEndpoints().getFirst().keyboardRuleSetId()));
+        assertTrue(loaded.resolveKeyboardRules(reloaded.sshTarget().getKeyboardRuleSetId()).isEmpty());
+        loaded.setDefaultKeyboardRuleSetId(alternate.id());
+        assertEquals(java.util.List.of(plain), inherited);
+        assertEquals(java.util.List.of(shifted), loaded.resolveKeyboardRules(null));
+        assertThrows(UnsupportedOperationException.class, () -> inherited.add(shifted));
+        assertThrows(IllegalArgumentException.class,
+                () -> new KeyboardRuleSet("duplicate", "Duplicate", java.util.List.of(plain, shifted)));
+        loaded.getKeyboardRuleSets().remove(alternate);
+        assertThrows(IllegalArgumentException.class, () -> repository.save(loaded));
     }
 
     /**

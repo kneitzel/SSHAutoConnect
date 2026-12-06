@@ -62,6 +62,14 @@ The RDP tab shows the effective layout and offers a temporary override before
 sign-in. New tabs use the latest saved settings. In the **X11** tab, select
 the initial virtual layout for the integrated display.
 
+Use **Application settings → Keyboard rule sets** to record a local shortcut
+and replace it with text or with a target key and modifiers. Select a preview
+destination to see the available outputs and to check the selected RDP layout.
+RDP previews show both Unicode and target keys when the server’s capability
+is unknown. Set a default in Application settings, then choose a set or
+**Built-in behavior** in an individual desktop endpoint or the profile’s
+**Keyboard** tab. Open sessions keep the rules they started with.
+
 Use **Connect** for SSH. Multiple SSH profiles can connect concurrently.
 Configured mappings bind to local loopback and connect to the remote host's
 localhost. Desktop forwarding leases are separate loopback listeners on

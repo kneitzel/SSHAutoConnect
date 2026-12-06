@@ -49,6 +49,8 @@ public class SshConfig {
     private boolean rootlessX11;
     /** Initial virtual keyboard layout for this target's integrated display. */
     private X11KeyboardLayout x11KeyboardLayout = X11KeyboardLayout.US;
+    /** Keyboard rule-set ID, null to inherit the default, or empty for built-in behavior. */
+    private String keyboardRuleSetId;
     /** Initial remote directory for uploads. */
     private String uploadDirectory = "/tmp/";
     /** Local forwarding rules in configured order. */
