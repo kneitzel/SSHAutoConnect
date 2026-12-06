@@ -21,6 +21,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.TimeUnit;
 
 /** Launches two consoles from the packaged app classes and runs a loopback WebRTC fixture. */
 public final class KvmPackageSmoke extends Application {
@@ -116,9 +118,7 @@ public final class KvmPackageSmoke extends Application {
         var closedTabs = CompletableFuture.allOf(cleanup.toArray(CompletableFuture[]::new));
         var browserRuntime = closedTabs.handle((unused, failure) -> null)
                 .thenComposeAsync(unused -> KvmSessionView.shutdownBrowserRuntime(), Platform::runLater);
-        var closedHelpers = browserRuntime.thenCompose(unused -> CompletableFuture.allOf(
-                helpers.stream().map(ProcessHandle::onExit).toArray(CompletableFuture[]::new))
-                .orTimeout(10, java.util.concurrent.TimeUnit.SECONDS));
+        var closedHelpers = browserRuntime.thenRunAsync(() -> awaitHelpers(helpers));
         CompletableFuture.allOf(closedTabs, closedHelpers).whenComplete((unused, failure) ->
                 Platform.runLater(() -> {
                     if (failure != null) failure.printStackTrace(System.err);
@@ -126,6 +126,45 @@ public final class KvmPackageSmoke extends Application {
                     passed = success && failure == null;
                     Platform.exit();
                 }));
+    }
+
+    /**
+     * Confirms that helper processes stopped, including on runners that retain exited PID entries.
+     * @param helpers child processes captured before the browser views were closed
+     */
+    private static void awaitHelpers(List<ProcessHandle> helpers) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        try {
+            while (true) {
+                var active = helpers.stream().filter(KvmPackageSmoke::running).toList();
+                if (active.isEmpty()) return;
+                if (System.nanoTime() >= deadline) {
+                    throw new IllegalStateException("Still running after browser shutdown: "
+                            + active.stream().map(ProcessHandle::pid).toList());
+                }
+                Thread.sleep(100);
+            }
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new CompletionException(interrupted);
+        }
+    }
+
+    /**
+     * Distinguishes live processes from exited Linux children awaiting collection.
+     * @param process a tracked child process
+     * @return whether the child is still executing
+     */
+    private static boolean running(ProcessHandle process) {
+        if (!process.isAlive()) return false;
+        if (!System.getProperty("os.name").startsWith("Linux")) return true;
+        try {
+            String stat = Files.readString(Path.of("/proc", Long.toString(process.pid()), "stat"));
+            int state = stat.lastIndexOf(')') + 2;
+            return stat.charAt(state) != 'Z' && stat.charAt(state) != 'X';
+        } catch (IOException gone) {
+            return process.isAlive();
+        }
     }
 
     /** {@inheritDoc} */
