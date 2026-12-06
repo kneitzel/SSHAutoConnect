@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Loopback KVM video test</title>
+<canvas width="96" height="64"></canvas>
+<video muted autoplay playsinline></video>
+<script>
+(async () => {
+    const sender = new RTCPeerConnection();
+    const receiver = new RTCPeerConnection();
+    const fromSender = [];
+    const fromReceiver = [];
+    sender.onicecandidate = event => {
+        if (!event.candidate) return;
+        if (receiver.remoteDescription) receiver.addIceCandidate(event.candidate);
+        else fromSender.push(event.candidate);
+    };
+    receiver.onicecandidate = event => {
+        if (!event.candidate) return;
+        if (sender.remoteDescription) sender.addIceCandidate(event.candidate);
+        else fromReceiver.push(event.candidate);
+    };
+    const video = document.querySelector("video");
+    receiver.ontrack = event => {
+        video.srcObject = event.streams[0];
+    };
+    const canvas = document.querySelector("canvas");
+    const context = canvas.getContext("2d");
+    let frame = 0;
+    const paint = setInterval(() => {
+        context.fillStyle = frame++ % 2 === 0 ? "red" : "cyan";
+        context.fillRect(0, 0, canvas.width, canvas.height);
+    }, 60);
+    try {
+        const stream = canvas.captureStream(16);
+        const track = stream.getVideoTracks()[0];
+        const transceiver = sender.addTransceiver(track, {streams: [stream], direction: "sendonly"});
+        const h264Receive = RTCRtpReceiver.getCapabilities("video").codecs
+                .some(codec => codec.mimeType.toLowerCase() === "video/h264");
+        const vp8 = RTCRtpSender.getCapabilities("video").codecs
+                .filter(codec => codec.mimeType.toLowerCase() === "video/vp8");
+        transceiver.setCodecPreferences(vp8);
+        await sender.setLocalDescription(await sender.createOffer());
+        await receiver.setRemoteDescription(sender.localDescription);
+        for (const candidate of fromSender) await receiver.addIceCandidate(candidate);
+        await receiver.setLocalDescription(await receiver.createAnswer());
+        await sender.setRemoteDescription(receiver.localDescription);
+        for (const candidate of fromReceiver) await sender.addIceCandidate(candidate);
+        const deadline = performance.now() + 35000;
+        const minimumFrames = location.pathname === "/second" ? 9 : 4;
+        let prior = 0;
+        while (performance.now() < deadline) {
+            await new Promise(resolve => setTimeout(resolve, 200));
+            const reports = await receiver.getStats();
+            for (const report of reports.values()) {
+                if (report.type !== "inbound-rtp" || report.kind !== "video") continue;
+                const codec = reports.get(report.codecId)?.mimeType;
+                if (codec?.toLowerCase() === "video/vp8" && report.framesDecoded >= minimumFrames
+                        && prior > 0 && report.framesDecoded > prior && video.videoWidth === canvas.width) {
+                    const result = new URLSearchParams({codec, frames: report.framesDecoded, h264Receive});
+                    await fetch(location.pathname + "/verified?" + result);
+                    return;
+                }
+                prior = report.framesDecoded;
+            }
+        }
+        throw new Error("Local VP8 loopback did not decode an increasing number of frames.");
+    } finally {
+        clearInterval(paint);
+        sender.close();
+        receiver.close();
+    }
+})().catch(error => fetch(location.pathname + "/failed", {method: "POST", body: String(error)}));
+</script>

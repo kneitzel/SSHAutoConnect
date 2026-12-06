@@ -1,0 +1,14 @@
+diff --git a/native/src/temp_window_mac.mm b/native/src/temp_window_mac.mm
+index 32794cc..c4fea1a 100644
+--- a/native/src/temp_window_mac.mm
++++ b/native/src/temp_window_mac.mm
+@@ -34,2 +34,9 @@ TempWindowMac::~TempWindowMac() {
+-  [window_ close];
++  NSWindow* window = window_;
++  if ([NSThread isMainThread]) {
++    [window close];
++  } else {
++    dispatch_sync(dispatch_get_main_queue(), ^{
++      [window close];
++    });
++  }

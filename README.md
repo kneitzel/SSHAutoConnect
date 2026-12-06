@@ -1,7 +1,8 @@
 # SSH Auto Connect
 
 JavaFX desktop manager for independent SSH profiles, local forwarding, named remote
-commands, a dockable SFTP file browser, embedded terminals, X11 forwarding, and RDP and VNC desktops.
+commands, a dockable SFTP file browser, embedded terminals, X11 forwarding, RDP and VNC desktops,
+and browser-based IP-KVM consoles.
 NeitzelLib supplies docking, FXML Component bindings, native configuration paths
 and Open/Quit tray lifecycle.
 
@@ -11,8 +12,11 @@ Use JDK 25 to verify and package the app.
 java scripts/Build.java clean verify
 ```
 
-Maven resolves NeitzelLib 1.0.10 and JediTermFX 2.0.0 from Gitea. The build
-script uses the isolated `.build/maven-repository` cache. [Gitea Maven package registry](https://gitea.neitzel.de/konrad/-/packages?type=maven)
+The build script installs the pinned NeitzelLib snapshot from GitHub source
+and resolves JediTermFX 2.0.0 from Gitea into the isolated
+`.build/maven-repository` cache. The package phase stages the pinned CEF and
+CEFFX native files for the build host in the app image.
+[Gitea Maven package registry](https://gitea.neitzel.de/konrad/-/packages?type=maven)
 To use a different local cache, pass `-Dmaven.repo.local=/path/to/cache`.
 You can invoke Maven directly with the same cache:
 
@@ -177,6 +181,52 @@ them using the macOS Spaces controls. **Exit Full Screen** returns to the
 floating window. Drag the tab back or choose **Return to main** to redock it.
 Closing a terminal ends its shell. Disconnecting the profile closes its
 embedded terminals.
+
+## Keyboard settings
+
+In **Application settings**, select the active local keyboard source. With
+**German (Apple)**, finalized macOS Option characters are sent as text in
+the focused SSH terminal, RDP and VNC surfaces. Select **Use Option as Meta
+in SSH terminals** to send the terminal's Escape prefix instead. This setting
+also applies when the shell in an X11 tab has focus.
+
+Choose **German (Windows)** or **US (Windows)** per RDP endpoint. The tab
+allows a one-attempt override before sign-in. RDP sends Unicode when
+negotiated. **Send target keys** always uses the selected Windows layout's
+keys, including Right Alt+Q for @ on German Windows and Shift+2 on US
+Windows. Check that the selected layout still matches Windows if someone
+changes the layout in the remote session. The tab reports characters that
+have no direct key on the chosen layout.
+
+Use **Application settings** to create a named rule set. Record a local chord
+and select replacement text or a supported target chord. Select a default
+set globally or override it on a desktop endpoint or SSH profile. For
+example, Option+L → `@` requests text, while Option+L → Shift+2 requests those
+specific target keys. The preview shows both the Unicode and target-key
+paths when RDP capabilities are unknown. New sessions use the settings
+saved when their tab opens. VNC sends RFB keysyms whose interpretation
+depends on the server's keyboard mapping.
+
+## IP-KVM consoles
+
+In the profile editor, open **KVM endpoints** and add a name and a local
+HTTP or HTTPS address for each device. In the **Connection** tab select a
+device and choose **Open KVM**. Sign in through the device's page. Each
+open console has its own browser view and sign-in state. The device page
+handles keyboard and mouse when the console has focus.
+
+The console can float or enter **Full Screen**. Close its tab to end that
+console. If a device is unreachable, restore its connection, close its
+tab and open it again.
+
+The macOS ARM64, Windows x64 and Linux x64 app images include the CEFFX
+browser, its pinned Chromium runtime, helpers and license notices. The
+first console does not download additional browser files. The bundled
+CEFFX native build runs the Chromium processes without the Chromium sandbox.
+Use these consoles for trusted devices. Linux needs a desktop environment with the CEF system libraries, including GTK, NSS and
+X11 libraries. For development runs from a class folder, point the
+`sshautoconnect.cef.path` Java system property to the packaged
+`cef` directory alongside the application JAR.
 
 ## X11 forwarding
 

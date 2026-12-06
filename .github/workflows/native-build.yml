@@ -52,6 +52,10 @@ jobs:
           overwrite-settings: false
           cache: maven
           cache-path: .build/maven-repository
+          cache-dependency-path: |
+            pom.xml
+            scripts/Build.java
+            .mvn/wrapper/maven-wrapper.properties
 
       - name: Test and package on macOS and Windows
         if: runner.os != 'Linux'
@@ -60,6 +64,25 @@ jobs:
       - name: Test and package on Linux
         if: runner.os == 'Linux'
         run: xvfb-run -a java scripts/Build.java clean verify
+
+      - name: Decode WebRTC video with the packaged browser on macOS and Linux
+        if: runner.os != 'Windows'
+        timeout-minutes: 3
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            app_jar=$(find target/app/SSHAutoConnect/lib/app -maxdepth 1 -name '*.jar')
+            xvfb-run -a java --enable-native-access=ALL-UNNAMED -cp "$app_jar" .github/scripts/KvmPackageSmoke.java .github/scripts/kvm-smoke.html
+          else
+            app_jar=$(find target/app/SSHAutoConnect.app/Contents/app -maxdepth 1 -name '*.jar')
+            java --enable-native-access=ALL-UNNAMED -cp "$app_jar" .github/scripts/KvmPackageSmoke.java .github/scripts/kvm-smoke.html
+          fi
+
+      - name: Decode WebRTC video with the packaged browser on Windows
+        if: runner.os == 'Windows'
+        timeout-minutes: 3
+        run: |
+          $appJar = (Get-ChildItem target/app/SSHAutoConnect/app -Filter *.jar).FullName
+          java --enable-native-access=ALL-UNNAMED -cp "$appJar" .github/scripts/KvmPackageSmoke.java .github/scripts/kvm-smoke.html
 
       - name: Launch and archive the macOS image
         if: runner.os == 'macOS'
