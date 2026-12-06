@@ -66,7 +66,9 @@ public class SSHAutoConnect extends Application {
     private final Set<CompletableFuture<Void>> terminalCleanup = new HashSet<>();
     /** Desktop views associated with their dockable session IDs. */
     private final Map<DockableId, DesktopSessionView> desktopViews = new HashMap<>();
-    /** Desktop sessions and forwarding listeners still being closed. */
+    /** Browser views owned by the active docking workspace. */
+    private final Set<KvmSessionView> kvmViews = new HashSet<>();
+    /** Desktop sessions, browser views and forwarding listeners still being closed. */
     private final Set<CompletableFuture<Void>> desktopCleanup = new HashSet<>();
     /** Distinguishes multiple open desktop sessions for one profile. */
     private long desktopNumber;
@@ -217,8 +219,8 @@ public class SSHAutoConnect extends Application {
         kvmEndpoint.setId("kvmEndpoint");
         kvmEndpoint.setPromptText("Select a KVM endpoint");
         kvmEndpoint.setPrefWidth(260);
-        openKvm.disableProperty().bind(kvmEndpoint.valueProperty().isNull()
-                .or(kvmEndpoint.disableProperty()).or(openKvm.onActionProperty().isNull()));
+        openKvm.disableProperty().bind(kvmEndpoint.valueProperty().isNull().or(kvmEndpoint.disableProperty()));
+        openKvm.setOnAction(event -> openSelectedKvm());
         stage.setTitle("SSH Auto Connect");
         stage.getIcons().add(new Image(SSHAutoConnect.class.getResource("/icon.png").toExternalForm()));
         details.setEditable(false);
@@ -599,6 +601,35 @@ public class SSHAutoConnect extends Application {
                     desktopViews.put(id, (DesktopSessionView) dockable.getContent()));
         else if (result instanceof ActionResult.Rejected rejected)
             status.setText(docking.describeFailure(rejected.failure()));
+    }
+
+    /** Opens the selected device in an independent browser owned by its dockable. */
+    private void openSelectedKvm() {
+        Profile profile = selected();
+        KvmEndpoint endpoint = kvmEndpoint.getValue();
+        if (profile == null || endpoint == null || !profile.getKvmEndpoints().contains(endpoint)
+                || closing || recovery || migration) return;
+
+        DockableId id = new DockableId("kvm-" + endpoint.id());
+        String title = profile.getName() + " — " + endpoint.name() + " · KVM";
+        ActionResult result = openSessionView(id, () -> {
+            var view = new KvmSessionView(endpoint.uri(), () -> SessionFullScreen.toggle(docking, id, title),
+                    this::trackDesktopCleanup);
+            Dockable dockable = new Dockable(id, view);
+            dockable.setTitle(title);
+            dockable.setFocusTarget(view::focusTarget);
+            dockable.setOnDiscarded(view::close);
+            dockable.setOnClosed(() -> {
+                kvmViews.remove(view);
+                view.close();
+            });
+            return dockable;
+        });
+        if (result instanceof ActionResult.Applied) {
+            docking.findDockable(id).ifPresent(dockable -> kvmViews.add((KvmSessionView) dockable.getContent()));
+        } else if (result instanceof ActionResult.Rejected rejected) {
+            status.setText(docking.describeFailure(rejected.failure()));
+        }
     }
 
     /**
@@ -1739,6 +1770,7 @@ public class SSHAutoConnect extends Application {
         if (tray != null) tray.close();
         List<CompletableFuture<Void>> tasks = new ArrayList<>(terminalCleanup);
         tasks.addAll(desktopCleanup);
+        tasks.add(KvmSessionView.shutdownBrowserRuntime());
         tasks.addAll(disconnectingTargets.values());
         for (TargetCoordinator target : coordinators.values()) {
             if (!disconnectingTargets.containsKey(target.targetId()))
@@ -1760,6 +1792,8 @@ public class SSHAutoConnect extends Application {
         if (tray != null) tray.close();
         List.copyOf(openTerminals).forEach(this::releaseTerminal);
         List.copyOf(desktopViews.values()).forEach(DesktopSessionView::close);
+        List.copyOf(kvmViews).forEach(KvmSessionView::close);
+        KvmSessionView.shutdownBrowserRuntime();
         coordinators.values().forEach(TargetCoordinator::close);
         credentials.clear();
         forms.values().forEach(SshConfigForm::clearSecrets);
