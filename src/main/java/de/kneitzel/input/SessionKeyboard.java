@@ -51,6 +51,8 @@ public final class SessionKeyboard {
     private final LinkedHashMap<KeyCode, Integer> held = new LinkedHashMap<>();
     /** Whether the last non-modifier press was handled without using a text event. */
     private boolean suppressCommit;
+    /** Whether the terminal handles the most recent natural shortcut. */
+    private boolean delegatedPress;
     /** Saved text for suppressing the equivalent commit from the other event source. */
     private String lastCommit;
     /** Source that produced the saved text. */
@@ -102,12 +104,23 @@ public final class SessionKeyboard {
      * @return whether the session handled it
      */
     public boolean press(KeyEvent event) {
+        return press(event, false);
+    }
+
+    /**
+     * Routes the press while optionally preserving the terminal's native shortcuts.
+     * @param event local press
+     * @param delegateShortcuts whether the widget already handles natural shortcut keys
+     * @return whether the session handled it
+     */
+    public boolean press(KeyEvent event, boolean delegateShortcuts) {
         KeyCode key = normalize(event.getCode());
         if (KeyboardRule.isModifier(key)) {
             modifiers.add(key);
-            return true;
+            return !delegateShortcuts;
         }
 
+        delegatedPress = false;
         lastCommit = null;
         lastSource = null;
         usedModifiers.addAll(modifiers);
@@ -132,7 +145,13 @@ public final class SessionKeyboard {
         suppressCommit = key != KeyCode.UNDEFINED
                 && (shortcut || key.isNavigationKey() || key.isArrowKey()
                 || key.isFunctionKey() || key.isMediaKey() || isControlKey(key));
-        if (suppressCommit) sendStroke(key, key, active, true);
+        if (suppressCommit) {
+            if (delegateShortcuts) {
+                delegatedPress = true;
+                return false;
+            }
+            sendStroke(key, key, active, true);
+        }
         return true;
     }
 
@@ -162,6 +181,7 @@ public final class SessionKeyboard {
      * @return whether the session handled it
      */
     public boolean typed(KeyEvent event) {
+        if (delegatedPress) return false;
         if (!event.isControlDown() && !event.isMetaDown()
                 && (!event.isAltDown() || optionText || modifiers.contains(KeyCode.ALT_GRAPH))) {
             commit(event.getCharacter(), CommitSource.TYPED);
@@ -188,6 +208,7 @@ public final class SessionKeyboard {
         usedModifiers.clear();
         sentModifiers.clear();
         suppressCommit = false;
+        delegatedPress = false;
         lastCommit = null;
         lastSource = null;
     }

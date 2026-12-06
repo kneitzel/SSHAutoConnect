@@ -454,7 +454,7 @@ public class SSHAutoConnect extends Application {
         var target = selectedCoordinator();
         var profile = selected();
         if (profile == null || !canOpenSshView(target)) return;
-        openTerminal(profile.getName(), "Terminal", target, target::openShell, "Connected");
+        openTerminal(profile, "Terminal", target, target::openShell, "Connected");
     }
 
     /** Opens an independent X11 terminal using the saved display policy. */
@@ -468,26 +468,28 @@ public class SSHAutoConnect extends Application {
             if (settings.getEncryptedCredentials() == null) return null;
             return protection.decrypt(settings.getId(), settings.getEncryptedCredentials());
         }, stage);
-        openTerminal(profile.getName(), "X11 Terminal", null, opening, "SSH connected");
+        openTerminal(profile, "X11 Terminal", null, opening, "SSH connected");
     }
 
     /**
      * Creates a dockable terminal using the given shell factory.
      *
-     * @param profile profile display name
+     * @param profile profile supplying the name and keyboard settings
      * @param kind terminal type shown in the title
      * @param target underlying JSch connection to track, or null for an independent client
      * @param opener starts this terminal's shell
      * @param readyMessage initial status after the connector attaches
      */
-    private void openTerminal(String profile, String kind, TargetCoordinator target,
+    private void openTerminal(Profile profile, String kind, TargetCoordinator target,
                               SshTerminalView.ShellOpener opener, String readyMessage) {
         long number = ++terminalNumber;
-        String title = profile + " — " + kind + " " + number;
+        String title = profile.getName() + " — " + kind + " " + number;
         DockableId id = new DockableId("terminal-" + number);
+        boolean appleOptionText = config.getKeyboardSource() == KeyboardSource.GERMAN_APPLE
+                && !config.isTerminalOptionAsMeta();
         ActionResult result = openSessionView(id, () -> {
-            var view = new SshTerminalView(opener, readyMessage, () ->
-                    SessionFullScreen.toggle(docking, id, title));
+            var view = new SshTerminalView(opener, readyMessage, appleOptionText, List.of(),
+                    () -> SessionFullScreen.toggle(docking, id, title));
             Dockable dockable = new Dockable(id, view);
             dockable.setTitle(title);
             dockable.setFocusTarget(view::focusTarget);
@@ -1448,6 +1450,8 @@ public class SSHAutoConnect extends Application {
         keyboardSource.getItems().setAll(KeyboardSource.values());
         keyboardSource.setValue(config.getKeyboardSource());
         keyboardSource.setAccessibleText("Local keyboard input source");
+        CheckBox terminalMeta = new CheckBox("Use Option as Meta in SSH terminals (Escape prefix)");
+        terminalMeta.setSelected(config.isTerminalOptionAsMeta());
         dialog.getDialogPane()
                 .setContent(
                         new VBox(
@@ -1456,7 +1460,7 @@ public class SSHAutoConnect extends Application {
                                 new Label("Overall cleanup timeout seconds"),
                                 timeout,
                                 new Label("Local keyboard input source"),
-                                keyboardSource));
+                                keyboardSource, terminalMeta));
         dialog.getDialogPane().getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
         if (dialog.showAndWait().orElse(ButtonType.CANCEL) == ButtonType.OK)
             try {
@@ -1464,6 +1468,7 @@ public class SSHAutoConnect extends Application {
                 candidate.setStartInTray(trayOnly.isSelected());
                 candidate.setCleanupTimeoutSeconds(Integer.parseInt(timeout.getText()));
                 candidate.setKeyboardSource(keyboardSource.getValue());
+                candidate.setTerminalOptionAsMeta(terminalMeta.isSelected());
                 Configurations.validate(candidate);
                 if (migration) config = candidate;
                 else saveConfiguration(candidate, () -> config = candidate);

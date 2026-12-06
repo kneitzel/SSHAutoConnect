@@ -23,6 +23,8 @@ public class AppConfig {
     private int cleanupTimeoutSeconds = 60;
     /** Configured local operating system keyboard input source. */
     private KeyboardSource keyboardSource = KeyboardSource.LEGACY;
+    /** Whether terminal sessions use Option as Meta with an Escape prefix. */
+    private boolean terminalOptionAsMeta;
     /** Ordered collection of user-defined profiles. */
     private List<Profile> profiles = new ArrayList<>();
 }
