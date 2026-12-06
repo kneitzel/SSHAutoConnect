@@ -489,8 +489,8 @@ public class SSHAutoConnect extends Application {
         DockableId id = new DockableId("terminal-" + number);
         boolean appleOptionText = config.getKeyboardSource() == KeyboardSource.GERMAN_APPLE
                 && !config.isTerminalOptionAsMeta();
-        ActionResult result = openSessionView(id, () -> {
         var keyboardRules = config.resolveKeyboardRules(profile.sshTarget().getKeyboardRuleSetId());
+        ActionResult result = openSessionView(id, () -> {
             var view = new SshTerminalView(opener, readyMessage, appleOptionText, keyboardRules,
                     () -> SessionFullScreen.toggle(docking, id, title));
             Dockable dockable = new Dockable(id, view);
@@ -1169,8 +1169,8 @@ public class SSHAutoConnect extends Application {
         var keyboardTab = new Tab("Keyboard", new VBox(8,
                 new Label("Rule set for SSH and the integrated X11 display"), targetRules, x11Note));
         var tabs = form.getSettingsTabs();
-        var sshTabs = List.copyOf(tabs.getTabs());
         tabs.getTabs().add(keyboardTab);
+        var sshTabs = List.copyOf(tabs.getTabs());
         var desktopTab = new Tab("Desktop endpoints", endpoints);
         tabs.getTabs().add(desktopTab);
         for (Tab tab : sshTabs) tab.disableProperty().bind(sshEnabled.selectedProperty().not());
@@ -1214,8 +1214,8 @@ public class SSHAutoConnect extends Application {
                 () -> {
                     try {
                         SshConfig value = sshEnabled.isSelected() ? form.value() : null;
-                        Credentials entered = value == null ? Credentials.EMPTY : form.credentials();
                         if (value != null) value.setKeyboardRuleSetId(targetRules.selectedId());
+                        Credentials entered = value == null ? Credentials.EMPTY : form.credentials();
                         AppConfig candidate = Configurations.copy(config, AppConfig.class);
                         Profile edited = Configurations.copy(profile, Profile.class);
                         edited.setName(form.profileName());
@@ -1227,9 +1227,9 @@ public class SSHAutoConnect extends Application {
                         if (value != null && !value.isSaveCredentials()) value.setEncryptedCredentials(null);
                         if (migration) {
                             AppConfig entry = new AppConfig();
-                            entry.getProfiles().add(edited);
                             entry.setKeyboardRuleSets(candidate.getKeyboardRuleSets());
                             entry.setDefaultKeyboardRuleSetId(candidate.getDefaultKeyboardRuleSetId());
+                            entry.getProfiles().add(edited);
                             Configurations.validate(entry);
                             KeyboardRulesPane.validateCompatibility(entry);
                         } else {
@@ -1470,12 +1470,12 @@ public class SSHAutoConnect extends Application {
         keyboardSource.getItems().setAll(KeyboardSource.values());
         keyboardSource.setValue(config.getKeyboardSource());
         keyboardSource.setAccessibleText("Local keyboard input source");
-        CheckBox terminalMeta = new CheckBox("Use Option as Meta in SSH terminals (Escape prefix)");
         var keyboardRules = new KeyboardRulesPane(config);
+        CheckBox terminalMeta = new CheckBox("Use Option as Meta in SSH terminals (Escape prefix)");
         terminalMeta.setSelected(config.isTerminalOptionAsMeta());
-        dialog.getDialogPane()
         var error = new Label();
         error.setWrapText(true);
+        dialog.getDialogPane()
                 .setContent(
                         new VBox(
                                 8,
@@ -1498,15 +1498,14 @@ public class SSHAutoConnect extends Application {
                 }
                 candidate.setKeyboardSource(keyboardSource.getValue());
                 candidate.setTerminalOptionAsMeta(terminalMeta.isSelected());
-                Configurations.validate(candidate);
                 keyboardRules.applyTo(candidate);
+                Configurations.validate(candidate);
                 KeyboardRulesPane.validateCompatibility(candidate);
                 result.set(candidate);
             } catch (IllegalArgumentException ex) {
                 error.setText(ex.getMessage());
                 event.consume();
             }
-    }
         });
         dialog.setResultConverter(button -> button == ButtonType.OK ? result.get() : null);
         dialog.showAndWait().ifPresent(candidate -> {
@@ -1519,6 +1518,7 @@ public class SSHAutoConnect extends Application {
             if (migration) applied.run();
             else saveConfiguration(candidate, applied);
         });
+    }
 
     /**
      * Persists the candidate document before applying it to the UI.
