@@ -97,7 +97,7 @@ final class PackageCef {
             Path macBridge = work.resolve("libceffx-patched.dylib");
             if (platform == Platform.MAC) {
                 Path buildScript = cefLicense.resolveSibling("build-macos-bridge.sh").toAbsolutePath();
-                Path patch = cefLicense.resolveSibling("macos-shutdown.patch").toAbsolutePath();
+                Path patch = cefLicense.resolveSibling("macos-bridge.patch").toAbsolutePath();
                 run(List.of("/bin/sh", buildScript.toString(), work.toString(), CEF_VERSION,
                         patch.toString(), macBridge.toString()));
             }
