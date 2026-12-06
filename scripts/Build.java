@@ -1,6 +1,8 @@
 import java.io.IOException;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -40,7 +42,11 @@ final class Build {
         options.removeIf(option -> option.startsWith(REPOSITORY_OPTION));
         if (options.isEmpty()) options.addAll(List.of("clean", "verify"));
 
-        installSnapshot(root, buildDirectory, repository);
+        Path lockFile = buildDirectory.resolve("neitzellib-build.lock");
+        try (var lockChannel = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+             var ignored = lockChannel.lock()) {
+            installSnapshot(root, buildDirectory, repository);
+        }
         maven(root, repository, options);
     }
 
@@ -70,7 +76,9 @@ final class Build {
             run(source, List.of("git", "fetch", "--quiet", "--depth=1", NEITZELLIB_URL, revision));
             run(source, List.of("git", "checkout", "--quiet", "--detach", revision));
         }
-        maven(source, repository, List.of("-pl", "fx-rdp,rdp-h264,fx,core", "-am", "-DskipTests", "clean", "install"));
+        maven(source, repository, List.of("-pl", "fx-rdp,rdp-h264,fx,core", "-am",
+                "-Dmaven.test.skip=true", "-Dspotbugs.skip=true", "-Dpmd.skip=true",
+                "-Dmaven.javadoc.skip=true", "clean", "install"));
         Files.writeString(marker, revision);
     }
 
