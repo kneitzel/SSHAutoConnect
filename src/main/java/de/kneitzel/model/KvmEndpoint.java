@@ -11,7 +11,10 @@ import java.net.URISyntaxException;
  * @param url HTTP or HTTPS address as entered by the operator
  */
 public record KvmEndpoint(String id, String name, String url) {
-    /** Validates the address syntactically without contacting the device. */
+    /**
+     * Validates the address syntactically without contacting the device.
+     * @throws IllegalArgumentException if identity, name or address is missing or invalid
+     */
     public KvmEndpoint {
         if (id == null || id.isBlank()) throw new IllegalArgumentException("KVM endpoint ID is required.");
         if (name == null || name.isBlank()) throw new IllegalArgumentException("KVM endpoint name is required.");
@@ -35,6 +38,7 @@ public record KvmEndpoint(String id, String name, String url) {
      *
      * @param value endpoint address
      * @return parsed device URI
+     * @throws IllegalArgumentException if the value is not a valid device URL
      */
     private static URI parseAddress(String value) {
         try {
