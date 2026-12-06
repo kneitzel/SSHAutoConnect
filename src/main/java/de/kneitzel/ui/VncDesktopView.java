@@ -68,6 +68,7 @@ public final class VncDesktopView extends StackPane {
                         event.consume();
                     }
                 });
+        setInputMethodRequests(remoteInputMethodRequests());
         setOnInputMethodTextChanged(
                 event -> {
                     if (isFocused() && usable()) {
@@ -93,6 +94,33 @@ public final class VncDesktopView extends StackPane {
                         (property, previous, focused) -> {
                             if (!Boolean.TRUE.equals(focused)) releaseInput();
                         });
+    }
+
+    /**
+     * Anchors native composition near the remote surface, whose caret position is unavailable.
+     * @return requests used by JavaFX to enable input-method events for the focused surface
+     */
+    private InputMethodRequests remoteInputMethodRequests() {
+        return new InputMethodRequests() {
+            @Override
+            public Point2D getTextLocation(int offset) {
+                Point2D anchor = localToScreen(0, 0);
+                return anchor == null ? Point2D.ZERO : anchor;
+            }
+
+            @Override
+            public int getLocationOffset(int x, int y) {
+                return -1;
+            }
+
+            @Override
+            public void cancelLatestCommittedText() {}
+
+            @Override
+            public String getSelectedText() {
+                return "";
+            }
+        };
     }
 
     /**
