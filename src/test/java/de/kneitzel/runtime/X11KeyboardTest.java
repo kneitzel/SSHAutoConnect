@@ -19,10 +19,16 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** Verifies the application side of the standalone WeirdX startup protocol. */
 class X11KeyboardTest {
+    /** Creates the application-side keyboard protocol fixture. */
+    X11KeyboardTest() { }
+
     /** Temporary directory for the versioned payload fixture. */
     @TempDir Path temp;
 
-    /** Keeps a per-session snapshot with correctly ordered text and target-chord records. */
+    /**
+     * Keeps a per-session snapshot with correctly ordered text and target-chord records.
+     * @throws Exception if the version-one fixture file cannot be written or read
+     */
     @Test
     void writesResolvedKeyboardPolicy() throws Exception {
         var rules = new ArrayList<>(List.of(
@@ -52,7 +58,10 @@ class X11KeyboardTest {
         }
     }
 
-    /** Reports an older launcher that exits without acknowledging the versioned keyboard option. */
+    /**
+     * Reports an older launcher that exits without acknowledging the versioned keyboard option.
+     * @throws Exception if the simulated launcher cannot be started or cleaned up
+     */
     @Test
     void requiresAcknowledgementOnlyForConfiguredKeyboard() throws Exception {
         // The JVM launcher rejects the helper options and never writes an acknowledgement.

@@ -64,7 +64,14 @@ final class PrivateDisplay implements AutoCloseable {
     /** Restricts this display to one transport registration. */
     private boolean registered;
 
-    /** Creates per-session authorizations and defers the server until an X client arrives. */
+    /**
+     * Creates per-session authorizations and defers the server until an X client arrives.
+     * @param launcher separately installed WeirdX executable
+     * @param failureStatus receives display failures for the SSH tab
+     * @param restricted whether the startup authorization is restricted
+     * @param rootless whether managed X windows get separate native stages
+     * @param keyboard snapshot of this integrated display's keyboard settings
+     */
     PrivateDisplay(Path launcher, java.util.function.Consumer<String> failureStatus, boolean restricted,
                    boolean rootless, X11Keyboard keyboard) {
         this.launcher = launcher;

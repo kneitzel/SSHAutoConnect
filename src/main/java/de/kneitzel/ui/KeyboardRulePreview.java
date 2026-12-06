@@ -153,18 +153,23 @@ final class KeyboardRulePreview {
     }
 
     /**
-     * Creates a preview bounded by the initial WeirdX keyboard map.
+     * Creates a preview bounded by the initial WeirdX keyboard map. The German
+     * layout uses a dead grave key and has no direct literal backtick stroke.
      *
      * @param name displayed destination label
      * @param layout virtual keyboard layout
      * @return preview explaining that the running display uses its current map
      */
     static Destination x11(String name, X11KeyboardLayout layout) {
+        boolean german = layout == X11KeyboardLayout.GERMAN;
+        Predicate<String> supported = text -> text.codePoints().allMatch(character ->
+                (character >= ' ' && character <= '~' && (!german || character != '`'))
+                        || (german && "äöüÄÖÜß€°²³µ§".indexOf(character) >= 0));
         return new Destination(name, (key, modifiers) -> x11Key(key)
-                && (layout == X11KeyboardLayout.GERMAN || !modifiers.contains(KeyCode.ALT_GRAPH)),
-                text -> text.codePoints().allMatch(character -> (character >= ' ' && character <= '~')
-                        || (layout == X11KeyboardLayout.GERMAN && "äöüÄÖÜß€".indexOf(character) >= 0)),
-                text -> "X11 text " + text + " using the display’s active keymap (" + layout + " initially).");
+                && (german || !modifiers.contains(KeyCode.ALT_GRAPH)), supported,
+                text -> supported.test(text)
+                        ? "X11 text " + text + " using the display’s active keymap (" + layout + " initially)."
+                        : "Text has no direct key on the initial X11 keymap (" + layout + ").");
     }
 
     /**

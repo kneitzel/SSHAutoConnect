@@ -45,12 +45,19 @@ public record X11Keyboard(KeyboardSource source, X11KeyboardLayout layout, List<
         rules = List.copyOf(rules);
     }
 
-    /** Indicates whether startup requires the version-one keyboard option. */
+    /**
+     * Indicates whether startup requires the version-one keyboard option.
+     * @return whether the session requests settings beyond the original keyboard policy
+     */
     boolean enabled() {
         return !equals(LEGACY);
     }
 
-    /** Serializes version-one settings in the existing access-controlled display directory. */
+    /**
+     * Serializes version-one settings in the existing access-controlled display directory.
+     * @param file private startup file passed to the WeirdX launcher
+     * @throws IOException if the settings exceed protocol limits or cannot be written
+     */
     void write(Path file) throws IOException {
         if (rules.size() > MAX_RULES) throw new IOException("Too many WeirdX keyboard rules.");
         try (var out = new DataOutputStream(Files.newOutputStream(file))) {
@@ -67,7 +74,13 @@ public record X11Keyboard(KeyboardSource source, X11KeyboardLayout layout, List<
         }
     }
 
-    /** Encodes a virtual JavaFX key name and exact modifier mask. */
+    /**
+     * Encodes a virtual JavaFX key name and exact modifier mask.
+     * @param out output positioned at the start of a chord
+     * @param key virtual key at the center of the chord
+     * @param modifiers exact modifiers of the chord
+     * @throws IOException if a modifier is unsupported or the chord cannot be written
+     */
     private static void chord(DataOutputStream out, KeyCode key, Set<KeyCode> modifiers) throws IOException {
         out.writeUTF(key.name());
         int bits = 0;

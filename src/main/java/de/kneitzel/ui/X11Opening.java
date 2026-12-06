@@ -49,7 +49,13 @@ public final class X11Opening implements SshTerminalView.ShellOpener, PrivateX11
     /** Visible to the worker before it publishes dialogs or opens resources. */
     private volatile boolean cancelled;
 
-    /** Captures the tab snapshot and credential source. */
+    /**
+     * Captures the tab snapshot and credential source.
+     * @param settings detached SSH and X11 settings
+     * @param saved resolves previously retained credentials on demand
+     * @param owner native window owning any credential dialog
+     * @param keyboard per-session settings for an integrated display
+     */
     public X11Opening(SshConfig settings, Callable<Credentials> saved, Window owner, X11Keyboard keyboard) {
         this.settings = settings;
         this.saved = saved;

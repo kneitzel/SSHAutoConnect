@@ -60,7 +60,13 @@ final class LocalX11Server implements AutoCloseable {
         }
     }
 
-    /** Records a successful process launch. */
+    /**
+     * Records a successful process launch.
+     * @param directory owner-only server directory
+     * @param socket listening socket path
+     * @param process launched standalone server
+     * @param awaitKeyboard whether the server must acknowledge the keyboard configuration
+     */
     private LocalX11Server(Path directory, Path socket, Process process, boolean awaitKeyboard) {
         this.directory = directory;
         this.address = UnixDomainSocketAddress.of(socket);
@@ -111,7 +117,16 @@ final class LocalX11Server implements AutoCloseable {
         return Files.isRegularFile(path) && Files.isExecutable(path);
     }
 
-    /** Launches the server with a private socket and independent local authorization. */
+    /**
+     * Launches the server with a private socket and independent local authorization.
+     * @param launcher path to the standalone WeirdX executable
+     * @param cookie private X11 authorization secret
+     * @param restricted whether forwarded clients use restricted authorization
+     * @param rootless whether to open one native stage per managed window
+     * @param keyboard immutable settings of this integrated display
+     * @return running server with ownership of the private directory
+     * @throws IOException if setup files or the server process cannot be created
+     */
     static LocalX11Server start(Path launcher, byte[] cookie, boolean restricted, boolean rootless,
                                 X11Keyboard keyboard) throws IOException {
         Path directory = privateDirectory();
@@ -165,7 +180,10 @@ final class LocalX11Server implements AutoCloseable {
         throw new IOException("Local X11 server exited before accepting a connection");
     }
 
-    /** Checks whether the helper parsed and acknowledged the configured keyboard protocol. */
+    /**
+     * Checks whether the helper parsed and acknowledged the configured keyboard protocol.
+     * @return whether the selected keyboard policy allows connecting to the helper
+     */
     private boolean keyboardReady() {
         return !awaitKeyboard || Files.isRegularFile(directory.resolve(X11Keyboard.READY));
     }

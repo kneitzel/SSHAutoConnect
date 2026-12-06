@@ -89,14 +89,33 @@ public final class X11Terminal {
         return display;
     }
 
-    /** Opens the effective backend with the existing default input policy. */
+    /**
+     * Opens the effective backend with the existing default input policy.
+     * @param target captured SSH and X11 profile settings
+     * @param columns initial terminal width
+     * @param rows initial terminal height
+     * @param login credentials and cancellation for the integrated backend
+     * @return shell using the effective X11 backend
+     * @throws IOException if prerequisites are missing or the client cannot start
+     * @throws InterruptedException if the discovery or login is cancelled
+     */
     public static SshShell openSelected(SshConfig target, int columns, int rows,
                                         PrivateX11Shell.Login login)
             throws IOException, InterruptedException {
         return openSelected(target, columns, rows, login, X11Keyboard.LEGACY);
     }
 
-    /** Selects and opens the effective backend, retaining the exact probe display and authority context. */
+    /**
+     * Selects and opens the effective backend, retaining the exact probe display and authority context.
+     * @param target captured SSH and X11 profile settings
+     * @param columns initial terminal width
+     * @param rows initial terminal height
+     * @param login credentials and cancellation for the integrated backend
+     * @param keyboard per-session integrated display keyboard settings
+     * @return shell using the effective X11 backend
+     * @throws IOException if prerequisites are missing or the client cannot start
+     * @throws InterruptedException if the discovery or login is cancelled
+     */
     public static SshShell openSelected(SshConfig target, int columns, int rows,
                                         PrivateX11Shell.Login login, X11Keyboard keyboard)
             throws IOException, InterruptedException {

@@ -53,7 +53,18 @@ public final class PrivateX11Shell implements SshShell {
         this.status = status;
     }
 
-    /** Opens the dedicated transport and negotiates forwarding before starting the remote shell. */
+    /**
+     * Opens the dedicated transport and negotiates forwarding before starting the remote shell.
+     * @param target captured settings of the SSH profile
+     * @param columns initial terminal width
+     * @param rows initial terminal height
+     * @param login resolves credentials and supports cancellation
+     * @param restricted whether the integrated display uses restricted authorization
+     * @param keyboard immutable keyboard settings of the integrated display
+     * @return dedicated remote shell with the selected display policy
+     * @throws IOException if the SSH login or shell cannot be started
+     * @throws InterruptedException if a credential request or another startup step is interrupted
+     */
     static SshShell open(SshConfig target, int columns, int rows, Login login, boolean restricted,
                          X11Keyboard keyboard)
             throws IOException, InterruptedException {
