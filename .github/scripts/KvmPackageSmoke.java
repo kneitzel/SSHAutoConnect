@@ -111,11 +111,15 @@ public final class KvmPackageSmoke extends Application {
     private void finish(boolean success) {
         if (closing) return;
         closing = true;
+        var helpers = ProcessHandle.current().descendants().toList();
         views.forEach(KvmSessionView::close);
         var closedTabs = CompletableFuture.allOf(cleanup.toArray(CompletableFuture[]::new));
         var browserRuntime = closedTabs.handle((unused, failure) -> null)
                 .thenComposeAsync(unused -> KvmSessionView.shutdownBrowserRuntime(), Platform::runLater);
-        CompletableFuture.allOf(closedTabs, browserRuntime).whenComplete((unused, failure) ->
+        var closedHelpers = browserRuntime.thenCompose(unused -> CompletableFuture.allOf(
+                helpers.stream().map(ProcessHandle::onExit).toArray(CompletableFuture[]::new))
+                .orTimeout(10, java.util.concurrent.TimeUnit.SECONDS));
+        CompletableFuture.allOf(closedTabs, closedHelpers).whenComplete((unused, failure) ->
                 Platform.runLater(() -> {
                     if (failure != null) failure.printStackTrace(System.err);
                     if (!success) System.err.println("No frame confirmation from both consoles. Observed: " + verified);

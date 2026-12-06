@@ -111,26 +111,32 @@ final class CefRuntime {
             if (!CefApp.startup(arguments)) {
                 throw new IllegalStateException("Could not start the installed Chromium browser runtime.");
             }
-            if (MAC) {
-                CefApp.addAppHandler(new CefAppHandlerAdapter(null) {
-                    /** {@inheritDoc} */
-                    @Override
-                    public void onBeforeCommandLineProcessing(String processType, CefCommandLine commandLine) {
+            CefApp.addAppHandler(new CefAppHandlerAdapter(null) {
+                /** {@inheritDoc} */
+                @Override
+                public void onBeforeCommandLineProcessing(String processType, CefCommandLine commandLine) {
+                    if (processType.isEmpty()) {
+                        String disabled = commandLine.getSwitchValue("disable-features");
+                        String metrics = "SegmentationPlatformUkmEngine";
+                        commandLine.appendSwitchWithValue("disable-features",
+                                disabled == null || disabled.isEmpty() ? metrics : disabled + "," + metrics);
+                    }
+                    if (MAC) {
                         commandLine.appendSwitchWithValue("framework-dir-path", framework.toString());
                         commandLine.appendSwitchWithValue("main-bundle-path",
                                 frameworks.resolve("ceffx Helper.app").toString());
                     }
+                }
 
-                    /** {@inheritDoc} */
-                    @Override
-                    public boolean onBeforeTerminate() {
-                        var action = quitAction;
-                        if (action == null) return false;
-                        Platform.runLater(action);
-                        return true;
-                    }
-                });
-            }
+                /** {@inheritDoc} */
+                @Override
+                public boolean onBeforeTerminate() {
+                    var action = quitAction;
+                    if (action == null) return false;
+                    Platform.runLater(action);
+                    return true;
+                }
+            });
         } catch (LinkageError unavailable) {
             throw new IllegalStateException("Could not load the installed Chromium browser runtime.", unavailable);
         }
@@ -203,9 +209,13 @@ final class CefRuntime {
                 }
                 Thread.sleep(Duration.ofMillis(50));
             }
-            deleteCacheAfterShutdown(temporaryCache);
+            try {
+                deleteCacheAfterShutdown(temporaryCache);
+            } catch (IOException locked) {
+                scheduleCacheDeletion(temporaryCache, locked);
+            }
             shutdown.complete(null);
-        } catch (IOException | InterruptedException | RuntimeException error) {
+        } catch (InterruptedException | RuntimeException error) {
             shutdown.completeExceptionally(error);
         }
     }
@@ -227,6 +237,21 @@ final class CefRuntime {
                 Thread.sleep(Duration.ofMillis(100));
             }
         }
+    }
+
+    /**
+     * Requests JVM-exit deletion when the browser has stopped and files are still locked.
+     * @param directory private cache owned by this invocation
+     * @param failure final immediate deletion failure
+     */
+    private static void scheduleCacheDeletion(Path directory, IOException failure) {
+        try (var files = Files.walk(directory)) {
+            files.forEach(file -> file.toFile().deleteOnExit());
+        } catch (IOException | RuntimeException error) {
+            failure.addSuppressed(error);
+        }
+        System.getLogger(CefRuntime.class.getName()).log(System.Logger.Level.WARNING,
+                "The browser stopped while its temporary cache still had locked files.", failure);
     }
 
     /**
