@@ -108,6 +108,7 @@ public final class Configurations {
         if (endpoint.protocol() == DesktopProtocol.RDP) {
             text(endpoint.windowsHost(), "Windows certificate name");
         } else {
+            require(!endpoint.rdpTargetKeys(), "Target-key mode is only available for RDP");
             require(endpoint.sshTargetId() != null, "VNC requires an SSH route");
             require(endpoint.keyboardLayout() == RdpKeyboardLayout.LEGACY,
                     "Windows keyboard layout requires an RDP endpoint");

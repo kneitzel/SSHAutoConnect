@@ -1,6 +1,7 @@
 package de.kneitzel.ui;
 
 import de.kneitzel.model.DesktopEndpoint;
+import de.kneitzel.model.KeyboardRule;
 import de.kneitzel.model.KeyboardSource;
 import de.kneitzel.model.RdpKeyboardLayout;
 import de.kneitzel.runtime.DesktopForward;
@@ -22,6 +23,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.time.Duration;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.concurrent.*;
@@ -36,6 +38,9 @@ public final class RdpSessionView extends DesktopSessionView {
 
     /** Local input source captured when this tab was opened. */
     private final KeyboardSource keyboardSource;
+
+    /** Rules captured for this endpoint when the tab was opened. */
+    private final List<KeyboardRule> keyboardRules;
 
     /** Concrete layout from the endpoint snapshot. */
     private final RdpKeyboardLayout defaultLayout;
@@ -91,9 +96,29 @@ public final class RdpSessionView extends DesktopSessionView {
             Supplier<TargetCoordinator> route,
             Runnable fullScreenAction,
             Consumer<CompletableFuture<Void>> trackCleanup) {
+        this(endpoint, keyboardSource, List.of(), route, fullScreenAction, trackCleanup);
+    }
+
+    /**
+     * Loads the login controls and desktop with the endpoint's resolved keyboard rules.
+     * @param endpoint endpoint selected in the profile
+     * @param keyboardSource configured local source at the time the tab opens
+     * @param keyboardRules rules resolved when this tab opens
+     * @param route lookup for the endpoint's SSH target, or a supplier of null for a direct route
+     * @param fullScreenAction docking action for this view
+     * @param trackCleanup receiver of asynchronous resource cleanup
+     */
+    public RdpSessionView(
+            DesktopEndpoint endpoint,
+            KeyboardSource keyboardSource,
+            List<KeyboardRule> keyboardRules,
+            Supplier<TargetCoordinator> route,
+            Runnable fullScreenAction,
+            Consumer<CompletableFuture<Void>> trackCleanup) {
         super(endpoint, fullScreenAction, trackCleanup);
         this.route = route;
         this.keyboardSource = keyboardSource;
+        this.keyboardRules = List.copyOf(keyboardRules);
         defaultLayout = endpoint.keyboardLayout().effective(Locale.getDefault());
         var loader = new FXMLLoader(RdpSessionView.class.getResource("RdpSessionView.fxml"));
         loader.setController(this);
@@ -113,7 +138,8 @@ public final class RdpSessionView extends DesktopSessionView {
         layout.getItems().setAll(RdpKeyboardLayout.GERMAN, RdpKeyboardLayout.US);
         layout.setValue(defaultLayout);
         keyboardSummary.textProperty().bind(layout.valueProperty()
-                .map(target -> "Keyboard: " + keyboardSource + " → " + target));
+                .map(target -> "Keyboard: " + keyboardSource + " → " + target
+                        + (endpoint.rdpTargetKeys() ? " · Target keys" : "")));
         status.setText("Sign in to " + endpoint.windowsHost());
         connect.disableProperty()
                 .bind(
@@ -207,7 +233,13 @@ public final class RdpSessionView extends DesktopSessionView {
     private void startDesktop(Attempt current, RdpOptions options) {
         status.setText("Connecting to Windows…");
         try {
-            var attachment = desktop.begin(options.layout(), event -> report(current, event));
+            boolean customKeyboard = keyboardSource != KeyboardSource.LEGACY
+                    || endpoint.rdpTargetKeys() || !keyboardRules.isEmpty();
+            var keyboard = customKeyboard
+                    ? new RdpKeyboard(desktop, keyboardSource, keyboardRules, endpoint.rdpTargetKeys(),
+                            options.layout(), status::setText)
+                    : null;
+            var attachment = desktop.begin(options.layout(), keyboard, event -> report(current, event));
             current.session = RdpClient.connect(options, attachment);
             attachment.bind(current.session);
         } catch (RuntimeException e) {

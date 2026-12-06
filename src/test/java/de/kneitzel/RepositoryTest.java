@@ -152,6 +152,7 @@ class RepositoryTest {
         storedProfile.getAsJsonArray("targets").get(0).getAsJsonObject().remove("x11KeyboardLayout");
         for (var desktop : storedProfile.getAsJsonArray("desktopEndpoints")) {
             desktop.getAsJsonObject().remove("keyboardLayout");
+            desktop.getAsJsonObject().remove("rdpTargetKeys");
         }
         Path file = temp.resolve("v3.json");
         Files.writeString(file, stored.toString());
@@ -167,7 +168,7 @@ class RepositoryTest {
         edited.getDesktopEndpoints().addAll(java.util.List.of(
                 new DesktopEndpoint(direct.id(), direct.name(), direct.protocol(), direct.host(),
                         direct.port(), direct.sshTargetId(), direct.windowsHost(), null, null,
-                        RdpKeyboardLayout.GERMAN),
+                        RdpKeyboardLayout.GERMAN, true),
                 new DesktopEndpoint(forwarded.id(), forwarded.name(), forwarded.protocol(),
                         forwarded.host(), forwarded.port(), forwarded.sshTargetId(),
                         forwarded.windowsHost(), null, null, RdpKeyboardLayout.US)));

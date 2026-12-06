@@ -17,6 +17,7 @@
             <DirectBinding control="desktopUsername" property="text" path="username" direction="both"/>
             <DirectBinding control="desktopDomain" property="text" path="domain" direction="both"/>
             <DirectBinding control="rdpKeyboardLayout" property="value" path="keyboardLayout" direction="both"/>
+            <DirectBinding control="rdpTargetKeys" property="selected" path="rdpTargetKeys" direction="both"/>
         </BindingList>
     </fx:define>
     <Label text="Endpoint name"/>
@@ -35,6 +36,9 @@
         <TextField fx:id="desktopDomain"/>
         <Label text="Windows keyboard layout"/>
         <ComboBox fx:id="rdpKeyboardLayout" accessibleText="Windows keyboard layout"/>
+        <CheckBox fx:id="rdpTargetKeys" text="Send target keys for text"/>
+        <Label text="Changing the keyboard layout in Windows changes how it interprets target keys."
+               wrapText="true"/>
     </VBox>
     <Label fx:id="desktopValidation" wrapText="true"/>
 </VBox>
