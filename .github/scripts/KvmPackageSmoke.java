@@ -37,6 +37,9 @@ public final class KvmPackageSmoke extends Application {
     /** Whether all the browser shutdown operations have been requested. */
     private boolean closing;
 
+    /** Creates the test application through the JavaFX launcher. */
+    public KvmPackageSmoke() {}
+
     /**
      * Runs the browser checks as a separate process with the packaged application on its classpath.
      * @param args path to the synthetic test page

@@ -66,9 +66,11 @@ final class Build {
         String revision = pomProperty(root, "neitzellib.revision");
         if (!revision.matches("[0-9a-f]{40}")) throw new IOException("Set a full NeitzelLib source revision.");
         Path marker = repository.resolve("de/neitzel/lib/.sshautoconnect-revision");
-        Path rdpJar = repository.resolve("de/neitzel/lib/fx-rdp/" + version + "/fx-rdp-" + version + ".jar");
-        if (Files.isRegularFile(marker) && Files.readString(marker).equals(revision)
-                && Files.isRegularFile(rdpJar)) return;
+        var libraryDirectory = marker.getParent();
+        boolean cached = List.of("core", "fx", "fx-injection", "rdp-h264", "fx-rdp").stream()
+                .allMatch(module -> Files.isRegularFile(libraryDirectory.resolve(module).resolve(version)
+                        .resolve(module + "-" + version + ".jar")));
+        if (cached && Files.isRegularFile(marker) && Files.readString(marker).equals(revision)) return;
 
         Path source = Files.createDirectories(buildDirectory.resolve("neitzellib-" + revision));
         if (!Files.isRegularFile(source.resolve("pom.xml"))) {
@@ -76,7 +78,7 @@ final class Build {
             run(source, List.of("git", "fetch", "--quiet", "--depth=1", NEITZELLIB_URL, revision));
             run(source, List.of("git", "checkout", "--quiet", "--detach", revision));
         }
-        maven(source, repository, List.of("-pl", "fx-rdp,rdp-h264,fx,core", "-am",
+        maven(source, repository, List.of("-pl", "fx-rdp,rdp-h264,fx-injection,fx,core", "-am",
                 "-Dmaven.test.skip=true", "-Dspotbugs.skip=true", "-Dpmd.skip=true",
                 "-Dmaven.javadoc.skip=true", "clean", "install"));
         Files.writeString(marker, revision);
