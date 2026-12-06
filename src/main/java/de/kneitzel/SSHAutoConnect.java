@@ -211,6 +211,7 @@ public class SSHAutoConnect extends Application {
     @Override
     public void start(Stage primary) {
         stage = primary;
+        KvmSessionView.setBrowserQuitAction(this::requestQuit);
         Platform.setImplicitExit(false);
         command.setPrefWidth(260);
         command.setPromptText("Select a command");
