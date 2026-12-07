@@ -63,7 +63,7 @@ if [[ $mode == --package ]]; then
   docker exec -e SSHAUTOCONNECT_WEIRDX="$launcher" "$desktop" bash -ec '
     mkdir -p /work/SSHAutoConnect
     cd /work/SSHAutoConnect
-    cp -R /app/{.mvn,pom.xml,LICENSE.md,scripts,src} .
+    cp -R /app/{.mvn,pom.xml,LICENSE.md,THIRD-PARTY-LICENSES.md,scripts,src} .
     java scripts/Build.java -Dmaven.repo.local=/root/.m2/repository clean verify
     bash /proof/fixture/packaged.sh target/app/SSHAutoConnect /work/package-evidence "$SSHAUTOCONNECT_WEIRDX"
   ' || result=$?
@@ -79,7 +79,7 @@ if [[ $mode == --tabs ]]; then
     cp /fixture/known /root/.ssh/known_hosts
     chmod 600 /root/.ssh/known_hosts
     cd /work/SSHAutoConnect
-    cp -r /app/{.mvn,pom.xml,LICENSE.md,scripts,src} .
+    cp -r /app/{.mvn,pom.xml,LICENSE.md,THIRD-PARTY-LICENSES.md,scripts,src} .
     java scripts/Build.java -Dmaven.repo.local=/root/.m2/repository -DskipTests package
     test -x "$SSHAUTOCONNECT_WEIRDX"
     cookie=$(openssl rand -hex 16)

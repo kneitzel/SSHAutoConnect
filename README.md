@@ -230,10 +230,30 @@ X11 libraries. For development runs from a class folder, point the
 
 ## X11 forwarding
 
-Select an SSH profile and open **X11 Terminal** on the Connection tab.
-Each tab owns its SSH login, remote PTY and X11 forwarding. The profile’s
-regular **Connect** and **Disconnect** actions control its separate JSch session.
-The tab reports the selected backend and forwarding policy.
+In an SSH profile, open **X11** and set **X11 forwarding on Connect** to
+**Untrusted (-X)** or **Trusted (-Y)**. Save the profile, reconnect, then
+open **New terminal** on the Connection tab. The remote shell receives
+the forwarded `DISPLAY` if the server accepts the request. Forwarding on
+Connect starts out disabled. Use `-Y` only for applications and accounts
+you trust, since it grants wider X11 access.
+
+With forwarding enabled, **Connect** starts and checks the profile's
+WeirdX process. WeirdX displays its first window when a remote X11 program
+maps it. The profile's normal terminal tabs share that display through a
+dedicated SSH login. Commands, SFTP and port forwards still use the
+profile's regular SSH login. If WeirdX is unavailable, the application
+probes for a usable system X11 server and uses OpenSSH with the selected
+`-X` or `-Y` setting. Each system-display terminal runs its own OpenSSH
+login using OpenSSH's host-key and authentication settings. If neither
+display is available, a normal SSH shell remains available. The status shows
+the selected backend or reason for the fallback. **Disconnect** releases
+the profile's managed display and its terminal sessions.
+
+The separate **X11 Terminal** action on the Connection tab opens a tab
+with its own SSH login, remote PTY and display selection. Its settings are
+independent of **X11 forwarding on Connect**. The default **WeirdX, then
+system display** prefers WeirdX and probes the system display if WeirdX
+cannot start. Previously saved explicit backend choices remain effective.
 
 Choose **Open separate windows on the integrated display (rootless)** on the
 profile's **X11** tab to open each managed application window or dialog in its
@@ -261,7 +281,8 @@ settings in XQuartz when typing characters such as `@` with Option.
 
 | Display backend | Behavior |
 | --- | --- |
-| System display | The existing Unix OpenSSH connection forwards to the profile’s display override, the launch environment’s `DISPLAY`, or the XQuartz launchd socket. OpenSSH owns authentication and cookies. Untrusted forwarding is the default. The profile can explicitly allow trusted forwarding. |
+| WeirdX, then system display | Starts and checks a private WeirdX server before opening the terminal. If the helper is unavailable, uses a verified local X11 display with the same trust setting. |
+| System display | OpenSSH forwards to the resolved local display. OpenSSH owns authentication and cookies. Untrusted forwarding is the default. The profile can explicitly allow trusted forwarding. |
 | Integrated display | A dedicated SSHJ login negotiates X11 forwarding. The first client with a valid setup starts the separately installed WeirdX server. WeirdX presents the tab’s private display as a virtual desktop or as separate windows according to the profile. Closing the last X window leaves the shell and helper available for the next program. Closing the terminal ends the owned login and helper. |
 | Integrated display — untrusted forwarding | The same private server starts with a restricted authorization for all forwarded clients. This profile hides SECURITY administration and protects trusted resources, root image data and global input. Individual applications can require operations outside the restricted policy. |
 | Automatic | An authenticated `xdpyinfo` check selects a usable system display. A missing discovered display can use WeirdX when the profile allows integrated fallback. The selected trust level determines the integrated policy. Display and authorization failures, missing probe tools and timeouts are reported in the tab. |
@@ -284,18 +305,25 @@ its executable. An explicit launcher takes precedence over the standalone JAR.
 Without either, the app also looks for `SSHAutoConnect-WeirdX` or
 `SSHAutoConnect-WeirdX.exe` on `PATH`.
 
-When a private X11 tab opens, it looks for the launcher. If the launcher is
-unavailable, the tab opens a regular SSH shell and reports how to enable X11.
-An authorized X11 client starts one server per tab. Each forwarded connection
-uses standard X11 over its own stream on the tab's local Unix-domain socket.
-The socket and its Xauthority file live in a per-tab directory with access
-restricted to the local user. Closing the tab ends the server and removes
-those files.
+The explicit **Integrated display** modes for the separate **X11 Terminal**
+start the private helper on demand when an authorized X11 client connects.
+A profile using **X11 forwarding on Connect** prepares its helper during
+connection setup. Each forwarded client uses
+standard X11 over its own stream on the local Unix-domain socket. The socket
+and Xauthority file live in a directory restricted to the local user.
+Closing the separate tab or disconnecting the profile releases the
+corresponding helper and removes its files.
 
 The system backend requires OpenSSH and local `xauth`. Use **Local xauth
 executable** to set an absolute override. Automatic mode also needs
 `xdpyinfo` when it probes an existing display. On macOS those tools can
-come from XQuartz. The remote `sshd` needs `X11Forwarding yes` and working
+come from XQuartz. On Windows, use a current Win32 OpenSSH client and a
+local X server that listens on loopback TCP and requires Xauthority.
+Ensure `xdpyinfo.exe` and `xauth.exe` are on `PATH` or set the profile's
+xauth override. The Windows probe checks the profile's local display
+override, then `DISPLAY`, then `127.0.0.1:0`. Untrusted forwarding
+requires the server's X SECURITY extension.
+The remote `sshd` needs `X11Forwarding yes` and working
 `xauth` for either backend. The integrated shell stays available with a
 status message if the server refuses forwarding.
 
@@ -306,8 +334,9 @@ before opening an integrated tab. Clients admitted under the same trust
 policy can share resources inside their private display. Two remote logins
 under the same Unix account can use that account’s shared Xauthority entries,
 including entries from trusted sessions. Use separate remote accounts when
-applications need separate security domains. The helper has no local display
-listener. A helper without usable SECURITY rejects the untrusted connection.
+applications need separate security domains. The helper listens on a local
+Unix-domain socket and opens no TCP port. A helper without usable SECURITY
+rejects the untrusted connection.
 
 The integrated tab and system display selection were exercised with Linux
 Xvfb and OpenSSH. The earlier macOS system test used OpenSSH 10.5p1 and

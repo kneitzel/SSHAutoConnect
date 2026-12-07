@@ -137,6 +137,13 @@ im jeweiligen Paket ist für dessen exakte Versionen maßgeblich.
 These versions describe the audited build. Consult each package's generated
 inventory for its exact versions.
 
+Die Apache-Laufzeitausnahme von JediTermFX betrifft beim Kompilieren
+eingebettete Teile. Die als eigene JARs ausgelieferten JediTermFX-Module
+benötigen weiterhin den Lizenztext und die zutreffenden Zuschreibungen.
+JediTermFX's Apache runtime exception applies to portions embedded during
+compilation. The standalone JediTermFX JARs still require the license text
+and applicable attributions.
+
 ## Laufzeit und native Komponenten / Runtime and native components
 
 | Komponente / Component | Lizenz und Nachweis / License and evidence |
