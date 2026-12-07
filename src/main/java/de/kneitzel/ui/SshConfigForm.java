@@ -40,6 +40,8 @@ public class SshConfigForm extends VBox implements HasViewModel {
     @FXML private PasswordField passphrase;
     /** Display backend selector populated from the supported modes. */
     @FXML private ComboBox<X11Mode> x11Mode;
+    /** Switch for OpenSSH-equivalent X11 forwarding on ordinary terminal connections. */
+    @FXML private ComboBox<X11ForwardingMode> x11Forwarding;
     /** Layout selector for the integrated display. */
     @FXML private ComboBox<X11KeyboardLayout> x11KeyboardLayout;
     /** Area shared by SSH settings and any profile-level settings tabs. */
@@ -83,6 +85,7 @@ public class SshConfigForm extends VBox implements HasViewModel {
     /** Lists the available X11 display backends and virtual keyboard layouts. */
     @FXML private void initialize() {
         x11Mode.getItems().setAll(X11Mode.values());
+        x11Forwarding.getItems().setAll(X11ForwardingMode.values());
         x11KeyboardLayout.getItems().setAll(X11KeyboardLayout.values());
     }
 
@@ -132,6 +135,7 @@ public class SshConfigForm extends VBox implements HasViewModel {
         set("xauthPath", Objects.toString(config.getXauthPath(), ""));
         set("trustedX11", config.isTrustedX11());
         set("x11Mode", config.getX11Mode());
+        set("x11Forwarding", config.getX11Forwarding());
         set("allowPrivateX11", config.isAllowPrivateX11());
         set("rootlessX11", config.isRootlessX11());
         set("x11KeyboardLayout", config.getX11KeyboardLayout());
@@ -183,6 +187,7 @@ public class SshConfigForm extends VBox implements HasViewModel {
         result.setXauthPath(d.getXauthPath().strip());
         result.setTrustedX11(d.isTrustedX11());
         result.setX11Mode(d.getX11Mode());
+        result.setX11Forwarding(d.getX11Forwarding());
         result.setAllowPrivateX11(d.isAllowPrivateX11());
         result.setRootlessX11(d.isRootlessX11());
         result.setX11KeyboardLayout(d.getX11KeyboardLayout());

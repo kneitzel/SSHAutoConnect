@@ -15,6 +15,7 @@
             <DirectBinding control="xtermCommand" property="text" path="xtermCommand" direction="both"/>
             <DirectBinding control="x11Display" property="text" path="x11Display" direction="both"/>
             <DirectBinding control="xauthPath" property="text" path="xauthPath" direction="both"/>
+            <DirectBinding control="x11Forwarding" property="value" path="x11Forwarding" direction="both"/>
             <DirectBinding control="x11Mode" property="value" path="x11Mode" direction="both"/>
             <DirectBinding control="allowPrivateX11" property="selected" path="allowPrivateX11" direction="both"/>
             <DirectBinding control="rootlessX11" property="selected" path="rootlessX11" direction="both"/>
@@ -60,7 +61,10 @@
             </Tab>
             <Tab text="X11">
                 <VBox spacing="6">
-                    <Label text="Display backend"/>
+                    <Label text="X11 forwarding on Connect"/>
+                    <ComboBox fx:id="x11Forwarding" accessibleText="X11 forwarding on Connect"/>
+                    <Label wrapText="true" text="Applies to New terminal after reconnecting. Uses WeirdX when available, otherwise a running system X11 server."/>
+                    <Label text="Display backend for the separate X11 Terminal"/>
                     <ComboBox fx:id="x11Mode"/>
                     <CheckBox fx:id="allowPrivateX11" text="Automatic mode may use the integrated display at the selected trust level"/>
                     <CheckBox fx:id="rootlessX11" text="Open separate windows on the integrated display (rootless)"/>

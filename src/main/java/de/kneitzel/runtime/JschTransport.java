@@ -4,6 +4,8 @@ import com.jcraft.jsch.*;
 
 import de.kneitzel.*;
 import de.kneitzel.model.NamedCommand;
+import de.kneitzel.model.X11ForwardingMode;
+import de.kneitzel.security.Credentials;
 
 import java.io.*;
 import java.net.InetSocketAddress;
@@ -20,6 +22,10 @@ public final class JschTransport implements SshTransport {
     private final Session session;
     /** File operations on the authenticated SSH session. */
     private final SftpFiles files;
+    /** Verified host keys shared with a profile's optional X11 terminal transport. */
+    private final Path knownHosts;
+    /** Optional terminal forwarding state owned by this connection. */
+    private volatile ProfileX11 x11;
     /** Serializes host-key trust checks and updates within this process. */
     private static final Object HOST_LOCK = new Object();
 
@@ -27,9 +33,11 @@ public final class JschTransport implements SshTransport {
      * Wraps an authenticated session for coordinator operations.
      *
      * @param session authenticated JSch session owned by this transport
+     * @param knownHosts path used to verify this transport's server key
      */
-    private JschTransport(Session session) {
+    private JschTransport(Session session, Path knownHosts) {
         this.session = session;
+        this.knownHosts = knownHosts;
         this.files = new SftpFiles(session);
     }
 
@@ -60,7 +68,7 @@ public final class JschTransport implements SshTransport {
             session.setServerAliveCountMax(2);
             try {
                 session.connect(15000);
-                return new JschTransport(session);
+                return new JschTransport(session, knownHosts);
             } catch (Exception e) {
                 session.disconnect();
                 throw e;
@@ -73,8 +81,41 @@ public final class JschTransport implements SshTransport {
         return session.isConnected();
     }
 
+    /** {@inheritDoc} */
+    @Override
+    public void prepareX11(SshConfig settings, Credentials credentials, X11Keyboard keyboard)
+            throws InterruptedException {
+        if (settings.getX11Forwarding() == X11ForwardingMode.DISABLED) return;
+        ProfileX11 forwarding;
+        synchronized (this) {
+            if (!session.isConnected()) throw new InterruptedException("SSH connection is closing");
+            forwarding = new ProfileX11(settings, knownHosts, keyboard);
+            x11 = forwarding;
+        }
+        forwarding.prepare(credentials);
+    }
+
+    /** {@inheritDoc} */
+    @Override public String x11Status() {
+        var forwarding = x11;
+        return forwarding == null ? "" : forwarding.status();
+    }
+
     @Override
     public SshShell openShell(int columns, int rows) throws Exception {
+        var forwarding = x11;
+        return forwarding == null ? openPlainShell(columns, rows)
+                : forwarding.openShell(columns, rows, this::openPlainShell);
+    }
+
+    /**
+     * Opens the ordinary JSch shell channel without attempting forwarding.
+     * @param columns initial terminal width
+     * @param rows initial terminal height
+     * @return independent remote shell
+     * @throws Exception if the SSH server does not open the shell
+     */
+    private SshShell openPlainShell(int columns, int rows) throws Exception {
         ChannelShell channel = (ChannelShell) session.openChannel("shell");
         InputStream output = null;
         try {
@@ -258,8 +299,14 @@ public final class JschTransport implements SshTransport {
     }
 
     @Override
-    public synchronized void close() {
-        session.disconnect();
+    public void close() {
+        ProfileX11 forwarding;
+        synchronized (this) {
+            session.disconnect();
+            forwarding = x11;
+            x11 = null;
+        }
+        if (forwarding != null) forwarding.close();
     }
 
     /** Captures command output up to a byte limit while allowing the channel to drain. */

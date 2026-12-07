@@ -132,6 +132,44 @@ public final class X11Terminal {
         return open(target, columns, rows, environment, mac, sshExecutable(mac, environment), resolved);
     }
 
+    /**
+     * Probes the running system display for use by normal terminal tabs on a connected profile.
+     * @param target captured settings with the desired managed forwarding trust
+     * @return prepared display and OpenSSH context
+     * @throws IOException if a usable system X11 server or client cannot be found
+     * @throws InterruptedException if discovery is cancelled
+     */
+    static SystemDisplay prepareSystem(SshConfig target) throws IOException, InterruptedException {
+        if (File.separatorChar != '/') throw new IOException("System X11 fallback requires Unix OpenSSH.");
+        Map<String, String> environment = new HashMap<>(System.getenv());
+        boolean mac = System.getProperty("os.name").toLowerCase(Locale.ROOT).startsWith("mac");
+        String display = localDisplay(target, environment, mac);
+        if (probe(target, display, mac, environment) != X11DisplayChoice.Availability.READY)
+            throw new IOException("No running system X11 display was found.");
+        return new SystemDisplay(target, Map.copyOf(environment), mac, sshExecutable(mac, environment), display);
+    }
+
+    /**
+     * Holds a verified X server and the local OpenSSH context for this connection attempt.
+     * @param target captured settings with the selected X11 trust policy
+     * @param environment local display and authorization environment
+     * @param mac whether to use the macOS command search paths
+     * @param ssh absolute OpenSSH executable path
+     * @param display verified system display address
+     */
+    record SystemDisplay(SshConfig target, Map<String, String> environment, boolean mac, Path ssh, String display) {
+        /**
+         * Opens a new system-forwarded terminal with the verified display and its authority context.
+         * @param columns initial terminal width
+         * @param rows initial terminal height
+         * @return independent OpenSSH shell
+         * @throws IOException if its PTY or local OpenSSH process cannot start
+         */
+        SshShell open(int columns, int rows) throws IOException {
+            return X11Terminal.open(target, columns, rows, new HashMap<>(environment), mac, ssh, display);
+        }
+    }
+
     /** Resolves the regular OpenSSH client from the same platform sources for both paths. */
     private static Path sshExecutable(boolean mac, Map<String, String> environment) throws IOException {
         Path ssh = findExecutable("ssh", environment);

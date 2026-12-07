@@ -1,5 +1,6 @@
 package de.kneitzel.ui;
 
+import de.kneitzel.model.X11ForwardingMode;
 import de.kneitzel.model.X11Mode;
 import de.kneitzel.model.X11KeyboardLayout;
 
@@ -32,6 +33,8 @@ public class TargetDraft {
     private String x11Display = "";
     /** Optional local xauth executable path. */
     private String xauthPath = "";
+    /** X11 forwarding applied to ordinary terminal tabs on this profile's connection. */
+    private X11ForwardingMode x11Forwarding = X11ForwardingMode.DISABLED;
     /** Whether the profile requests trusted X11 forwarding. */
     private boolean trustedX11;
     /** Backend choice for newly opened X11 terminals. */

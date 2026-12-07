@@ -128,6 +128,38 @@ class RepositoryTest {
     }
 
     /**
+     * Loads old profile data with connection forwarding disabled, then round-trips both trust choices.
+     * @throws IOException if the fixture cannot be read or saved
+     */
+    @Test
+    void connectionX11PolicyIsAdditiveAndIndependentOfTheSeparateTerminal() throws IOException {
+        var settings = config();
+        var target = settings.getProfiles().getFirst().sshTarget();
+        target.setX11Mode(X11Mode.PRIVATE_UNTRUSTED);
+        target.setTrustedX11(true);
+        var gson = new com.google.gson.Gson();
+        var root = gson.toJsonTree(settings).getAsJsonObject();
+        root.getAsJsonArray("profiles").get(0).getAsJsonObject().getAsJsonArray("targets")
+                .get(0).getAsJsonObject().remove("x11Forwarding");
+        var file = temp.resolve("connection-x11.json");
+        Files.writeString(file, gson.toJson(root));
+        var repository = new ConfigurationRepository(file);
+        var loaded = repository.load();
+        var migrated = loaded.getProfiles().getFirst().sshTarget();
+        assertEquals(X11ForwardingMode.DISABLED, migrated.getX11Forwarding());
+        assertEquals(X11Mode.PRIVATE_UNTRUSTED, migrated.getX11Mode());
+        assertTrue(migrated.isTrustedX11());
+        for (var mode : X11ForwardingMode.values()) {
+            migrated.setX11Forwarding(mode);
+            repository.save(loaded);
+            var reloaded = repository.load().getProfiles().getFirst().sshTarget();
+            assertEquals(mode, reloaded.getX11Forwarding());
+            assertEquals(X11Mode.PRIVATE_UNTRUSTED, reloaded.getX11Mode());
+            assertTrue(reloaded.isTrustedX11());
+        }
+    }
+
+    /**
      * Upgrades v3 endpoints and private X11 settings, then saves independent layouts.
      *
      * @throws IOException if the fixture cannot be read or saved

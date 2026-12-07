@@ -478,14 +478,23 @@ public class SSHAutoConnect extends Application {
         if (profile == null || profile.sshTarget() == null || closing) return;
         SshConfig settings = Configurations.copy(profile.sshTarget(), SshConfig.class);
         Credentials cached = credentials.get(settings.getId());
-        var keyboard = new X11Keyboard(config.getKeyboardSource(), settings.getX11KeyboardLayout(),
-                config.resolveKeyboardRules(settings.getKeyboardRuleSetId()));
+        var keyboard = x11Keyboard(settings);
         var opening = new X11Opening(settings, () -> {
             if (cached != null) return cached;
             if (settings.getEncryptedCredentials() == null) return null;
             return protection.decrypt(settings.getId(), settings.getEncryptedCredentials());
         }, stage, keyboard);
         openTerminal(profile, "X11 Terminal", null, opening, "SSH connected");
+    }
+
+    /**
+     * Resolves the local keyboard settings for an X11 display before opening a new connection.
+     * @param target profile settings that select the virtual layout and replacements
+     * @return detached keyboard settings for this display
+     */
+    private X11Keyboard x11Keyboard(SshConfig target) {
+        return new X11Keyboard(config.getKeyboardSource(), target.getX11KeyboardLayout(),
+                config.resolveKeyboardRules(target.getKeyboardRuleSetId()));
     }
 
     /**
@@ -651,6 +660,7 @@ public class SSHAutoConnect extends Application {
      */
     private boolean canOpenSshView(TargetCoordinator target) {
         return target != null && target.connected() && !closing
+                && target.state() != TargetCoordinator.State.CONNECTING
                 && !disconnectingTargets.containsKey(target.targetId());
     }
 
@@ -849,7 +859,8 @@ public class SSHAutoConnect extends Application {
                                                 states.put(target.getId(), snapshot);
                                                 refresh();
                                             }
-                                        }));
+                                        }),
+                        x11Keyboard(target));
         owner.set(c);
         coordinators.put(target.getId(), c);
         obtainCredentials(

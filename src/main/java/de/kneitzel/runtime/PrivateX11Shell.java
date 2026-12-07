@@ -35,8 +35,11 @@ public final class PrivateX11Shell implements SshShell {
     /** Remote shell channel and its allocated PTY. */
     private final SessionChannel shell;
 
-    /** Holds the X11 authorization and eventual helper process. */
+    /** Display owned by this standalone tab, or null when the profile owns it. */
     private final PrivateDisplay display;
+
+    /** Whether closing the tab also closes its dedicated SSH login. */
+    private final boolean ownsTransport;
 
     /** Prevents double cleanup from emulator exit and tab close. */
     private boolean closed;
@@ -44,12 +47,20 @@ public final class PrivateX11Shell implements SshShell {
     /** Latest status, including failures before the FX view attaches. */
     private final Status status;
 
-    /** Transfers ownership of the authenticated transport, shell and display. */
-    private PrivateX11Shell(
-            SSHClient ssh, SessionChannel shell, PrivateDisplay display, Status status) {
+    /**
+     * Records ownership of the SSH shell and any additional resources owned by its tab.
+     * @param ssh authenticated SSH transport used for this terminal
+     * @param shell connected shell channel
+     * @param display display owned by the tab, or null when owned by the profile
+     * @param ownsTransport whether closing the tab should close the SSH transport
+     * @param status diagnostic published to this terminal view
+     */
+    private PrivateX11Shell(SSHClient ssh, SessionChannel shell, PrivateDisplay display, boolean ownsTransport,
+                            Status status) {
         this.ssh = ssh;
         this.shell = shell;
         this.display = display;
+        this.ownsTransport = ownsTransport;
         this.status = status;
     }
 
@@ -68,17 +79,49 @@ public final class PrivateX11Shell implements SshShell {
     static SshShell open(SshConfig target, int columns, int rows, Login login, boolean restricted,
                          X11Keyboard keyboard)
             throws IOException, InterruptedException {
-        var ssh = new SSHClient();
+        var ssh = signIn(target, Path.of(System.getProperty("user.home"), ".ssh", "known_hosts"), login);
         var status = new Status();
-        Path launcher = LocalX11Server.discover();
-        var display = new PrivateDisplay(launcher, status::set, restricted, target.isRootlessX11(), keyboard);
+        PrivateDisplay display = null;
+        boolean attached = false;
+        try {
+            Path launcher = LocalX11Server.discover();
+            String description;
+            if (launcher == null) {
+                description = "WeirdX server unavailable. Install SSHAutoConnect-WeirdX or choose System display. SSH shell available.";
+            } else {
+                display = new PrivateDisplay(launcher, status::set, restricted, target.isRootlessX11(), keyboard);
+                description = "WeirdX · private SSH display · "
+                        + (target.isRootlessX11() ? "separate windows · " : "")
+                        + (restricted ? "untrusted forwarding selected" : "applications in this remote account share trust");
+            }
+            var result = openChannel(ssh, display, columns, rows, description, status, true);
+            attached = true;
+            return result;
+        } finally {
+            if (!attached) {
+                closeSocket(ssh);
+                release(ssh, display);
+            }
+        }
+    }
+
+    /**
+     * Authenticates a dedicated transport using the same host-key file as the profile connection.
+     * @param target captured SSH settings
+     * @param known verified host-key file for the profile's transport
+     * @param login credentials and cancellation of the opening operation
+     * @return authenticated SSHJ transport owned by the caller
+     * @throws IOException if transport setup or authentication fails
+     * @throws InterruptedException if credential resolution is cancelled
+     */
+    static SSHClient signIn(SshConfig target, Path known, Login login) throws IOException, InterruptedException {
+        var ssh = new SSHClient();
         boolean attached = false;
         try {
             login.cancelWith(() -> closeSocket(ssh));
             ssh.setConnectTimeout(5000);
             ssh.setTimeout(8000);
             ssh.getTransport().setTimeoutMs(8000);
-            Path known = Path.of(System.getProperty("user.home"), ".ssh", "known_hosts");
             if (!Files.isRegularFile(known)) throw hostKeyFailure(null);
             ssh.loadKnownHosts(known.toFile());
             try {
@@ -90,44 +133,81 @@ public final class PrivateX11Shell implements SshShell {
             }
             ssh.getSocket().setSoTimeout(0);
             Credentials saved = login.credentials(false);
-            if (saved == null
-                    && (target.getPrivateKeyPath() == null || target.getPrivateKeyPath().isBlank()))
+            if (saved == null && (target.getPrivateKeyPath() == null || target.getPrivateKeyPath().isBlank()))
                 saved = login.credentials(true);
             try {
                 authenticate(ssh, target, saved == null ? Credentials.EMPTY : saved);
             } catch (UserAuthException failure) {
-                authenticate(ssh, target, login.credentials(true));
+                Credentials replacement = login.credentials(true);
+                if (replacement == null) throw failure;
+                authenticate(ssh, target, replacement);
             }
-            var session = (SessionChannel) ssh.startSession();
+            attached = true;
+            return ssh;
+        } finally {
+            if (!attached) closeTransport(ssh);
+        }
+    }
+
+    /**
+     * Opens a shell on the profile-owned X11 transport. The tab owns only its channel.
+     * @param ssh authenticated connection that owns the display
+     * @param display prepared WeirdX display for this profile connection
+     * @param columns initial PTY width
+     * @param rows initial PTY height
+     * @param initialStatus status shown if forwarding is accepted
+     * @return independent shell channel, with a specific diagnostic if forwarding was refused
+     * @throws IOException if the shell channel cannot be started
+     */
+    static SshShell onConnection(SSHClient ssh, PrivateDisplay display, int columns, int rows, String initialStatus)
+            throws IOException {
+        return openChannel(ssh, display, columns, rows, initialStatus, new Status(), false);
+    }
+
+    /**
+     * Allocates one PTY and requests forwarding before starting its shell channel.
+     * @param ssh owning authenticated transport
+     * @param display integrated display, or null to leave forwarding disabled
+     * @param columns initial PTY width
+     * @param rows initial PTY height
+     * @param description initial diagnostic on the terminal tab
+     * @param status listener handoff for this terminal's diagnostics
+     * @param ownsTransport whether the tab owns the display and whole transport
+     * @return terminal connected to the allocated PTY channel
+     * @throws IOException if the terminal channel cannot be started
+     */
+    private static SshShell openChannel(SSHClient ssh, PrivateDisplay display, int columns, int rows,
+            String description, Status status, boolean ownsTransport) throws IOException {
+        var session = (SessionChannel) ssh.startSession();
+        try {
             session.allocatePTY("xterm-256color", columns, rows, 0, 0, Map.of());
-            if (launcher == null) {
-                display.close();
-                status.set("WeirdX server unavailable. Install SSHAutoConnect-WeirdX or choose System display. SSH shell available.");
-            } else {
+            status.set(description);
+            if (display != null) {
                 try {
                     display.negotiate(ssh, session);
-                    status.set("WeirdX · private SSH display · "
-                            + (target.isRootlessX11() ? "separate windows · " : "")
-                            + (restricted ? "untrusted forwarding selected"
-                                    : "applications in this remote account share trust"));
                 } catch (ConnectionException refused) {
-                    if (!ssh.isConnected()
-                            || !session.isOpen()
-                            || Thread.currentThread().isInterrupted()) throw refused;
-                    display.close();
+                    if (!ssh.isConnected() || !session.isOpen() || Thread.currentThread().isInterrupted()) throw refused;
+                    if (ownsTransport) display.close();
                     status.set("WeirdX · server refused X11 forwarding · SSH shell available");
                 }
             }
             session.startShell();
-            var result = new PrivateX11Shell(ssh, session, display, status);
-            attached = true;
-            return result;
-        } finally {
-            if (!attached) {
-                closeSocket(ssh);
-                release(ssh, display);
-            }
+            return new PrivateX11Shell(ssh, session, ownsTransport ? display : null, ownsTransport, status);
+        } catch (IOException | RuntimeException error) {
+            try { session.close(); }
+            catch (IOException cleanup) { error.addSuppressed(cleanup); }
+            throw error;
         }
+    }
+
+    /**
+     * Ends a SSHJ transport and interrupts blocked socket operations.
+     * @param ssh transport whose socket and protocol should close
+     */
+    static void closeTransport(SSHClient ssh) {
+        closeSocket(ssh);
+        try { ssh.close(); }
+        catch (IOException ignored) { /* A disconnected socket also ends the remote session. */ }
     }
 
     /** Builds a diagnostic with the ordinary SSH path for approving a new fingerprint. */
@@ -173,7 +253,7 @@ public final class PrivateX11Shell implements SshShell {
     /** Closes the display and the transport even when one has already failed. */
     private static void release(SSHClient ssh, PrivateDisplay display) {
         try {
-            display.close();
+            if (display != null) display.close();
         } catch (IOException failure) {
             System.getLogger(PrivateX11Shell.class.getName())
                     .log(System.Logger.Level.WARNING, "Private X11 cleanup failed", failure);
@@ -229,8 +309,13 @@ public final class PrivateX11Shell implements SshShell {
     public synchronized void close() {
         if (closed) return;
         closed = true;
-        closeSocket(ssh);
-        release(ssh, display);
+        if (ownsTransport) {
+            closeSocket(ssh);
+            release(ssh, display);
+        } else {
+            try { shell.close(); }
+            catch (IOException ignored) { /* The owning profile may already have disconnected. */ }
+        }
     }
 
     /** Forwards display state across the worker-to-view handoff. */

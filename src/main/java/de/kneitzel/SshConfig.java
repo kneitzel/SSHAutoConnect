@@ -39,6 +39,8 @@ public class SshConfig {
     private String x11Display = "";
     /** Optional absolute path to the local xauth executable. */
     private String xauthPath = "";
+    /** X11 forwarding applied to ordinary terminal tabs on this profile's connection. */
+    private X11ForwardingMode x11Forwarding = X11ForwardingMode.DISABLED;
     /** Whether this profile explicitly requests trusted X11 forwarding. */
     private boolean trustedX11;
     /** Backend choice for newly opened X11 terminals. */

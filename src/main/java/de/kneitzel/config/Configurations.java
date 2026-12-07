@@ -162,6 +162,7 @@ public final class Configurations {
         text(t.getHostname(), "Hostname");
         text(t.getUsername(), "Username");
         port(t.getPort());
+        require(t.getX11Forwarding() != null, "Unknown X11 forwarding policy");
         require(t.getX11Mode() != null, "Unknown X11 display mode");
         require(t.getX11KeyboardLayout() != null, "Unknown integrated X11 keyboard layout");
         require(

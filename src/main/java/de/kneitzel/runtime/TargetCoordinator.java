@@ -52,6 +52,8 @@ public final class TargetCoordinator implements AutoCloseable {
 
     /** Detached settings used for this session's entire lifetime. */
     private final SshConfig settings;
+    /** Keyboard settings captured for the profile's managed X11 display. */
+    private final X11Keyboard keyboard;
     /** Opens the transport used by a connection attempt. */
     private final SshTransport.Factory factory;
     /** Receives state snapshots following coordinator transitions. */
@@ -81,6 +83,8 @@ public final class TargetCoordinator implements AutoCloseable {
     private volatile SshTransport transport;
     /** Most recent lifecycle state. */
     private volatile State state = State.NOT_CONNECTED;
+    /** Last published X11 diagnostic, used to notice a helper failure while SSH remains active. */
+    private volatile String publishedForwarding = "";
     /** Most recent status message for the observer. */
     private volatile String message = "";
 
@@ -93,7 +97,20 @@ public final class TargetCoordinator implements AutoCloseable {
      */
     public TargetCoordinator(
             SshConfig settings, SshTransport.Factory factory, Consumer<Snapshot> observer) {
+        this(settings, factory, observer, X11Keyboard.LEGACY);
+    }
+
+    /**
+     * Creates a coordinator around snapshots of target and keyboard settings.
+     * @param settings target setup captured for this session
+     * @param factory factory opening the SSH session
+     * @param observer consumer of coordinator state snapshots
+     * @param keyboard private display input used until this connection is replaced
+     */
+    public TargetCoordinator(SshConfig settings, SshTransport.Factory factory, Consumer<Snapshot> observer,
+                             X11Keyboard keyboard) {
         this.settings = Configurations.copy(settings, SshConfig.class);
+        this.keyboard = keyboard;
         this.factory = factory;
         this.observer = observer;
     }
@@ -135,7 +152,7 @@ public final class TargetCoordinator implements AutoCloseable {
      */
     public CompletableFuture<SshShell> openShell(int columns, int rows) {
         SshTransport current = transport;
-        if (disconnectRequested.get() || current == null || !current.connected())
+        if (disconnectRequested.get() || state == State.CONNECTING || current == null || !current.connected())
             return CompletableFuture.failedFuture(new IllegalStateException("Connect this target first"));
         return CompletableFuture.supplyAsync(
                 () -> {
@@ -247,15 +264,24 @@ public final class TargetCoordinator implements AutoCloseable {
                 () -> {
                     if (connected()) return;
                     state = State.CONNECTING;
+                    message = "";
                     results.clear();
                     attempted.clear();
                     active.clear();
                     mappingStatus.clear();
                     publish();
-                    transport = factory.open(settings, credentials);
-                    if (cancel.get()) {
-                        transport.close();
-                        throw new IllegalStateException("Connection cancelled");
+                    SshTransport current = factory.open(settings, credentials);
+                    transport = current;
+                    try {
+                        if (cancel.get() || disconnectRequested.get())
+                            throw new InterruptedException("Connection cancelled");
+                        if (settings.getX11Forwarding() != X11ForwardingMode.DISABLED)
+                            current.prepareX11(settings, credentials, keyboard);
+                        if (cancel.get() || disconnectRequested.get())
+                            throw new InterruptedException("Connection cancelled");
+                    } catch (Exception failure) {
+                        current.close();
+                        throw failure;
                     }
                     setup();
                 });
@@ -702,17 +728,26 @@ public final class TargetCoordinator implements AutoCloseable {
         mappingStatus.replaceAll((id, value) -> "Not forwarding");
     }
 
-    /** Publishes a lost connection when the underlying transport has gone away. */
+    /** Publishes loss of the SSH connection or a backend status change while SSH remains available. */
     public void pollConnection() {
-        if (!busy.get() && state != State.NOT_CONNECTED && !connected()) {
+        if (busy.get() || state == State.NOT_CONNECTED) return;
+        SshTransport current = transport;
+        if (current == null || !current.connected()) {
             forceClose();
             message = "SSH connection lost; remote outcome unconfirmed";
+            publish();
+        } else if (!publishedForwarding.equals(current.x11Status())) {
             publish();
         }
     }
 
     /** Delivers the current session snapshot to the observer. */
     private synchronized void publish() {
+        SshTransport current = transport;
+        String forwarding = current != null && current.connected() ? current.x11Status() : "";
+        publishedForwarding = forwarding;
+        String diagnostic = message;
+        if (!forwarding.isBlank()) diagnostic = message.isBlank() ? forwarding : message + "\n" + forwarding;
         observer.accept(
                 new Snapshot(
                         state,
@@ -720,7 +755,7 @@ public final class TargetCoordinator implements AutoCloseable {
                         transferring(),
                         Map.copyOf(mappingStatus),
                         Map.copyOf(results),
-                        message));
+                        diagnostic));
     }
 
     /**
