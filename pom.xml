@@ -348,6 +348,7 @@
                                 <mkdir dir="${jpackage.input}/lib" />
                                 <copy file="${project.build.directory}/${project.build.finalName}.jar" todir="${jpackage.input}" />
                                 <copy file="${project.basedir}/LICENSE.md" todir="${jpackage.input}" />
+                                <copy file="${project.basedir}/THIRD-PARTY-LICENSES.md" todir="${jpackage.input}" />
                                 <copy todir="${jpackage.input}/lib">
                                     <fileset dir="${project.build.directory}/lib" includes="*.jar" />
                                 </copy>

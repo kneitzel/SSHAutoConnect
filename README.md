@@ -419,10 +419,10 @@ still compiles/stages the application. The old `--skip-build` flag remains an al
 On Windows use `-SkipTests` (alias `-SkipBuild`) with the PowerShell wrapper.
 Additional Maven options are forwarded by both wrappers.
 
-The image's `notices/` directory contains the runtime inventory in
-`components.properties` and `runtime-dependencies.txt`, and the OpenJFX
-license and third-party notices. The optional WeirdX image has its own Java
-runtime and license notices and is installed separately.
+The image includes [the bilingual license inventory](THIRD-PARTY-LICENSES.md)
+and the build-specific inventory and notices under `notices/`. The optional
+WeirdX JAR uses the app image's runtime in a separate process. The separately
+available WeirdX app image includes its own runtime.
 
 Run `./prototypes/private-x11/verify-ui.sh --package` to rebuild from sources
 on Linux and drive the installed launcher against an isolated OpenSSH fixture.
@@ -451,4 +451,7 @@ report records the test environments and remaining checks.
 
 ## License
 
-This project is licensed under the [MIT License](LICENSE.md). Earlier versions were published under the Unlicense. The independently distributed WeirdX server uses GPL-2.0-or-later.
+This project is licensed under the [MIT License](LICENSE.md). Earlier versions
+were published under the Unlicense. See the [German and English license
+inventory](THIRD-PARTY-LICENSES.md) for all shipped components, including the
+separate WeirdX server under GPL-2.0-or-later.
