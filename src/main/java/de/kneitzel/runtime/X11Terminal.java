@@ -1,5 +1,6 @@
 package de.kneitzel.runtime;
 
+import com.pty4j.Command;
 import com.pty4j.PtyProcess;
 import com.pty4j.PtyProcessBuilder;
 import com.pty4j.WinSize;
@@ -26,6 +27,8 @@ import java.util.regex.Pattern;
 
 /** Runs one foreground OpenSSH client on a local PTY with X11 forwarding enabled. */
 public final class X11Terminal {
+    /** Windows clients use native executables and TCP display addresses. */
+    private static final boolean WINDOWS = File.separatorChar == '\\';
     /** OpenSSH accepts a host or launchd socket followed by a display and optional screen. */
     private static final Pattern DISPLAY =
             Pattern.compile("[a-zA-Z0-9:/._-]*:[0-9]+(?:\\.[0-9]+)?");
@@ -46,8 +49,7 @@ public final class X11Terminal {
      */
     public static SshShell open(SshConfig target, int columns, int rows)
             throws IOException, InterruptedException {
-        if (File.separatorChar != '/')
-            throw new IOException("X11 Terminal requires Unix OpenSSH and a local X server.");
+        if (WINDOWS) return prepareSystem(target).open(columns, rows);
         Map<String, String> environment = new HashMap<>(System.getenv());
         boolean mac = System.getProperty("os.name").toLowerCase(Locale.ROOT).startsWith("mac");
         Path ssh = sshExecutable(mac, environment);
@@ -121,14 +123,21 @@ public final class X11Terminal {
             throws IOException, InterruptedException {
         Map<String, String> environment = new HashMap<>(System.getenv());
         boolean mac = System.getProperty("os.name").toLowerCase(Locale.ROOT).startsWith("mac");
-        String resolved = target.getX11Mode() == X11Mode.AUTOMATIC && File.separatorChar == '/'
-                ? localDisplay(target, environment, mac) : "";
-        var mode = X11DisplayChoice.select(target, settings -> probe(settings, resolved, mac, environment));
+        String resolved = target.getX11Mode() != X11Mode.AUTOMATIC ? ""
+                : WINDOWS ? WindowsX11.display(target.getX11Display(), environment)
+                : localDisplay(target, environment, mac);
+        Path windowsXauth = WINDOWS && target.getX11Mode() == X11Mode.AUTOMATIC
+                ? probeWindows(target, resolved, environment) : null;
+        var mode = X11DisplayChoice.select(target, settings -> {
+            if (!WINDOWS) return probe(settings, resolved, mac, environment);
+            return windowsXauth == null ? X11DisplayChoice.Availability.ABSENT : X11DisplayChoice.Availability.READY;
+        });
         if (Thread.currentThread().isInterrupted()) throw new InterruptedException("X11 opening cancelled");
         if (mode == X11Mode.PRIVATE || mode == X11Mode.PRIVATE_UNTRUSTED)
             return PrivateX11Shell.open(target, columns, rows, login, mode == X11Mode.PRIVATE_UNTRUSTED, keyboard);
         if (target.getX11Mode() != X11Mode.AUTOMATIC)
             return open(target, columns, rows);
+        if (WINDOWS) return windowsDisplay(target, environment, resolved, windowsXauth).open(columns, rows);
         return open(target, columns, rows, environment, mac, sshExecutable(mac, environment), resolved);
     }
 
@@ -140,13 +149,50 @@ public final class X11Terminal {
      * @throws InterruptedException if discovery is cancelled
      */
     static SystemDisplay prepareSystem(SshConfig target) throws IOException, InterruptedException {
-        if (File.separatorChar != '/') throw new IOException("System X11 fallback requires Unix OpenSSH.");
         Map<String, String> environment = new HashMap<>(System.getenv());
+        if (WINDOWS) {
+            String display = WindowsX11.display(target.getX11Display(), environment);
+            return prepareWindows(target, environment, display);
+        }
         boolean mac = System.getProperty("os.name").toLowerCase(Locale.ROOT).startsWith("mac");
         String display = localDisplay(target, environment, mac);
         if (probe(target, display, mac, environment) != X11DisplayChoice.Availability.READY)
             throw new IOException("No running system X11 display was found.");
-        return new SystemDisplay(target, Map.copyOf(environment), mac, sshExecutable(mac, environment), display);
+        return new SystemDisplay(target, Map.copyOf(environment), mac, sshExecutable(mac, environment), display, null);
+    }
+
+    /**
+     * Captures the same executable and authorization context that passed the Windows probe.
+     * @param target captured settings with the desired trust policy
+     * @param environment local process environment
+     * @param display normalized loopback TCP display
+     * @return prepared Windows terminal backend
+     * @throws IOException if a prerequisite is missing or fails the probe
+     * @throws InterruptedException if discovery is cancelled
+     */
+    private static SystemDisplay prepareWindows(SshConfig target, Map<String, String> environment, String display)
+            throws IOException, InterruptedException {
+        Path xauth = probeWindows(target, display, environment);
+        if (xauth == null) throw new IOException("No running system X11 display was found.");
+        return windowsDisplay(target, environment, display, xauth);
+    }
+
+    /**
+     * Keeps the verified display and executable with the captured OpenSSH environment.
+     * @param target captured profile settings
+     * @param environment local process environment
+     * @param display verified loopback TCP display
+     * @param xauth verified Windows xauth executable
+     * @return prepared Windows terminal backend
+     * @throws IOException if Windows OpenSSH cannot be found
+     */
+    private static SystemDisplay windowsDisplay(SshConfig target, Map<String, String> environment,
+                                                String display, Path xauth) throws IOException {
+        WindowsX11.configureDisplay(environment, display);
+        WindowsX11.putEnvironment(environment, "TERM", "xterm-256color");
+        if (!target.isTrustedX11()) WindowsX11.configureUntrustedTemp(environment);
+        return new SystemDisplay(target, Map.copyOf(environment), false,
+                WindowsX11.ssh(environment), display, xauth);
     }
 
     /**
@@ -156,8 +202,10 @@ public final class X11Terminal {
      * @param mac whether to use the macOS command search paths
      * @param ssh absolute OpenSSH executable path
      * @param display verified system display address
+     * @param windowsXauth verified Windows xauth executable, or null on Unix
      */
-    record SystemDisplay(SshConfig target, Map<String, String> environment, boolean mac, Path ssh, String display) {
+    record SystemDisplay(SshConfig target, Map<String, String> environment, boolean mac, Path ssh, String display,
+                         Path windowsXauth) {
         /**
          * Opens a new system-forwarded terminal with the verified display and its authority context.
          * @param columns initial terminal width
@@ -166,6 +214,8 @@ public final class X11Terminal {
          * @throws IOException if its PTY or local OpenSSH process cannot start
          */
         SshShell open(int columns, int rows) throws IOException {
+            if (windowsXauth != null)
+                return start(target, ssh, windowsXauth, environment, columns, rows, null);
             return X11Terminal.open(target, columns, rows, new HashMap<>(environment), mac, ssh, display);
         }
     }
@@ -178,15 +228,11 @@ public final class X11Terminal {
         return ssh;
     }
 
-    /** Uses a real Xlib client with the same DISPLAY, screen and authority environment as OpenSSH. */
+    /** Uses a Unix Xlib client with the same DISPLAY, screen and authority environment as OpenSSH. */
     static X11DisplayChoice.Availability probe(SshConfig target, String display, boolean mac,
                                                 Map<String, String> environment)
             throws IOException, InterruptedException {
         boolean explicit = target.getX11Display() != null && !target.getX11Display().isBlank();
-        if (File.separatorChar != '/') {
-            if (explicit) throw new IOException("System X11 display support requires Unix OpenSSH.");
-            return X11DisplayChoice.Availability.ABSENT;
-        }
         if (display.isBlank()) return X11DisplayChoice.Availability.ABSENT;
         if (!DISPLAY.matcher(display).matches()) throw new IOException("Invalid local X11 DISPLAY.");
         boolean localSocket = display.startsWith(":") || display.startsWith("unix:") || display.startsWith("/");
@@ -212,6 +258,30 @@ public final class X11Terminal {
         } finally {
             if (check.isAlive()) check.destroyForcibly();
         }
+    }
+
+    /**
+     * Checks Windows display availability and retains the exact xauth executable used.
+     * @param target captured profile settings
+     * @param display normalized loopback TCP display
+     * @param environment local process environment
+     * @return verified executable, or null when the implicit local endpoint is absent
+     * @throws IOException if an explicitly chosen endpoint or authorization check fails
+     * @throws InterruptedException if the authorization check is interrupted
+     */
+    private static Path probeWindows(SshConfig target, String display, Map<String, String> environment)
+            throws IOException, InterruptedException {
+        if (!WindowsX11.listening(display)) {
+            if (target.getX11Display() != null && !target.getX11Display().isBlank())
+                throw new IOException("The configured Windows X11 display is unavailable.");
+            return null;
+        }
+        Path xauth = xauthExecutable(target.getXauthPath(), false, environment);
+        WindowsX11.xauthOption(xauth.toString());
+        Path client = WindowsX11.findExecutable("xdpyinfo.exe", environment);
+        if (client == null) throw new IOException("Windows X11 fallback requires xdpyinfo.exe on PATH.");
+        WindowsX11.verifyAuthorization(xauth, client, display, environment, target.isTrustedX11());
+        return xauth;
     }
 
     /** Proves the configured Unix endpoint is absent, including Linux abstract sockets. */
@@ -252,12 +322,17 @@ public final class X11Terminal {
             int rows,
             Path alias)
             throws IOException {
+        var argv = WINDOWS ? arguments(target, ssh, WindowsX11.xauthOption(xauth.toString()))
+                : arguments(target, ssh, xauth);
+        var command = WINDOWS ? new Command.RawCommandString(WindowsX11.commandLine(argv))
+                : new Command.CommandList(argv);
         var process =
-                new PtyProcessBuilder(arguments(target, ssh, xauth).toArray(String[]::new))
+                new PtyProcessBuilder(command)
                         .setEnvironment(environment)
                         .setInitialColumns(columns)
                         .setInitialRows(rows)
                         .setRedirectErrorStream(true)
+                        .setUseWinConPty(WINDOWS)
                         .start();
         return new LocalShell(process, alias, target.isTrustedX11());
     }
@@ -271,6 +346,17 @@ public final class X11Terminal {
      * @return individual arguments in execution order
      */
     static List<String> arguments(SshConfig target, Path ssh, Path xauth) {
+        return arguments(target, ssh, "XAuthLocation=" + xauth);
+    }
+
+    /**
+     * Builds the shared OpenSSH option list with the platform's xauth configuration token.
+     * @param target captured SSH and X11 settings
+     * @param ssh path to OpenSSH
+     * @param xauthOption platform-specific OpenSSH xauth configuration token
+     * @return arguments in execution order
+     */
+    private static List<String> arguments(SshConfig target, Path ssh, String xauthOption) {
         List<String> arguments =
                 new ArrayList<>(
                         List.of(
@@ -280,7 +366,7 @@ public final class X11Terminal {
                                 "-o",
                                 "ForwardX11Trusted=" + (target.isTrustedX11() ? "yes" : "no"),
                                 "-o",
-                                "XAuthLocation=" + xauth,
+                                xauthOption,
                                 "-S",
                                 "none",
                                 "-o",
@@ -375,7 +461,8 @@ public final class X11Terminal {
         }
         Path quartz = Path.of("/opt/X11/bin/xauth");
         if (mac && executable(quartz)) return quartz;
-        Path xauth = findExecutable("xauth", environment);
+        Path xauth = WINDOWS ? WindowsX11.findExecutable("xauth.exe", environment)
+                : findExecutable("xauth", environment);
         if (xauth == null)
             throw new IOException(
                     "Local xauth not found. Install it or set its executable path in the profile.");

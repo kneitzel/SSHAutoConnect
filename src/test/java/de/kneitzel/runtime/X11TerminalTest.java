@@ -85,11 +85,6 @@ class X11TerminalTest {
                                                     temp.resolve("missing-xsocket:0").toString()))
                             .getMessage()
                             .contains("display socket is unavailable"));
-        } else {
-            assertTrue(
-                    assertThrows(IOException.class, () -> X11Terminal.open(new SshConfig(), 80, 24))
-                            .getMessage()
-                            .contains("requires Unix OpenSSH"));
         }
         assertTrue(
                 assertThrows(
