@@ -56,6 +56,8 @@ class LocalX11ServerTest {
         String previous = System.setProperty(property, "");
         try {
             assertEquals(serverJar, LocalX11Server.discover(applicationJar));
+            System.setProperty(property, serverJar.toString());
+            assertEquals(serverJar, LocalX11Server.discover());
             byte[] cookie = new byte[16];
             var keyboard = new X11Keyboard(KeyboardSource.GERMAN_APPLE, X11KeyboardLayout.GERMAN, List.of());
             Process process;

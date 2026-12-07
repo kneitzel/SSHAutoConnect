@@ -301,7 +301,8 @@ Keep the whole image together. [SSHAutoConnect-WeirdX 2.0.0](https://github.com/
 On macOS, install `SSHAutoConnect-WeirdX.app` in Applications. On any supported platform,
 set the `SSHAUTOCONNECT_WEIRDX` environment variable or the
 `sshautoconnect.weirdx.launcher` Java system property to the absolute path of
-its executable. An explicit launcher takes precedence over the standalone JAR.
+its executable or standalone JAR. An explicit path takes precedence over the
+JAR in the app image.
 Without either, the app also looks for `SSHAutoConnect-WeirdX` or
 `SSHAutoConnect-WeirdX.exe` on `PATH`.
 

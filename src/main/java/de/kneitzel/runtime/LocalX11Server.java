@@ -83,7 +83,7 @@ final class LocalX11Server implements AutoCloseable {
     }
 
     /**
-     * Discovers an explicit executable, the app-image JAR, or a separately installed launcher.
+     * Discovers an explicit standalone helper, the app-image JAR, or a separately installed launcher.
      * @return the selected launcher or JAR, or null when unavailable
      */
     static Path discover() {
@@ -99,11 +99,13 @@ final class LocalX11Server implements AutoCloseable {
         String configured = System.getProperty("sshautoconnect.weirdx.launcher", System.getenv("SSHAUTOCONNECT_WEIRDX"));
         if (configured != null && !configured.isBlank()) {
             Path path = absolutePath(configured);
-            return path != null && executable(path) ? path : null;
+            if (path == null) return null;
+            boolean available = standaloneJar(path) ? readableJar(path) : executable(path);
+            return available ? path : null;
         }
         if (applicationJar != null) {
             Path server = applicationJar.getParent().resolve("lib").resolve(SERVER_JAR);
-            if (Files.isRegularFile(server) && Files.isReadable(server)) return server;
+            if (readableJar(server)) return server;
         }
         String os = System.getProperty("os.name").toLowerCase(Locale.ROOT);
         if (os.startsWith("mac")) {
@@ -139,6 +141,24 @@ final class LocalX11Server implements AutoCloseable {
     /** Checks whether a path names an installed launcher. */
     private static boolean executable(Path path) {
         return Files.isRegularFile(path) && Files.isExecutable(path);
+    }
+
+    /**
+     * Tests whether the path names the standalone WeirdX server JAR.
+     * @param path configured or discovered file
+     * @return whether the filename identifies the standalone server JAR
+     */
+    private static boolean standaloneJar(Path path) {
+        return path.getFileName() != null && path.getFileName().toString().equals(SERVER_JAR);
+    }
+
+    /**
+     * Checks that Java can read a standalone server JAR without requiring its execute bit.
+     * @param path potential standalone server JAR
+     * @return whether the file is a readable JAR candidate
+     */
+    private static boolean readableJar(Path path) {
+        return Files.isRegularFile(path) && Files.isReadable(path);
     }
 
     /**
@@ -187,7 +207,7 @@ final class LocalX11Server implements AutoCloseable {
      * @throws IOException if the app image lacks its Java launcher or JavaFX modules
      */
     private static ArrayList<String> command(Path launcher) throws IOException {
-        if (!launcher.getFileName().toString().equals(SERVER_JAR))
+        if (!standaloneJar(launcher))
             return new ArrayList<>(List.of(launcher.toString()));
 
         String os = System.getProperty("os.name").toLowerCase(Locale.ROOT);
