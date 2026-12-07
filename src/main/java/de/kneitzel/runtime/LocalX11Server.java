@@ -1,9 +1,14 @@
 package de.kneitzel.runtime;
 
+import de.kneitzel.Launcher;
+import javafx.application.Platform;
+import javafx.beans.Observable;
+
 import java.io.DataOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.net.UnixDomainSocketAddress;
+import java.net.URISyntaxException;
 import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystems;
@@ -28,6 +33,9 @@ import java.util.regex.Pattern;
 final class LocalX11Server implements AutoCloseable {
     /** Name of the optional external launcher. */
     private static final String NAME = "SSHAutoConnect-WeirdX";
+
+    /** Filename of the optional standalone server JAR in the app image. */
+    private static final String SERVER_JAR = "sshautoconnect-weirdx-standalone.jar";
 
     /** Local server authentication method. */
     static final String AUTHENTICATION = "MIT-MAGIC-COOKIE-1";
@@ -74,12 +82,28 @@ final class LocalX11Server implements AutoCloseable {
         this.awaitKeyboard = awaitKeyboard;
     }
 
-    /** Discovers an explicitly configured or separately installed launcher. */
+    /**
+     * Discovers an explicit executable, the app-image JAR, or a separately installed launcher.
+     * @return the selected launcher or JAR, or null when unavailable
+     */
     static Path discover() {
+        return discover(classJar(Launcher.class));
+    }
+
+    /**
+     * Looks up WeirdX relative to a packaged application JAR.
+     * @param applicationJar the application JAR, or null outside an app image
+     * @return the selected launcher or JAR, or null when unavailable
+     */
+    static Path discover(Path applicationJar) {
         String configured = System.getProperty("sshautoconnect.weirdx.launcher", System.getenv("SSHAUTOCONNECT_WEIRDX"));
         if (configured != null && !configured.isBlank()) {
             Path path = absolutePath(configured);
             return path != null && executable(path) ? path : null;
+        }
+        if (applicationJar != null) {
+            Path server = applicationJar.getParent().resolve("lib").resolve(SERVER_JAR);
+            if (Files.isRegularFile(server) && Files.isReadable(server)) return server;
         }
         String os = System.getProperty("os.name").toLowerCase(Locale.ROOT);
         if (os.startsWith("mac")) {
@@ -119,7 +143,7 @@ final class LocalX11Server implements AutoCloseable {
 
     /**
      * Launches the server with a private socket and independent local authorization.
-     * @param launcher path to the standalone WeirdX executable
+     * @param launcher path to the standalone WeirdX executable or JAR
      * @param cookie private X11 authorization secret
      * @param restricted whether forwarded clients use restricted authorization
      * @param rootless whether to open one native stage per managed window
@@ -134,7 +158,8 @@ final class LocalX11Server implements AutoCloseable {
             Path authority = directory.resolve("auth");
             Path socket = directory.resolve("X");
             writeAuthority(authority, cookie);
-            var command = new ArrayList<>(List.of(launcher.toString(), "--socket", socket.toString(),
+            var command = command(launcher);
+            command.addAll(List.of("--socket", socket.toString(),
                     "--authority", authority.toString(), "--exit-on-stdin-eof"));
             if (restricted) command.add("--untrusted");
             if (rootless) command.add("--rootless");
@@ -152,6 +177,45 @@ final class LocalX11Server implements AutoCloseable {
             try { deleteDirectory(directory); }
             catch (IOException cleanup) { failure.addSuppressed(cleanup); }
             throw failure;
+        }
+    }
+
+    /**
+     * Builds a child command with only WeirdX and the two JavaFX modules it needs.
+     * @param launcher selected standalone server JAR or executable
+     * @return mutable command for appending the existing X11 options
+     * @throws IOException if the app image lacks its Java launcher or JavaFX modules
+     */
+    private static ArrayList<String> command(Path launcher) throws IOException {
+        if (!launcher.getFileName().toString().equals(SERVER_JAR))
+            return new ArrayList<>(List.of(launcher.toString()));
+
+        String os = System.getProperty("os.name").toLowerCase(Locale.ROOT);
+        Path java = Path.of(System.getProperty("java.home"), "bin", os.startsWith("win") ? "java.exe" : "java");
+        if (!executable(java)) throw new IOException("Java launcher missing from the SSHAutoConnect runtime");
+        Path base = classJar(Observable.class);
+        Path graphics = classJar(Platform.class);
+        if (base == null || graphics == null) throw new IOException("JavaFX modules missing from the app image");
+        return new ArrayList<>(List.of(java.toString(), "-Xmx64m",
+                "-Djava.awt.headless=" + !os.startsWith("mac"),
+                "--module-path", base + File.pathSeparator + graphics,
+                "--add-modules", "javafx.graphics", "--enable-native-access=javafx.graphics",
+                "-jar", launcher.toString()));
+    }
+
+    /**
+     * Identifies the JAR that supplied an application or JavaFX class.
+     * @param type class whose code source locates a packaged dependency
+     * @return absolute path to the JAR, or null if the class is loaded from elsewhere
+     */
+    private static Path classJar(Class<?> type) {
+        var source = type.getProtectionDomain().getCodeSource();
+        if (source == null || !"file".equals(source.getLocation().getProtocol())) return null;
+        try {
+            Path jar = Path.of(source.getLocation().toURI());
+            return Files.isRegularFile(jar) ? jar : null;
+        } catch (URISyntaxException ignored) {
+            return null;
         }
     }
 

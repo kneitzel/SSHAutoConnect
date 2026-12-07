@@ -268,12 +268,20 @@ settings in XQuartz when typing characters such as `@` with Option.
 
 ### Optional private display server
 
+To use the standalone WeirdX JAR, copy `sshautoconnect-weirdx-standalone.jar`
+to `app/lib/` in the Windows app image. On macOS, the equivalent is
+`SSHAutoConnect.app/Contents/app/lib/`. On Linux, use `lib/app/lib/` in the
+app image. Add it before signing macOS bundles. SSHAutoConnect runs the JAR
+as a separate process with its bundled Java and JavaFX base and graphics.
+Distribute the matching WeirdX source archive alongside the JAR.
+
 Download the archive for your platform and unpack it as a separate application.
 Keep the whole image together. [SSHAutoConnect-WeirdX 2.0.0](https://github.com/kneitzel/WeirdX/releases/tag/v2.0.0)
 On macOS, install `SSHAutoConnect-WeirdX.app` in Applications. On any supported platform,
 set the `SSHAUTOCONNECT_WEIRDX` environment variable or the
 `sshautoconnect.weirdx.launcher` Java system property to the absolute path of
-its executable. The app also looks for `SSHAutoConnect-WeirdX` or
+its executable. An explicit launcher takes precedence over the standalone JAR.
+Without either, the app also looks for `SSHAutoConnect-WeirdX` or
 `SSHAutoConnect-WeirdX.exe` on `PATH`.
 
 When a private X11 tab opens, it looks for the launcher. If the launcher is
