@@ -263,6 +263,7 @@ public final class TargetCoordinator implements AutoCloseable {
         return operation(
                 () -> {
                     if (connected()) return;
+                    forceClose();
                     state = State.CONNECTING;
                     message = "";
                     results.clear();
@@ -279,8 +280,9 @@ public final class TargetCoordinator implements AutoCloseable {
                             current.prepareX11(settings, credentials, keyboard);
                         if (cancel.get() || disconnectRequested.get())
                             throw new InterruptedException("Connection cancelled");
+                        if (!current.connected()) throw new IOException("SSH connection lost during startup");
                     } catch (Exception failure) {
-                        current.close();
+                        forceClose();
                         throw failure;
                     }
                     setup();
@@ -688,7 +690,7 @@ public final class TargetCoordinator implements AutoCloseable {
     /** Recomputes connection readiness from transport and setup outcomes. */
     private void updateState() {
         if (!connected()) {
-            state = State.NOT_CONNECTED;
+            forceClose();
             return;
         }
         boolean complete =
@@ -722,20 +724,37 @@ public final class TargetCoordinator implements AutoCloseable {
 
     /** Safe when force-closing after an overall deadline while a worker unwinds. */
     private void forceClose() {
-        SshTransport t = transport;
+        SshTransport t;
+        synchronized (this) {
+            t = transport;
+            transport = null;
+        }
         if (t != null) t.close();
         state = State.NOT_CONNECTED;
         mappingStatus.replaceAll((id, value) -> "Not forwarding");
     }
 
-    /** Publishes loss of the SSH connection or a backend status change while SSH remains available. */
+    /** Schedules cleanup after transport loss or publishes a backend status change. */
     public void pollConnection() {
         if (busy.get() || state == State.NOT_CONNECTED) return;
         SshTransport current = transport;
         if (current == null || !current.connected()) {
-            forceClose();
-            message = "SSH connection lost; remote outcome unconfirmed";
-            publish();
+            if (!busy.compareAndSet(false, true)) return;
+            try {
+                executor.execute(() -> {
+                    try {
+                        if (transport == current && !disconnectRequested.get()) {
+                            message = "SSH connection lost; remote outcome unconfirmed";
+                            forceClose();
+                        }
+                    } finally {
+                        busy.set(false);
+                        publish();
+                    }
+                });
+            } catch (RejectedExecutionException e) {
+                busy.set(false);
+            }
         } else if (!publishedForwarding.equals(current.x11Status())) {
             publish();
         }

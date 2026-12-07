@@ -66,7 +66,7 @@
                     <Label wrapText="true" text="Applies to New terminal after reconnecting. Uses WeirdX when available, otherwise a running system X11 server."/>
                     <Label text="Display backend for the separate X11 Terminal"/>
                     <ComboBox fx:id="x11Mode"/>
-                    <CheckBox fx:id="allowPrivateX11" text="Automatic mode may use the integrated display at the selected trust level"/>
+                    <CheckBox fx:id="allowPrivateX11" text="Allow WeirdX fallback when preferring the system display"/>
                     <CheckBox fx:id="rootlessX11" text="Open separate windows on the integrated display (rootless)"/>
                     <Label text="Integrated display keyboard layout"/>
                     <ComboBox fx:id="x11KeyboardLayout" accessibleText="Integrated display keyboard layout"/>
@@ -75,7 +75,7 @@
                     <TextField fx:id="x11Display" promptText="Use the local display"/>
                     <Label text="Local xauth executable"/>
                     <TextField fx:id="xauthPath" promptText="Use the local xauth"/>
-                    <CheckBox fx:id="trustedX11" text="Use trusted X11 forwarding in System and Automatic modes"/>
+                    <CheckBox fx:id="trustedX11" text="Use trusted forwarding for System and automatic backend choices"/>
                 </VBox>
             </Tab>
             <Tab text="Forwardings">

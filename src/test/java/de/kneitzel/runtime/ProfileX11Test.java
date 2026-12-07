@@ -98,6 +98,27 @@ class ProfileX11Test {
         }
     }
 
+    /** Checks local WeirdX availability before requesting credentials for a preferred standalone tab. */
+    @Test
+    void preferredStandaloneChecksForHelperBeforeOpeningSsh() {
+        String property = "sshautoconnect.weirdx.launcher";
+        String previous = System.getProperty(property);
+        System.setProperty(property, temp.resolve("missing-weirdx").toAbsolutePath().toString());
+        try {
+            var login = new PrivateX11Shell.Login() {
+                /** {@inheritDoc} */
+                @Override public Credentials credentials(boolean prompt) { return fail("must not request credentials"); }
+                /** {@inheritDoc} */
+                @Override public void cancelWith(Runnable action) { fail("must not start an SSH transport"); }
+            };
+            assertThrows(PrivateX11Shell.Unavailable.class,
+                    () -> PrivateX11Shell.openPreferred(target(), 80, 24, login, true, X11Keyboard.LEGACY));
+        } finally {
+            if (previous == null) System.clearProperty(property);
+            else System.setProperty(property, previous);
+        }
+    }
+
     /**
      * A missing helper and unavailable system display leave ordinary shells available.
      * @throws Exception if a fixture operation fails
@@ -174,6 +195,9 @@ class ProfileX11Test {
     private static final class ProbeShell implements SshShell {
         /** Close operations received by the underlying shell. */
         private final AtomicInteger closes = new AtomicInteger();
+
+        /** Creates an unused shell for one forwarding connection. */
+        private ProbeShell() {}
 
         /** {@inheritDoc} */
         @Override public InputStream output() { return InputStream.nullInputStream(); }

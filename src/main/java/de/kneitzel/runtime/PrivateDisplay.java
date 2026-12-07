@@ -88,6 +88,15 @@ final class PrivateDisplay implements AutoCloseable {
     }
 
     /**
+     * Checks that an eagerly started helper remained available through SSH authentication.
+     * @return whether the private display listener can serve new terminal channels
+     */
+    boolean active() {
+        var current = server;
+        return ready && !unavailable && !closed && current != null && current.process().isAlive();
+    }
+
+    /**
      * Starts the helper at profile connection time and checks that it accepts a socket connection.
      * @throws IOException if the optional helper cannot launch or become ready
      */

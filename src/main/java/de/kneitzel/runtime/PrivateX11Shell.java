@@ -79,29 +79,83 @@ public final class PrivateX11Shell implements SshShell {
     static SshShell open(SshConfig target, int columns, int rows, Login login, boolean restricted,
                          X11Keyboard keyboard)
             throws IOException, InterruptedException {
-        var ssh = signIn(target, Path.of(System.getProperty("user.home"), ".ssh", "known_hosts"), login);
+        return openDedicated(target, columns, rows, login, restricted, keyboard, false);
+    }
+
+    /**
+     * Opens a standalone tab after proving WeirdX readiness without contacting the SSH host.
+     * @param target captured settings of the SSH profile
+     * @param columns initial terminal width
+     * @param rows initial terminal height
+     * @param login supplies credentials and cancellation
+     * @param restricted whether to use the restricted display policy
+     * @param keyboard private display input settings
+     * @return terminal using the preferred WeirdX backend
+     * @throws Unavailable if the local helper is missing or fails before attaching the shell
+     * @throws IOException if the terminal cannot be opened
+     * @throws InterruptedException if opening is cancelled
+     */
+    static SshShell openPreferred(SshConfig target, int columns, int rows, Login login, boolean restricted,
+                                  X11Keyboard keyboard) throws IOException, InterruptedException {
+        return openDedicated(target, columns, rows, login, restricted, keyboard, true);
+    }
+
+    /**
+     * Opens a tab that owns both its authentication and its integrated display.
+     * @param target captured SSH profile
+     * @param columns initial terminal width
+     * @param rows initial terminal height
+     * @param login supplies credentials and cancellation
+     * @param restricted whether to use restricted display authorization
+     * @param keyboard private display input settings
+     * @param probeHelper whether to start WeirdX eagerly or allow the ordinary dedicated shell
+     * @return terminal owned by the independent X11 tab
+     * @throws IOException if helper, authentication or shell startup fails
+     * @throws InterruptedException if opening is cancelled
+     */
+    private static SshShell openDedicated(SshConfig target, int columns, int rows, Login login, boolean restricted,
+            X11Keyboard keyboard, boolean probeHelper) throws IOException, InterruptedException {
+        Path launcher = LocalX11Server.discover();
+        if (probeHelper && launcher == null) throw new Unavailable(null);
         var status = new Status();
-        PrivateDisplay display = null;
+        PrivateDisplay display = launcher == null ? null
+                : new PrivateDisplay(launcher, status::set, restricted, target.isRootlessX11(), keyboard);
+        SSHClient ssh = null;
         boolean attached = false;
         try {
-            Path launcher = LocalX11Server.discover();
-            String description;
-            if (launcher == null) {
-                description = "WeirdX server unavailable. Install SSHAutoConnect-WeirdX or choose System display. SSH shell available.";
-            } else {
-                display = new PrivateDisplay(launcher, status::set, restricted, target.isRootlessX11(), keyboard);
-                description = "WeirdX · private SSH display · "
-                        + (target.isRootlessX11() ? "separate windows · " : "")
-                        + (restricted ? "untrusted forwarding selected" : "applications in this remote account share trust");
+            if (probeHelper) {
+                try { display.prepare(); }
+                catch (IOException | RuntimeException error) {
+                    if (Thread.currentThread().isInterrupted()) throw new InterruptedException("X11 opening cancelled");
+                    throw new Unavailable(error);
+                }
             }
+            ssh = signIn(target, Path.of(System.getProperty("user.home"), ".ssh", "known_hosts"), login);
+            if (probeHelper && !display.active())
+                throw new Unavailable(new IOException("WeirdX stopped during SSH authentication."));
+            String description = display == null
+                    ? "WeirdX server unavailable. Install SSHAutoConnect-WeirdX or choose System display. SSH shell available."
+                    : "WeirdX · private SSH display · " + (target.isRootlessX11() ? "separate windows · " : "")
+                            + (restricted ? "untrusted forwarding selected" : "applications in this remote account share trust");
             var result = openChannel(ssh, display, columns, rows, description, status, true);
             attached = true;
             return result;
         } finally {
             if (!attached) {
-                closeSocket(ssh);
+                if (ssh != null) closeSocket(ssh);
                 release(ssh, display);
             }
+        }
+    }
+
+    /** A local helper readiness failure that permits selecting the system display instead. */
+    static final class Unavailable extends IOException {
+        /**
+         * Records why WeirdX could not be selected locally.
+         * @param error local startup failure, or null when the helper was not found
+         */
+        Unavailable(Throwable error) {
+            super("WeirdX is unavailable", error);
         }
     }
 
@@ -258,10 +312,9 @@ public final class PrivateX11Shell implements SshShell {
             System.getLogger(PrivateX11Shell.class.getName())
                     .log(System.Logger.Level.WARNING, "Private X11 cleanup failed", failure);
         } finally {
-            try {
-                ssh.close();
-            } catch (IOException ignored) {
-                // Transport loss also ends the remote shell.
+            if (ssh != null) {
+                try { ssh.close(); }
+                catch (IOException ignored) { /* Transport loss also ends the remote shell. */ }
             }
         }
     }

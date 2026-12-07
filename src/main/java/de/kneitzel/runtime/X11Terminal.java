@@ -121,6 +121,17 @@ public final class X11Terminal {
     public static SshShell openSelected(SshConfig target, int columns, int rows,
                                         PrivateX11Shell.Login login, X11Keyboard keyboard)
             throws IOException, InterruptedException {
+        if (target.getX11Mode() == X11Mode.WEIRDX_FIRST) {
+            try {
+                return PrivateX11Shell.openPreferred(target, columns, rows, login, !target.isTrustedX11(), keyboard);
+            } catch (PrivateX11Shell.Unavailable unavailable) {
+                try { return prepareSystem(target).open(columns, rows); }
+                catch (IOException systemFailure) {
+                    systemFailure.addSuppressed(unavailable);
+                    throw systemFailure;
+                }
+            }
+        }
         Map<String, String> environment = new HashMap<>(System.getenv());
         boolean mac = System.getProperty("os.name").toLowerCase(Locale.ROOT).startsWith("mac");
         String resolved = target.getX11Mode() != X11Mode.AUTOMATIC ? ""
@@ -324,6 +335,8 @@ public final class X11Terminal {
             throws IOException {
         var argv = WINDOWS ? arguments(target, ssh, WindowsX11.xauthOption(xauth.toString()))
                 : arguments(target, ssh, xauth);
+        // Win32 OpenSSH quotes the xauth path when its untrusted authorization has an expiry.
+        if (WINDOWS && !target.isTrustedX11()) argv.addAll(1, List.of("-o", "ForwardX11Timeout=1200"));
         var command = WINDOWS ? new Command.RawCommandString(WindowsX11.commandLine(argv))
                 : new Command.CommandList(argv);
         var process =

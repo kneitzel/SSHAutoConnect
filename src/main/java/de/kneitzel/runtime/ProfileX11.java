@@ -142,13 +142,15 @@ final class ProfileX11 implements AutoCloseable {
         PrivateDisplay prepared;
         synchronized (this) {
             ensureOpen();
-            prepared = new PrivateDisplay(launcher, value -> status = value, restricted, target.isRootlessX11(), keyboard);
+            prepared = new PrivateDisplay(launcher, this::updateStatus, restricted, target.isRootlessX11(), keyboard);
             display = prepared;
         }
         prepared.prepare();
+        ensureOpen();
         var connection = PrivateX11Shell.signIn(target, knownHosts, new PrivateX11Shell.Login() {
             /** {@inheritDoc} */
-            @Override public Credentials credentials(boolean prompt) {
+            @Override public Credentials credentials(boolean prompt) throws InterruptedException {
+                ensureOpen();
                 return prompt ? null : credentials;
             }
 
@@ -172,9 +174,18 @@ final class ProfileX11 implements AutoCloseable {
             }
             ssh = connection;
             cancelLogin = () -> { };
+            if (!prepared.active()) throw new IOException("WeirdX stopped during SSH authentication.");
             choose((columns, rows) -> PrivateX11Shell.onConnection(connection, prepared, columns, rows, description),
                     description + " ready");
         }
+    }
+
+    /**
+     * Publishes helper failures in order with the readiness status set after authentication.
+     * @param description user-facing helper diagnostic
+     */
+    private synchronized void updateStatus(String description) {
+        if (!closed && display != null) status = description;
     }
 
     /**

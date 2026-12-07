@@ -38,7 +38,7 @@ public class TargetDraft {
     /** Whether the profile requests trusted X11 forwarding. */
     private boolean trustedX11;
     /** Backend choice for newly opened X11 terminals. */
-    private X11Mode x11Mode = X11Mode.SYSTEM;
+    private X11Mode x11Mode = X11Mode.WEIRDX_FIRST;
     /** Allows automatic mode to use the private display's shared trust domain. */
     private boolean allowPrivateX11;
     /** Whether the integrated display uses separate native windows. */

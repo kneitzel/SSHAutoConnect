@@ -48,6 +48,7 @@ class RepositoryTest {
         var source = config();
         var profile = source.getProfiles().getFirst();
         var target = profile.sshTarget();
+        target.setX11Mode(X11Mode.SYSTEM);
         target.setAutoConnect(true);
         target.setSaveCredentials(true);
         target.setEncryptedCredentials(new SecretEnvelope(1, "key", "nonce", "ciphertext"));
@@ -70,6 +71,7 @@ class RepositoryTest {
         storedTarget.remove("x11Display");
         storedTarget.remove("xauthPath");
         storedTarget.remove("trustedX11");
+        storedTarget.remove("x11Mode");
         storedTarget.remove("x11KeyboardLayout");
         Path file = temp.resolve("config.json");
         Files.writeString(file, v1.toString());
@@ -125,6 +127,24 @@ class RepositoryTest {
         var recovery = new ConfigurationRepository(file);
         assertThrows(IOException.class, recovery::load);
         assertThrows(IOException.class, () -> recovery.save(upgraded));
+    }
+
+    /**
+     * A new profile defaults to WeirdX first while explicit saved modes keep their old semantics.
+     * @throws IOException if the configuration cannot be saved or reloaded
+     */
+    @Test
+    void defaultsToWeirdXFirstUnlessAnExistingBackendWasSaved() throws IOException {
+        var settings = config();
+        var target = settings.getProfiles().getFirst().sshTarget();
+        assertEquals(X11Mode.WEIRDX_FIRST, target.getX11Mode());
+        assertEquals(X11ForwardingMode.DISABLED, target.getX11Forwarding());
+        var repository = new ConfigurationRepository(temp.resolve("display-modes.json"));
+        for (var mode : X11Mode.values()) {
+            target.setX11Mode(mode);
+            repository.save(settings);
+            assertEquals(mode, repository.load().getProfiles().getFirst().sshTarget().getX11Mode());
+        }
     }
 
     /**
