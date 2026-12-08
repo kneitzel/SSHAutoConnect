@@ -315,8 +315,10 @@ and Xauthority file live in a directory restricted to the local user.
 Closing the separate tab or disconnecting the profile releases the
 corresponding helper and removes its files.
 
-The system backend requires OpenSSH and local `xauth`. Use **Local xauth
-executable** to set an absolute override. Automatic mode also needs
+The system backend requires OpenSSH and local `xauth` for both trust modes.
+Use **Local xauth executable** on the profile's **X11** tab to set an absolute
+override. The private WeirdX backend handles local authorization itself.
+Automatic mode also needs
 `xdpyinfo` when it probes an existing display. On macOS those tools can
 come from XQuartz. On Windows, use a current Win32 OpenSSH client and a
 local X server that listens on loopback TCP and requires Xauthority.

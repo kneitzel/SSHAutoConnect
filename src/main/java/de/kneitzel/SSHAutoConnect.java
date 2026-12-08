@@ -15,6 +15,7 @@ import javafx.fxml.FXMLLoader;
 import javafx.geometry.Insets;
 import javafx.scene.Scene;
 import javafx.scene.image.Image;
+import javafx.scene.input.ContextMenuEvent;
 import javafx.scene.control.*;
 import javafx.scene.layout.*;
 import javafx.stage.*;
@@ -223,43 +224,28 @@ public class SSHAutoConnect extends Application {
         kvmEndpoint.setPromptText("Select a KVM endpoint");
         kvmEndpoint.setPrefWidth(260);
         openKvm.disableProperty().bind(kvmEndpoint.valueProperty().isNull().or(kvmEndpoint.disableProperty()));
-        openKvm.setOnAction(event -> openSelectedKvm());
+        openKvm.setOnAction(event -> {
+            try {
+                openSelectedKvm();
+            } catch (RuntimeException | LinkageError failure) {
+                System.getLogger(SSHAutoConnect.class.getName()).log(System.Logger.Level.WARNING,
+                        "Could not open the KVM console", failure);
+                status.setText("Could not open the KVM console. " + Fx.message(failure));
+            }
+        });
         stage.setTitle("SSH Auto Connect");
         stage.getIcons().add(new Image(SSHAutoConnect.class.getResource("/icon.png").toExternalForm()));
         details.setEditable(false);
         details.setWrapText(true);
         profiles.getSelectionModel().selectedItemProperty().addListener((o, a, b) -> refresh());
-        Button add = button("New profile", this::addProfile),
-                edit = button("Edit", this::editSelected),
-                delete = button("Delete / exclude", this::deleteSelected),
-                settings = button("Application settings", this::applicationSettings),
-                saveReview =
-                        button(
-                                "Accept migration",
-                                () ->
-                                        saveConfiguration(
-                                                config,
-                                                () -> {
-                                                    migration = false;
-                                                    status.setText(
-                                                            "Migration accepted. Original file"
-                                                                + " preserved, including plaintext"
-                                                                + " passwords.");
-                                                    autoConnect();
-                                                })),
-                quit = button("Quit", this::requestQuit);
-        saveReview.setOnAction(
-                e ->
-                        saveConfiguration(
-                                config,
-                                () -> {
-                                    migration = false;
-                                    saveReview.setVisible(false);
-                                    status.setText(
-                                            "Migration accepted. Original file preserved, including"
-                                                    + " plaintext passwords.");
-                                    autoConnect();
-                                }));
+        MenuItem saveReview = new MenuItem("Accept migration");
+        saveReview.setVisible(false);
+        saveReview.setOnAction(event -> saveConfiguration(config, () -> {
+            migration = false;
+            saveReview.setVisible(false);
+            status.setText("Migration accepted. Original file preserved, including plaintext passwords.");
+            autoConnect();
+        }));
         connect.setOnAction(e -> connectSelected(false));
         embeddedTerminal.setOnAction(e -> openSelectedTerminal());
         x11Terminal.setOnAction(e -> openSelectedX11Terminal());
@@ -322,10 +308,16 @@ public class SSHAutoConnect extends Application {
             throw new UncheckedIOException("Could not load the connection workspace", e);
         }
         StackPane profileListHost = (StackPane) loader.getNamespace().get("profileListHost");
-        profileListHost.getChildren().add(profiles);
+        profileListHost.getChildren().add(profileSidebar());
         DockPane sessionDock = (DockPane) loader.getNamespace().get("sessionDock");
-        Button connection = button("Connection", () -> showConnection(right));
-        root.setTop(new ToolBar(add, edit, delete, settings, connection, saveReview, quit));
+        var application = new Menu("Application", null,
+                menuItem("Application settings", this::applicationSettings), saveReview,
+                new SeparatorMenuItem(), menuItem("Quit", this::requestQuit));
+        var profile = new Menu("Profile", null, profileMenuItems());
+        var view = new Menu("View", null, menuItem("Connection", () -> showConnection(right)));
+        var menuBar = new MenuBar(application, profile, view);
+        menuBar.setId("mainMenu");
+        root.setTop(menuBar);
         root.setBottom(status);
         BorderPane.setMargin(status, new Insets(8));
         stage.setScene(new Scene(root, 1080, 680));
@@ -385,9 +377,6 @@ public class SSHAutoConnect extends Application {
                                                     FXCollections.observableArrayList(
                                                             config.getProfiles()));
                                             saveReview.setVisible(migration);
-                                            saveReview
-                                                    .managedProperty()
-                                                    .bind(saveReview.visibleProperty());
                                             if (!config.getProfiles().isEmpty())
                                                 profiles.getSelectionModel().selectFirst();
                                             try {
@@ -790,6 +779,82 @@ public class SSHAutoConnect extends Application {
         Button b = new Button(text);
         b.setOnAction(e -> action.run());
         return b;
+    }
+
+    /** Builds a profile list with shortcuts and a context menu for the selected row. */
+    private VBox profileSidebar() {
+        profiles.setId("profiles");
+        var context = new ContextMenu(profileMenuItems());
+        profiles.setContextMenu(context);
+        profiles.setCellFactory(list -> {
+            var cell = new ListCell<Profile>() {
+                /** {@inheritDoc} */
+                @Override protected void updateItem(Profile item, boolean empty) {
+                    super.updateItem(item, empty);
+                    setText(empty || item == null ? null : item.getName());
+                }
+            };
+            cell.addEventFilter(ContextMenuEvent.CONTEXT_MENU_REQUESTED, event -> {
+                if (event.isKeyboardTrigger()) return;
+                if (cell.isEmpty()) profiles.getSelectionModel().clearSelection();
+                else profiles.getSelectionModel().clearAndSelect(cell.getIndex());
+            });
+            return cell;
+        });
+        var add = profileButton("New profile", "＋", this::addProfile);
+        add.getStyleClass().add("profile-add");
+        var edit = profileButton("Edit", "⚙", this::editSelected);
+        var delete = profileButton("Delete / exclude", "−", this::deleteSelected);
+        var noSelection = profiles.getSelectionModel().selectedItemProperty().isNull();
+        edit.disableProperty().bind(noSelection);
+        delete.disableProperty().bind(noSelection);
+        var actions = new HBox(6, add, edit, delete);
+        actions.getStyleClass().add("profile-actions");
+        var sidebar = new VBox(profiles, actions);
+        sidebar.getStylesheets().add(SSHAutoConnect.class
+                .getResource("/de/kneitzel/ui/main-shell.css").toExternalForm());
+        VBox.setVgrow(profiles, Priority.ALWAYS);
+        return sidebar;
+    }
+
+    /** Creates independent menu items for the menu bar and the profile context menu. */
+    private MenuItem[] profileMenuItems() {
+        var add = menuItem("New profile", this::addProfile);
+        var edit = menuItem("Edit", this::editSelected);
+        var delete = menuItem("Delete / exclude", this::deleteSelected);
+        var noSelection = profiles.getSelectionModel().selectedItemProperty().isNull();
+        edit.disableProperty().bind(noSelection);
+        delete.disableProperty().bind(noSelection);
+        return new MenuItem[] {add, edit, delete};
+    }
+
+    /**
+     * Builds an icon-only action with a visible tooltip and an accessible name.
+     * @param text name of the action
+     * @param symbol icon shown in the profile bar
+     * @param action profile operation
+     * @return configured button
+     */
+    private Button profileButton(String text, String symbol, Runnable action) {
+        var button = button(text, action);
+        button.setGraphic(new Label(symbol));
+        button.setContentDisplay(ContentDisplay.GRAPHIC_ONLY);
+        button.setTooltip(new Tooltip(text));
+        button.setAccessibleText(text);
+        button.getStyleClass().add("profile-action");
+        return button;
+    }
+
+    /**
+     * Creates a menu entry that invokes an existing application action.
+     * @param text label displayed in the menu
+     * @param action operation to invoke
+     * @return configured menu item
+     */
+    private static MenuItem menuItem(String text, Runnable action) {
+        var item = new MenuItem(text);
+        item.setOnAction(event -> action.run());
+        return item;
     }
 
     /**

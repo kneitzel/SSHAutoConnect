@@ -242,7 +242,7 @@ public final class PrivateX11Shell implements SshShell {
                 } catch (ConnectionException refused) {
                     if (!ssh.isConnected() || !session.isOpen() || Thread.currentThread().isInterrupted()) throw refused;
                     if (ownsTransport) display.close();
-                    status.set("WeirdX · server refused X11 forwarding · SSH shell available");
+                    status.set("WeirdX · server refused X11 forwarding · check X11Forwarding and xauth on the SSH server · SSH shell available");
                 }
             }
             session.startShell();

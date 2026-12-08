@@ -12,8 +12,11 @@ import de.neitzel.fx.tray.TraySupport;
 
 import javafx.application.Platform;
 import javafx.event.ActionEvent;
+import javafx.event.Event;
 import javafx.scene.control.*;
 import javafx.scene.image.*;
+import javafx.scene.input.ContextMenuEvent;
+import javafx.scene.input.PickResult;
 import javafx.stage.*;
 
 import org.junit.jupiter.api.*;
@@ -150,6 +153,50 @@ class AppLifecycleTest {
     }
 
     /**
+     * Finds an action in the main menu bar.
+     * @param window window that owns the menu bar
+     * @param name visible menu entry label
+     * @return matching action
+     */
+    private static MenuItem menuItem(Stage window, String name) {
+        var bar = (MenuBar) window.getScene().lookup("#mainMenu");
+        return bar.getMenus().stream().flatMap(menu -> menu.getItems().stream())
+                .filter(item -> name.equals(item.getText())).findFirst().orElseThrow();
+    }
+
+    /** A context request targets the clicked profile, and the same actions are on the menu bar and sidebar. */
+    @Test
+    void profileContextMenuTargetsTheClickedProfile() throws Exception {
+        var config = RepositoryTest.config();
+        var second = new Profile();
+        second.setName("Second profile");
+        second.getKvmEndpoints().add(new KvmEndpoint("kvm-fixture", "Fixture", "http://127.0.0.1"));
+        config.getProfiles().add(second);
+        start(config, (settings, credentials) -> new CoordinatorTest.Fake());
+
+        Fx.call(() -> {
+            assertNotNull(menuItem(stage, "Application settings"));
+            assertEquals("New profile", button(stage, "New profile").getAccessibleText());
+            assertEquals(ContentDisplay.GRAPHIC_ONLY, button(stage, "Edit").getContentDisplay());
+            var list = (ListView<?>) stage.getScene().lookup("#profiles");
+            list.getSelectionModel().clearSelection();
+            assertTrue(button(stage, "Edit").isDisabled());
+            assertTrue(menuItem(stage, "Delete / exclude").isDisable());
+            var cell = list.lookupAll(".list-cell").stream().filter(ListCell.class::isInstance)
+                    .map(node -> (ListCell<?>) node)
+                    .filter(row -> "Second profile".equals(row.getText())).findFirst().orElseThrow();
+            Event.fireEvent(cell, new ContextMenuEvent(ContextMenuEvent.CONTEXT_MENU_REQUESTED,
+                    5, 5, 20, 20, false, new PickResult(cell, 5, 5)));
+            assertEquals(1, list.getSelectionModel().getSelectedIndex());
+            assertFalse(button(stage, "Edit").isDisabled());
+            assertEquals(List.of("New profile", "Edit", "Delete / exclude"),
+                    list.getContextMenu().getItems().stream().map(MenuItem::getText).toList());
+            list.getContextMenu().hide();
+            return null;
+        });
+    }
+
+    /**
      * Locates the open profile editor window.
      *
      * @return open profile editor window
@@ -277,7 +324,7 @@ class AppLifecycleTest {
     private void quitForQualification() {
         quitTest = true;
         Fx.call(() -> {
-            button(stage, "Quit").fire();
+            menuItem(stage, "Quit").fire();
             return null;
         });
     }
@@ -350,7 +397,7 @@ class AppLifecycleTest {
             Dockable session = new Dockable(id, content);
             session.setTitle("Session");
             assertInstanceOf(ActionResult.Applied.class, app.openSessionView(id, () -> session));
-            button(stage, "Connection").fire();
+            menuItem(stage, "Connection").fire();
             app.openSessionView(id, () -> fail("An open session should keep its original view"));
             assertSame(stage.getScene(), content.getScene());
             assertEquals("Session state", content.getText());
@@ -723,17 +770,17 @@ class AppLifecycleTest {
         waitUntil(() -> Fx.call(() -> !button(stage, "Files").isDisabled()));
         TabPane pane = Fx.call(() -> {
             button(stage, "Files").fire();
-            button(stage, "Connection").fire();
+            menuItem(stage, "Connection").fire();
             button(stage, "New terminal").fire();
-            button(stage, "Connection").fire();
+            menuItem(stage, "Connection").fire();
             button(stage, "Open RDP").fire();
-            button(stage, "Connection").fire();
+            menuItem(stage, "Connection").fire();
             button(stage, "Open VNC").fire();
-            button(stage, "Connection").fire();
+            menuItem(stage, "Connection").fire();
             var rdp = (ComboBox<?>) stage.getScene().lookup("#rdpEndpoint");
             rdp.getSelectionModel().select(rdp.getItems().indexOf(direct));
             button(stage, "Open RDP").fire();
-            button(stage, "Connection").fire();
+            menuItem(stage, "Connection").fire();
             var tabs = (TabPane) stage.getScene().lookup(".tab-pane");
             assertEquals(6, tabs.getTabs().size());
             button(stage, "Disconnect").fire();
