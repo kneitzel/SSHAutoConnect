@@ -2,8 +2,20 @@
 
 ## Unreleased
 
+### Connection view
+
+- Present SSH sessions and device connections in a dedicated view. Profile
+  actions are available from the sidebar and its context menu.
+- Include the standalone WeirdX helper with its blue X icon in the Windows
+  release. The matching source archive and license inventory are available as
+  release downloads.
+
 ### Fixed
 
+- Prevent a native macOS crash during KVM browser startup by disabling Chromium
+  segmentation and its metrics engine.
+- Report X11 forwarding setup failures in the SSH terminal and identify where
+  to check `xauth`.
 - Fixed intermittent timeouts in the Linux package test after closing the first
   of two X11 terminal tabs. The test waits for the previous X11 client to exit,
   focuses the surviving tab, and checks that its SSH shell answers before

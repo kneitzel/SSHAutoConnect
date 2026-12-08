@@ -44,7 +44,8 @@ publish() {
   local expected_object=$1 expected_commit=$2
   shift 2
   local tag=$GITHUB_REF_NAME repo=$GITHUB_REPOSITORY asset release published_checksums digest
-  local note='The macOS archive is not notarized by Apple. Gatekeeper may block opening a downloaded copy.'
+  local note='The unsigned Windows archive includes the standalone WeirdX helper. The release includes the matching source archive and license inventory.'
+  note+=$'\n\nThe macOS archive is not notarized by Apple. Gatekeeper may block opening a downloaded copy.'
   verify_tag "$expected_object" "$expected_commit"
 
   local requested=("$@" SHA256SUMS.txt)
