@@ -119,10 +119,6 @@ final class CefRuntime {
                     if (processType.isEmpty()) {
                         String disabled = commandLine.getSwitchValue("disable-features");
                         String metrics = "SegmentationPlatformUkmEngine";
-                        if (MAC) {
-                            // CEF's self-measurement assumes a Chromium host bundle, not a Java launcher.
-                            metrics += ",GatherProcessRequirementMetrics";
-                        }
                         commandLine.appendSwitchWithValue("disable-features",
                                 disabled == null || disabled.isEmpty() ? metrics : disabled + "," + metrics);
                     }
