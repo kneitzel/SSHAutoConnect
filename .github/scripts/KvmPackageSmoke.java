@@ -11,6 +11,8 @@ import javafx.stage.Stage;
 import javafx.util.Duration;
 
 import java.io.IOException;
+import java.net.Inet4Address;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
@@ -44,7 +46,7 @@ public final class KvmPackageSmoke extends Application {
 
     /**
      * Runs the browser checks as a separate process with the packaged application on its classpath.
-     * @param args path to the synthetic test page
+     * @param args path to the synthetic test page and an optional IPv4 address for both local peers
      */
     public static void main(String[] args) {
         KvmSessionView.prepareBrowserRuntime();
@@ -55,13 +57,20 @@ public final class KvmPackageSmoke extends Application {
     /** {@inheritDoc} */
     @Override
     public void start(Stage stage) throws IOException {
-        byte[] page = Files.readAllBytes(Path.of(getParameters().getRaw().getFirst()));
+        var arguments = getParameters().getRaw();
+        byte[] page = Files.readAllBytes(Path.of(arguments.getFirst()));
+        String query = "";
+        if (arguments.size() > 1) {
+            var address = InetAddress.ofLiteral(arguments.get(1));
+            if (!(address instanceof Inet4Address)) throw new IllegalArgumentException("Expected a local IPv4 address");
+            query = "?localAddress=" + address.getHostAddress();
+        }
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/", exchange -> serve(exchange, page));
         server.start();
         String origin = "http://127.0.0.1:" + server.getAddress().getPort();
-        views = List.of(new KvmSessionView(URI.create(origin + "/first"), () -> {}, cleanup::add),
-                new KvmSessionView(URI.create(origin + "/second"), () -> {}, cleanup::add));
+        views = List.of(new KvmSessionView(URI.create(origin + "/first" + query), () -> {}, cleanup::add),
+                new KvmSessionView(URI.create(origin + "/second" + query), () -> {}, cleanup::add));
         var root = new HBox();
         for (KvmSessionView view : views) {
             HBox.setHgrow(view, Priority.ALWAYS);
