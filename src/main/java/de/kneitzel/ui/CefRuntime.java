@@ -118,7 +118,8 @@ final class CefRuntime {
                 public void onBeforeCommandLineProcessing(String processType, CefCommandLine commandLine) {
                     if (processType.isEmpty()) {
                         String disabled = commandLine.getSwitchValue("disable-features");
-                        String metrics = "SegmentationPlatformUkmEngine";
+                        // Segmentation's background refresh requires the UKM database that we disable.
+                        String metrics = "SegmentationPlatform,SegmentationPlatformUkmEngine";
                         commandLine.appendSwitchWithValue("disable-features",
                                 disabled == null || disabled.isEmpty() ? metrics : disabled + "," + metrics);
                     }

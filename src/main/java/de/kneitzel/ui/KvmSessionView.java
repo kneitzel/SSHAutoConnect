@@ -34,6 +34,8 @@ import java.util.function.Consumer;
 
 /** Hosts exactly one console in a JavaFX node that can move with its dockable. */
 public final class KvmSessionView extends BorderPane {
+    /** Reports browser failures for diagnostics while keeping the message inside the tab. */
+    private static final System.Logger LOGGER = System.getLogger(KvmSessionView.class.getName());
     /** Endpoint snapshot for this view. */
     private final URI uri;
     /** Receives the native browser teardown when this dockable closes. */
@@ -119,11 +121,11 @@ public final class KvmSessionView extends BorderPane {
             return;
         }
         closed = true;
-        releaseBrowserKeys();
+        browserAction("Could not release KVM keyboard input", this::releaseBrowserKeys);
         ready.set(false);
         setCenter(null);
         if (!stopped.isDone()) {
-            CefApp.runLater(this::closeNativeBrowser);
+            requestNativeClose();
         }
         trackCleanup.accept(stopped.copy().orTimeout(10, TimeUnit.SECONDS));
     }
@@ -151,10 +153,18 @@ public final class KvmSessionView extends BorderPane {
                     .createImmediately();
         } catch (RuntimeException | LinkageError failure) {
             if (context != null) {
-                context.dispose();
+                try {
+                    context.dispose();
+                } catch (RuntimeException | LinkageError cleanup) {
+                    failure.addSuppressed(cleanup);
+                }
             }
             if (client != null) {
-                client.dispose();
+                try {
+                    client.dispose();
+                } catch (RuntimeException | LinkageError cleanup) {
+                    failure.addSuppressed(cleanup);
+                }
             }
             showFailure(failure);
         }
@@ -177,11 +187,11 @@ public final class KvmSessionView extends BorderPane {
             public void onAfterCreated(CefBrowser browser) {
                 nativeBrowser = browser;
                 if (closed) {
-                    CefApp.runLater(KvmSessionView.this::closeNativeBrowser);
+                    requestNativeClose();
                 } else {
                     // Early scene attachment can request a second native browser
                     // while CEFFX is still creating the first one.
-                    Platform.runLater(() -> attach(browser));
+                    Platform.runLater(() -> browserAction("Could not attach the KVM browser", () -> attach(browser)));
                 }
             }
 
@@ -190,10 +200,14 @@ public final class KvmSessionView extends BorderPane {
             public void onBeforeClose(CefBrowser browser) {
                 CefApp.runLater(() -> {
                     nativeBrowser = null;
-                    if (CefApp.getState() == CefApp.CefAppState.INITIALIZED) {
-                        client.dispose();
+                    try {
+                        if (CefApp.getState() == CefApp.CefAppState.INITIALIZED) {
+                            client.dispose();
+                        }
+                        stopped.complete(null);
+                    } catch (RuntimeException | LinkageError failure) {
+                        closeFailed(failure);
                     }
-                    stopped.complete(null);
                 });
             }
         });
@@ -216,12 +230,24 @@ public final class KvmSessionView extends BorderPane {
             @Override
             public void onLoadError(CefBrowser browser, CefFrame frame, ErrorCode errorCode,
                                     String errorText, String failedUrl) {
-                if (frame.isMain() && errorCode != ErrorCode.ERR_ABORTED) {
+                if (frame != null && frame.isMain() && errorCode != ErrorCode.ERR_ABORTED) {
                     showStatus("Could not reach the KVM device. Check its address, then close and reopen this tab.");
                 }
             }
         });
         client.addRequestHandler(new CefRequestHandlerAdapter() {
+            /** {@inheritDoc} */
+            @Override
+            public void onRenderProcessTerminated(CefBrowser browser, TerminationStatus status,
+                                                  int errorCode, String errorText) {
+                LOGGER.log(System.Logger.Level.WARNING, "KVM renderer terminated: {0} ({1})", status, errorCode);
+                Platform.runLater(() -> {
+                    if (closed) return;
+                    ready.set(false);
+                    KvmSessionView.this.status.setText("The KVM browser stopped. Close and reopen this tab.");
+                });
+            }
+
             /** {@inheritDoc} */
             @Override
             public boolean onBeforeBrowse(CefBrowser browser, CefFrame frame, CefRequest request,
@@ -248,8 +274,9 @@ public final class KvmSessionView extends BorderPane {
         pane.addEventFilter(KeyEvent.KEY_PRESSED, event -> trackBrowserKey(event, true));
         pane.addEventFilter(KeyEvent.KEY_RELEASED, event -> trackBrowserKey(event, false));
         focusTarget.focusedProperty().addListener((property, previous, focused) -> {
-            if (!focused) releaseBrowserKeys();
-            CefApp.runLater(() -> browser.setFocus(focused));
+            if (!focused) browserAction("Could not release KVM keyboard input", this::releaseBrowserKeys);
+            browserAction("Could not change KVM browser focus", () -> CefApp.runLater(() ->
+                    browserAction("Could not change KVM browser focus", () -> browser.setFocus(focused))));
         });
         setCenter(pane);
         ready.set(true);
@@ -281,9 +308,42 @@ public final class KvmSessionView extends BorderPane {
     }
 
     /** Closes the native browser when it exists; otherwise its creation callback will close it. */
-    private void closeNativeBrowser() {
-        var browser = nativeBrowser;
-        if (browser != null) browser.close(true);
+    private void requestNativeClose() {
+        try {
+            CefApp.runLater(() -> {
+                try {
+                    var browser = nativeBrowser;
+                    if (browser != null) browser.close(true);
+                } catch (RuntimeException | LinkageError failure) {
+                    closeFailed(failure);
+                }
+            });
+        } catch (RuntimeException | LinkageError failure) {
+            closeFailed(failure);
+        }
+    }
+
+    /**
+     * Contains errors from browser operations and displays the diagnostic in the affected tab.
+     * @param message context of the failing operation
+     * @param action browser operation
+     */
+    private void browserAction(String message, Runnable action) {
+        try {
+            action.run();
+        } catch (RuntimeException | LinkageError failure) {
+            LOGGER.log(System.Logger.Level.WARNING, message, failure);
+            showStatus(message + ". " + Fx.message(failure));
+        }
+    }
+
+    /**
+     * Reports a teardown failure and releases the cleanup waiter immediately.
+     * @param failure error raised while closing the native browser or client
+     */
+    private void closeFailed(Throwable failure) {
+        LOGGER.log(System.Logger.Level.WARNING, "Could not close the KVM browser", failure);
+        stopped.completeExceptionally(failure);
     }
 
     /**
@@ -291,6 +351,7 @@ public final class KvmSessionView extends BorderPane {
      * @param failure startup diagnostic without browser data
      */
     private void showFailure(Throwable failure) {
+        LOGGER.log(System.Logger.Level.WARNING, "Could not open the KVM browser", failure);
         stopped.complete(null);
         showStatus("Could not open the KVM browser. " + Fx.message(failure));
     }

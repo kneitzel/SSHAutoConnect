@@ -55,6 +55,8 @@ jobs:
   build:
     needs: validate
     uses: ./.github/workflows/native-build.yml
+    with:
+      package_weirdx: true
 
   release:
     name: Publish the GitHub release
@@ -75,16 +77,19 @@ jobs:
           path: release-assets
           merge-multiple: true
 
-      - name: Attach the three app images and checksums
+      - name: Attach the app images, WeirdX source, license inventory and checksums
         working-directory: release-assets
         env:
           GH_TOKEN: ${{ github.token }}
           TAG_OBJECT: ${{ needs.validate.outputs.tag_object }}
           TAG_COMMIT: ${{ needs.validate.outputs.commit }}
         run: |
+          mv SSHAutoConnect-windows-x64-weirdx-preview.zip "SSHAutoConnect-$GITHUB_REF_NAME-windows-x64.zip"
           assets=(
             "SSHAutoConnect-$GITHUB_REF_NAME-macos-arm64.zip"
             "SSHAutoConnect-$GITHUB_REF_NAME-linux-x64.tar.gz"
             "SSHAutoConnect-$GITHUB_REF_NAME-windows-x64.zip"
+            "WeirdX-standalone-sources.zip"
+            "THIRD-PARTY-LICENSES.md"
           )
           bash ../.github/scripts/release.sh publish "$TAG_OBJECT" "$TAG_COMMIT" "${assets[@]}"

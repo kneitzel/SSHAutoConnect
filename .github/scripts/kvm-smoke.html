@@ -10,16 +10,20 @@
     const receiver = new RTCPeerConnection();
     const fromSender = [];
     const fromReceiver = [];
-    sender.onicecandidate = event => {
-        if (!event.candidate) return;
-        if (receiver.remoteDescription) receiver.addIceCandidate(event.candidate);
-        else fromSender.push(event.candidate);
+    const localAddress = new URLSearchParams(location.search).get("localAddress");
+    const relayCandidate = (candidate, peer, pending) => {
+        if (!candidate) return;
+        if (localAddress && candidate.type === "host" && /\.local\.?$/i.test(candidate.address)) {
+            // Both synthetic peers run on the same host. Hosted macOS cannot resolve their mDNS names.
+            const fields = candidate.candidate.split(" ");
+            fields[4] = localAddress;
+            candidate = {...candidate.toJSON(), candidate: fields.join(" ")};
+        }
+        if (peer.remoteDescription) peer.addIceCandidate(candidate);
+        else pending.push(candidate);
     };
-    receiver.onicecandidate = event => {
-        if (!event.candidate) return;
-        if (sender.remoteDescription) sender.addIceCandidate(event.candidate);
-        else fromReceiver.push(event.candidate);
-    };
+    sender.onicecandidate = event => relayCandidate(event.candidate, receiver, fromSender);
+    receiver.onicecandidate = event => relayCandidate(event.candidate, sender, fromReceiver);
     const video = document.querySelector("video");
     receiver.ontrack = event => {
         video.srcObject = event.streams[0];
@@ -47,8 +51,12 @@
         await receiver.setLocalDescription(await receiver.createAnswer());
         await sender.setRemoteDescription(receiver.localDescription);
         for (const candidate of fromReceiver) await sender.addIceCandidate(candidate);
-        const deadline = performance.now() + 35000;
-        const minimumFrames = location.pathname === "/second" ? 9 : 4;
+        const started = performance.now();
+        const deadline = started + 35000;
+        const secondConsole = location.pathname === "/second";
+        const minimumFrames = secondConsole ? 9 : 4;
+        // Keep one stream active past Chromium's five-second background refresh.
+        const earliestSuccess = started + (secondConsole ? 6000 : 0);
         let prior = 0;
         while (performance.now() < deadline) {
             await new Promise(resolve => setTimeout(resolve, 200));
@@ -57,7 +65,8 @@
                 if (report.type !== "inbound-rtp" || report.kind !== "video") continue;
                 const codec = reports.get(report.codecId)?.mimeType;
                 if (codec?.toLowerCase() === "video/vp8" && report.framesDecoded >= minimumFrames
-                        && prior > 0 && report.framesDecoded > prior && video.videoWidth === canvas.width) {
+                        && prior > 0 && report.framesDecoded > prior && video.videoWidth === canvas.width
+                        && performance.now() >= earliestSuccess) {
                     verified = new URLSearchParams({codec, frames: report.framesDecoded, h264Receive});
                     break;
                 }

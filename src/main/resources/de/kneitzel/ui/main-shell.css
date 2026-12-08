@@ -1,0 +1,49 @@
+.profile-actions {
+    -fx-padding: 7 9;
+    -fx-alignment: center-left;
+    -fx-background-color: -fx-control-inner-background;
+}
+
+.profile-action {
+    -fx-min-width: 34;
+    -fx-min-height: 32;
+    -fx-background-radius: 7;
+}
+
+.profile-action .label {
+    -fx-font-size: 15px;
+}
+
+.profile-action.profile-add:focused .label,
+.profile-action.profile-add:hover .label {
+    -fx-text-fill: -fx-accent;
+}
+
+.connection-content {
+    -fx-padding: 16;
+}
+
+.connection-section {
+    -fx-padding: 12;
+    -fx-background-color: -fx-control-inner-background;
+    -fx-background-radius: 9;
+    -fx-border-color: -fx-box-border;
+    -fx-border-radius: 9;
+}
+
+.connection-title {
+    -fx-font-size: 19px;
+    -fx-font-weight: bold;
+}
+
+.connection-heading,
+.connection-primary,
+.connection-message {
+    -fx-font-weight: bold;
+}
+
+.connection-device {
+    -fx-padding: 8 0;
+    -fx-border-width: 1 0 0;
+    -fx-border-color: -fx-box-border;
+}

@@ -127,8 +127,10 @@ public final class X11Terminal {
             } catch (PrivateX11Shell.Unavailable unavailable) {
                 try { return prepareSystem(target).open(columns, rows); }
                 catch (IOException systemFailure) {
-                    systemFailure.addSuppressed(unavailable);
-                    throw systemFailure;
+                    var failure = new IOException(unavailable.getMessage() + "; system display: "
+                            + systemFailure.getMessage(), systemFailure);
+                    failure.addSuppressed(unavailable);
+                    throw failure;
                 }
             }
         }
@@ -478,7 +480,7 @@ public final class X11Terminal {
                 : findExecutable("xauth", environment);
         if (xauth == null)
             throw new IOException(
-                    "Local xauth not found. Install it or set its executable path in the profile.");
+                    "Local xauth not found for the system display. Install it or set Local xauth executable on the profile's X11 tab.");
         return xauth;
     }
 

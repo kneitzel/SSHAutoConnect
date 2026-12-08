@@ -56,6 +56,12 @@ each device’s name and HTTP or HTTPS address, including an explicit port if
 the device uses one. The editor checks the URL format when saving. The **X11** tab stores the local
 display backend, display and xauth overrides, and forwarding trust settings.
 
+**Connection** shows the profile's SSH and X11 states and the associated
+diagnostic. Expand **Connection details** to inspect or copy the SSH setup,
+forwarding and command results. The **Devices** group lists the endpoints
+configured for the selected profile. SSH file transfers and the external
+terminal are available under **SSH tools → More**.
+
 Versions 1–3 open in memory with their original IDs, mappings, commands,
 desktop endpoints and saved credentials. Versions 1 and 2 migrate to
 **System display**. Version 3 keeps its saved backend. A successful save
@@ -210,8 +216,8 @@ depends on the server's keyboard mapping.
 ## IP-KVM consoles
 
 In the profile editor, open **KVM endpoints** and add a name and a local
-HTTP or HTTPS address for each device. In the **Connection** tab select a
-device and choose **Open KVM**. Sign in through the device's page. Each
+HTTP or HTTPS address for each device. In **Connection → Devices**, choose
+**Open** beside the device. Sign in through the device's page. Each
 open console has its own browser view and sign-in state. The device page
 handles keyboard and mouse when the console has focus.
 
@@ -315,8 +321,10 @@ and Xauthority file live in a directory restricted to the local user.
 Closing the separate tab or disconnecting the profile releases the
 corresponding helper and removes its files.
 
-The system backend requires OpenSSH and local `xauth`. Use **Local xauth
-executable** to set an absolute override. Automatic mode also needs
+The system backend requires OpenSSH and local `xauth` for both trust modes.
+Use **Local xauth executable** on the profile's **X11** tab to set an absolute
+override. The private WeirdX backend handles local authorization itself.
+Automatic mode also needs
 `xdpyinfo` when it probes an existing display. On macOS those tools can
 come from XQuartz. On Windows, use a current Win32 OpenSSH client and a
 local X server that listens on loopback TCP and requires Xauthority.
@@ -345,7 +353,7 @@ XQuartz 2.8.6. Integrated GUI support on Windows is experimental.
 
 ## Windows Remote Desktop
 
-Choose a saved RDP endpoint on the **Connection** tab and click **Open RDP**.
+Choose **Open** beside the saved RDP endpoint under **Connection → Devices**.
 Enter the Windows credentials in the new tab. Direct endpoints work without an
 SSH target. For a routed endpoint, connect its SSH target first. The RDP
 attempt owns its loopback forward and closes it on cancel, failure or disconnect.
@@ -368,8 +376,8 @@ separate relay to the WinBoat listener.
 
 ## VNC over SSH
 
-Connect the profile's SSH target, select a VNC endpoint in the **Connection**
-tab, and click **Open VNC**. Enter the VNC password in the desktop tab.
+Connect the profile's SSH target and choose **Open** beside the VNC endpoint
+under **Connection → Devices**. Enter the VNC password in the desktop tab.
 Each attempt owns its SSH forward. Cancel, disconnect, SSH loss and tab close
 release the corresponding listener and clear the desktop.
 
@@ -419,8 +427,9 @@ together for manual testing.
 
 For a GitHub release, merge the approved release version in `pom.xml` and push
 an annotated tag for that commit, such as `v1.1.0` for version `1.1.0`. The
-**Tagged release** workflow attaches the three native archives and their SHA-256
-checksums to the GitHub release. Run it manually to preview the builds before
+**Tagged release** workflow attaches the three native archives, the WeirdX
+source archive, the third-party license inventory and SHA-256 checksums. The
+Windows archive includes the standalone WeirdX JAR. Run it manually to preview the builds before
 pushing the tag. [Tagged release workflow](.github/workflows/release.yml)
 
 ```sh

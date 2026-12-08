@@ -31,11 +31,11 @@ mit eigener Lizenz behandelt. [GNU-FAQ zur gemeinsamen Verteilung](https://www.g
 
 Das JAR enthält `META-INF/COPYING` und `META-INF/NOTICE`. Bei der Weitergabe
 steht der vollständige korrespondierende WeirdX-Quellcode mit Build-Skripten
-als eigener Download neben dem Binärpaket. Für den geprüften Windows-Testbuild
+als eigener Download neben dem Binärpaket. Für das Windows-Paket mit dem WeirdX-Fenstersymbol
 ist dies `WeirdX-standalone-sources.zip` aus Revision
-[`06cb11cc1eaf1ea10b40d093df53b5f36136f5f1`](https://github.com/kneitzel/WeirdX/tree/06cb11cc1eaf1ea10b40d093df53b5f36136f5f1).
+[`f4b95a532e09d4bf9733d61a02651e9f1416df36`](https://github.com/kneitzel/WeirdX/tree/f4b95a532e09d4bf9733d61a02651e9f1416df36).
 Die übernommenen historischen Dateien und ihre eigenen Hinweise sind in der
-[dateibezogenen WeirdX-Lizenzübersicht](https://github.com/kneitzel/WeirdX/blob/06cb11cc1eaf1ea10b40d093df53b5f36136f5f1/docs/debian-copyright)
+[dateibezogenen WeirdX-Lizenzübersicht](https://github.com/kneitzel/WeirdX/blob/f4b95a532e09d4bf9733d61a02651e9f1416df36/docs/debian-copyright)
 aufgeführt.
 
 ### Hinweise zur Weitergabe
@@ -77,10 +77,10 @@ license. [GNU FAQ on aggregation](https://www.gnu.org/licenses/gpl-faq.html#Mere
 
 The JAR contains `META-INF/COPYING` and `META-INF/NOTICE`. Complete corresponding
 WeirdX source, including its build scripts, is offered separately alongside the
-binary package. For the audited Windows test build, the archive is
+binary package. For the Windows package with the WeirdX window icon, the archive is
 `WeirdX-standalone-sources.zip` from revision
-[`06cb11cc1eaf1ea10b40d093df53b5f36136f5f1`](https://github.com/kneitzel/WeirdX/tree/06cb11cc1eaf1ea10b40d093df53b5f36136f5f1).
-The [WeirdX file-level copyright and license inventory](https://github.com/kneitzel/WeirdX/blob/06cb11cc1eaf1ea10b40d093df53b5f36136f5f1/docs/debian-copyright)
+[`f4b95a532e09d4bf9733d61a02651e9f1416df36`](https://github.com/kneitzel/WeirdX/tree/f4b95a532e09d4bf9733d61a02651e9f1416df36).
+The [WeirdX file-level copyright and license inventory](https://github.com/kneitzel/WeirdX/blob/f4b95a532e09d4bf9733d61a02651e9f1416df36/docs/debian-copyright)
 covers the retained historical files and their individual notices.
 
 ### Redistribution information
