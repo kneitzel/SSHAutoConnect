@@ -198,7 +198,7 @@ class AppLifecycleTest {
         start(config, (settings, credentials) -> {
             throw new java.io.IOException("Fixture SSH error");
         });
-        waitUntil(() -> Fx.call(() -> ((Label) stage.getScene().lookup("#applicationStatus"))
+        waitUntil(() -> Fx.call(() -> ((Label) stage.getScene().lookup("#backgroundConnectionMessage"))
                 .getText().contains("Fixture SSH error")));
         Fx.call(() -> {
             var scene = stage.getScene();
@@ -210,6 +210,7 @@ class AppLifecycleTest {
             assertTrue(((Label) scene.lookup("#x11State")).getText().contains("-X"));
             assertEquals("Connect", connectionAction(stage).getText());
             assertEquals("Fixture SSH error", ((Label) scene.lookup("#connectionMessage")).getText());
+            assertFalse(scene.lookup("#backgroundConnectionMessage").isVisible());
             return null;
         });
     }

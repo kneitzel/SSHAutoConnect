@@ -131,6 +131,8 @@ public class SSHAutoConnect extends Application {
     private final TextArea details = new TextArea();
     /** Displays operation results and errors. */
     private final Label status = new Label("Loading configuration…");
+    /** Displays SSH failures that cannot be seen in the active Connection tab. */
+    private final Label backgroundConnectionMessage = new Label();
     /** Profile heading and current SSH information in the Connection view. */
     private final Label connectionProfile = new Label("Select a profile");
     /** Connectivity summary kept separate from the backend diagnostic. */
@@ -157,6 +159,8 @@ public class SSHAutoConnect extends Application {
     private final Map<String, String> connectionFailures = new HashMap<>();
     /** Identifies the newest observed operation per target, even while a connect is cancelled. */
     private final Map<String, CompletableFuture<?>> connectionOperations = new HashMap<>();
+    /** Targets waiting for the stored credential provider. */
+    private final Set<String> unlockingCredentials = new HashSet<>();
     /** Selector for a named command on the current target. */
     private final ComboBox<NamedCommand> command = new ComboBox<>();
     /** Starts the selected target's SSH session. */
@@ -295,9 +299,13 @@ public class SSHAutoConnect extends Application {
         var menuBar = new MenuBar(application, profile, view);
         menuBar.setId("mainMenu");
         root.setTop(menuBar);
-        status.setId("applicationStatus");
-        root.setBottom(status);
-        BorderPane.setMargin(status, new Insets(8));
+        backgroundConnectionMessage.setId("backgroundConnectionMessage");
+        backgroundConnectionMessage.setWrapText(true);
+        backgroundConnectionMessage.visibleProperty().bind(backgroundConnectionMessage.textProperty().isNotEmpty());
+        backgroundConnectionMessage.managedProperty().bind(backgroundConnectionMessage.visibleProperty());
+        var footer = new VBox(4, backgroundConnectionMessage, status);
+        root.setBottom(footer);
+        BorderPane.setMargin(footer, new Insets(8));
         stage.setScene(new Scene(root, 1080, 680));
         root.setDisable(true);
         // The split pane skin inserts its items into the Scene.
@@ -310,6 +318,7 @@ public class SSHAutoConnect extends Application {
             window.getIcons().addAll(stage.getIcons());
         });
         docking = DockingManager.attach(stage, sessionDock, dockingOptions);
+        docking.activeDockableProperty().addListener((property, previous, active) -> refreshConnectionFooter());
         showConnection(right);
         stage.setOnCloseRequest(
                 e -> {
@@ -953,7 +962,7 @@ public class SSHAutoConnect extends Application {
      * @param automatic whether startup initiated the connection
      */
     private void connect(SshConfig target, boolean automatic) {
-        if (disconnectingTargets.containsKey(target.getId())) return;
+        if (disconnectingTargets.containsKey(target.getId()) || unlockingCredentials.contains(target.getId())) return;
         if (recovery || migration || closing) {
             Fx.error("Resolve configuration recovery or accept migration first");
             return;
@@ -1011,7 +1020,8 @@ public class SSHAutoConnect extends Application {
             return;
         }
         if (target.getEncryptedCredentials() != null) {
-            status.setText("Unlocking saved credentials…");
+            unlockingCredentials.add(target.getId());
+            refresh();
             CompletableFuture.supplyAsync(
                             () -> {
                                 try {
@@ -1027,6 +1037,8 @@ public class SSHAutoConnect extends Application {
                                     Platform.runLater(
                                             () -> {
                                                 if (closing || coordinators.get(target.getId()) != owner) return;
+                                                unlockingCredentials.remove(target.getId());
+                                                refresh();
                                                 if (error == null) {
                                                     credentials.put(target.getId(), value);
                                                     ready.accept(value);
@@ -1146,6 +1158,7 @@ public class SSHAutoConnect extends Application {
         states.remove(id);
         connectionFailures.remove(id);
         connectionOperations.remove(id);
+        unlockingCredentials.remove(id);
         credentials.remove(id);
         if (coordinator != null) {
             observe(disconnectTarget(coordinator).whenComplete(
@@ -1196,14 +1209,23 @@ public class SSHAutoConnect extends Application {
         String id = owner.targetId();
         if (closing || coordinators.get(id) != owner) return;
         connectionFailures.put(id, message);
-        if (selectedCoordinator() != owner) {
-            config.getProfiles().stream()
-                    .filter(profile -> profile.sshTarget() != null && id.equals(profile.sshTarget().getId()))
-                    .findFirst().ifPresent(profile -> status.setText(profile.getName() + " · " + message));
-        }
         startupAttention = true;
         stage.show();
         refresh();
+    }
+
+    /** Keeps off-screen SSH errors visible without overwriting unrelated application status. */
+    private void refreshConnectionFooter() {
+        var active = docking == null ? null : docking.activeDockable();
+        var inlineProfile = active != null && CONNECTION_VIEW.equals(active.getId()) ? selected() : null;
+        var messages = new StringJoiner("\n");
+        for (Profile profile : config.getProfiles()) {
+            var target = profile.sshTarget();
+            if (profile == inlineProfile || target == null) continue;
+            var message = connectionFailures.get(target.getId());
+            if (message != null) messages.add(profile.getName() + " · " + message);
+        }
+        backgroundConnectionMessage.setText(messages.toString());
     }
 
     /** Synchronizes displayed actions and details with the current selection and session. */
@@ -1214,11 +1236,12 @@ public class SSHAutoConnect extends Application {
         boolean connected = owner != null && owner.connected();
         boolean busy = owner != null && owner.busy();
         boolean disconnecting = configured != null && disconnectingTargets.containsKey(configured.getId());
+        boolean unlocking = configured != null && unlockingCredentials.contains(configured.getId());
         boolean blocked = recovery || migration || closing;
         boolean active = connected || busy;
         connect.setText(disconnecting ? "Disconnecting…" : active ? "Disconnect" : "Connect");
         connect.setVisible(configured != null);
-        connect.setDisable(configured == null || disconnecting || closing || (!active && blocked));
+        connect.setDisable(configured == null || disconnecting || unlocking || closing || (!active && blocked));
         embeddedTerminal.setDisable(!canOpenSshView(owner));
         files.setDisable(embeddedTerminal.isDisabled());
         x11Terminal.setDisable(configured == null || blocked);
@@ -1236,6 +1259,7 @@ public class SSHAutoConnect extends Application {
         SshConfig effective = connected ? owner.settings() : configured;
         refreshCommands(effective);
         refreshConnectionSummary(profile, effective, disconnecting);
+        refreshConnectionFooter();
     }
 
     /**
@@ -1283,7 +1307,8 @@ public class SSHAutoConnect extends Application {
         String address = target.getUsername() + "@" + target.getHostname() + ":" + target.getPort();
         var state = snapshot == null ? TargetCoordinator.State.NOT_CONNECTED : snapshot.state();
         var stateText = disconnecting ? "Disconnecting…" : switch (state) {
-            case NOT_CONNECTED -> "Not connected";
+            case NOT_CONNECTED -> unlockingCredentials.contains(target.getId())
+                    ? "Unlocking saved credentials…" : "Not connected";
             case CONNECTING -> "Connecting…";
             case PARTLY_CONNECTED -> "Connected · Setup incomplete";
             case CONNECTED -> "Connected";
@@ -1712,6 +1737,7 @@ public class SSHAutoConnect extends Application {
                                                     states.remove(target.getId());
                                                     connectionFailures.remove(target.getId());
                                                     connectionOperations.remove(target.getId());
+                                                    unlockingCredentials.remove(target.getId());
                                                 }
                                                 SshConfigForm form = forms.remove(p.getId());
                                                 if (form != null) {
