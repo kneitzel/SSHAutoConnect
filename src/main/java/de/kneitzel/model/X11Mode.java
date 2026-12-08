@@ -2,6 +2,8 @@ package de.kneitzel.model;
 
 /** Selects the display backend for a newly opened X11 Terminal. */
 public enum X11Mode {
+    /** Prefer an available WeirdX helper and otherwise use an authenticated system display. */
+    WEIRDX_FIRST("WeirdX, then system display"),
     /** Use the existing OpenSSH and system X server integration. */
     SYSTEM("System display"),
     /** Use a separate WeirdX display for this SSH transport. */
@@ -9,7 +11,7 @@ public enum X11Mode {
     /** Use a separate WeirdX display with restricted per-client authorization. */
     PRIVATE_UNTRUSTED("Integrated display — untrusted forwarding"),
     /** Check the discovered system display before considering WeirdX. */
-    AUTOMATIC("Automatic");
+    AUTOMATIC("System display, then WeirdX if allowed");
 
     /** Label shown in the profile editor. */
     private final String label;

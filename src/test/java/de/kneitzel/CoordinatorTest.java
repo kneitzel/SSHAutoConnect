@@ -170,6 +170,41 @@ class CoordinatorTest {
     }
 
     /**
+     * A primary SSH loss closes prepared X11 resources before publishing Not connected.
+     * @throws Exception if a connection fixture does not complete within its deadline
+     */
+    @Test
+    void deadPrimaryClosesThePreparedForwardingResources() throws Exception {
+        for (boolean duringPreparation : List.of(true, false)) {
+            var target = new SshConfig();
+            target.setX11Forwarding(X11ForwardingMode.UNTRUSTED);
+            assign(target, target.getAssignments(), CommandEvent.AFTER_SSH_CONNECTED, "setup", true);
+            var transport = new Fake() {
+                /** {@inheritDoc} */
+                @Override public void prepareX11(SshConfig settings, Credentials credentials, X11Keyboard keyboard) {
+                    calls.add("prepare-x11");
+                    if (duringPreparation) connected = false;
+                }
+
+                /** {@inheritDoc} */
+                @Override public CommandResult execute(NamedCommand command, AtomicBoolean cancel, long deadline) {
+                    connected = false;
+                    calls.add(command.getName());
+                    return CommandResult.unconfirmed("Ssh connection lost");
+                }
+            };
+            try (var coordinator = new TargetCoordinator(target, (settings, credentials) -> transport, status -> { })) {
+                if (duringPreparation) assertThrows(ExecutionException.class, () -> await(coordinator.connect(Credentials.EMPTY)));
+                else await(coordinator.connect(Credentials.EMPTY));
+                assertFalse(coordinator.connected());
+                assertEquals(TargetCoordinator.State.NOT_CONNECTED, coordinator.state());
+                assertEquals(duringPreparation ? List.of("prepare-x11", "close")
+                        : List.of("prepare-x11", "setup", "close"), transport.calls);
+            }
+        }
+    }
+
+    /**
      * Cancelling during allocation releases a listener that finishes opening after cancellation.
      *
      * @throws Exception if the test cannot observe the forwarding lifecycle
@@ -469,22 +504,52 @@ class CoordinatorTest {
     @Test
     void lostSessionBecomesNotConnectedWithoutAutomaticReconnect() throws Exception {
         SshConfig t = new SshConfig();
-        Fake f = new Fake();
+        var caller = Thread.currentThread();
+        var cleanupOn = new CompletableFuture<Thread>();
+        var cleanupAllowed = new CountDownLatch(1);
+        var disconnected = new CompletableFuture<TargetCoordinator.Snapshot>();
+        var f = new Fake() {
+            /** Records the cleanup thread and waits for the caller to allow cleanup. */
+            @Override
+            public void close() {
+                cleanupOn.complete(Thread.currentThread());
+                try {
+                    cleanupAllowed.await(5, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                super.close();
+            }
+        };
+        var replacement = new Fake();
         AtomicInteger opens = new AtomicInteger();
         try (TargetCoordinator c =
                 new TargetCoordinator(
                         t,
-                        (s, creds) -> {
-                            opens.incrementAndGet();
-                            return f;
-                        },
-                        x -> {})) {
+                        (s, creds) -> opens.getAndIncrement() == 0 ? f : replacement,
+                        status -> {
+                            if (status.state() == TargetCoordinator.State.NOT_CONNECTED
+                                    && status.message().contains("SSH connection lost"))
+                                disconnected.complete(status);
+                        })) {
             await(c.connect(Credentials.EMPTY));
             f.connected = false;
             c.pollConnection();
-            assertEquals(TargetCoordinator.State.NOT_CONNECTED, c.state());
+            try {
+                assertNotSame(caller, cleanupOn.get(5, TimeUnit.SECONDS));
+                assertFalse(disconnected.isDone());
+                assertThrows(ExecutionException.class, () -> await(c.connect(Credentials.EMPTY)));
+            } finally {
+                cleanupAllowed.countDown();
+            }
+            await(disconnected);
             assertEquals(1, opens.get());
             assertThrows(Exception.class, () -> await(c.run("anything")));
+            await(c.connect(Credentials.EMPTY));
+            c.pollConnection();
+            assertTrue(c.connected());
+            assertEquals(List.of("close"), f.calls);
+            assertTrue(replacement.calls.isEmpty());
         }
     }
 }

@@ -1,6 +1,8 @@
 package de.kneitzel.ui;
 
 import de.kneitzel.model.DesktopEndpoint;
+import de.kneitzel.model.KeyboardRule;
+import de.kneitzel.model.KeyboardSource;
 import de.kneitzel.runtime.TargetCoordinator;
 import de.kneitzel.runtime.VncConnection;
 
@@ -15,6 +17,7 @@ import javafx.scene.layout.HBox;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -51,12 +54,16 @@ public final class VncSessionView extends DesktopSessionView {
      * Loads a dockable VNC viewer without starting network I/O.
      *
      * @param endpoint endpoint selected in the connection tab
+     * @param source local keyboard source captured when the tab opens
+     * @param rules keyboard rules captured when the tab opens
      * @param route lookup for the endpoint's managed SSH route
      * @param fullScreenAction workspace action for this Dockable
      * @param trackCleanup receiver of asynchronous resource cleanup
      */
     public VncSessionView(
             DesktopEndpoint endpoint,
+            KeyboardSource source,
+            List<KeyboardRule> rules,
             Supplier<TargetCoordinator> route,
             Runnable fullScreenAction,
             Consumer<CompletableFuture<Void>> trackCleanup) {
@@ -67,6 +74,7 @@ public final class VncSessionView extends DesktopSessionView {
         loader.setRoot(this);
         try {
             loader.load();
+            desktop.configureKeyboard(source == KeyboardSource.GERMAN_APPLE, rules);
         } catch (IOException e) {
             throw new UncheckedIOException("Could not load the VNC viewer", e);
         }

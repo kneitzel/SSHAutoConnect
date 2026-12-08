@@ -1,0 +1,121 @@
+diff --git a/native/src/CefBrowser_N.cpp b/native/src/CefBrowser_N.cpp
+index 7803fb7..7aac5df 100644
+--- a/native/src/CefBrowser_N.cpp
++++ b/native/src/CefBrowser_N.cpp
+@@ -965,2 +965,3 @@ int JavaFXKeyCodeToMacKeyCode(int javafx_key_code) {
+     case 0x12: return kVK_Option;
++    case 0xFF7E: return kVK_RightOption;
+     case 0x9D: return kVK_Command;
+@@ -971,2 +972,48 @@ int JavaFXKeyCodeToMacKeyCode(int javafx_key_code) {
+
++bool IsMacModifierKey(int mac_key_code) {
++  switch (mac_key_code) {
++    case kVK_Shift:
++    case kVK_Control:
++    case kVK_Option:
++    case kVK_RightOption:
++    case kVK_Command:
++    case kVK_CapsLock:
++      return true;
++    default:
++      return false;
++  }
++}
++
++char16_t GetMacPhysicalKeyCharacter(JNIEnv* env,
++                                    jclass event_class,
++                                    jobject key_event,
++                                    int javafx_key_code) {
++  auto get_text = env->GetMethodID(event_class, "getText", "()Ljava/lang/String;");
++  auto text = static_cast<jstring>(env->CallObjectMethod(key_event, get_text));
++  if (text) {
++    jchar character = 0;
++    if (env->GetStringLength(text) == 1) {
++      env->GetStringRegion(text, 0, 1, &character);
++    }
++    env->DeleteLocalRef(text);
++    if (character != 0) return character;
++  }
++  if (javafx_key_code >= 'A' && javafx_key_code <= 'Z') {
++    return 'a' + javafx_key_code - 'A';
++  }
++  if (javafx_key_code >= 0x70 && javafx_key_code <= 0x7b) {
++    return 0xf704 + javafx_key_code - 0x70;  // NSFunctionKey values from F1.
++  }
++  switch (javafx_key_code) {
++    case 0x0a: return '\r';
++    case 0x25: return 0xf702;  // NSLeftArrowFunctionKey
++    case 0x26: return 0xf700;  // NSUpArrowFunctionKey
++    case 0x27: return 0xf703;  // NSRightArrowFunctionKey
++    case 0x28: return 0xf701;  // NSDownArrowFunctionKey
++    case 0xc0: return '`';
++    case 0xde: return '\'';
++    default: return javafx_key_code;
++  }
++}
++
+ char GetMacShiftCharacter(int mac_key_code) {
+@@ -2008,2 +2055,9 @@ Java_com_techsenger_ceffx_core_browser_CefBrowser_1N_N_1SendKeyEvent(
+   cef_event.native_key_code = JavaFXKeyCodeToMacKeyCode(javafx_key_code);
++  // CEF turns an event with both character values zero into FlagsChanged.
++  // JavaFX only sets getCharacter() on KEY_TYPED. Preserve physical down/up
++  // for non-modifiers and keep finalized text on its existing KEY_TYPED path.
++  if (cef_event_type != KEYEVENT_CHAR && key_char == 0 &&
++      cef_event.native_key_code >= 0 && !IsMacModifierKey(cef_event.native_key_code)) {
++    key_char = GetMacPhysicalKeyCharacter(env, cls, key_event, javafx_key_code);
++  }
+   cef_event.unmodified_character = key_char;
+@@ -2011,4 +2065,4 @@ Java_com_techsenger_ceffx_core_browser_CefBrowser_1N_N_1SendKeyEvent(
+
+-  // Handle shift key character transformations
+-  if (cef_event.modifiers & EVENTFLAG_SHIFT_DOWN) {
++  // KEY_TYPED already contains the character composed by the platform.
++  if (cef_event_type != KEYEVENT_CHAR && (cef_event.modifiers & EVENTFLAG_SHIFT_DOWN)) {
+     if (key_char >= '0' && key_char <= '9') {
+@@ -2022,4 +2076,4 @@ Java_com_techsenger_ceffx_core_browser_CefBrowser_1N_N_1SendKeyEvent(
+
+-  // Handle control characters
+-  if (cef_event.modifiers & EVENTFLAG_CONTROL_DOWN) {
++  // Convert physical control combinations without rewriting committed text.
++  if (cef_event_type != KEYEVENT_CHAR && (cef_event.modifiers & EVENTFLAG_CONTROL_DOWN)) {
+     if (key_char >= 'A' && key_char <= 'Z')
+diff --git a/native/src/context.cpp b/native/src/context.cpp
+index 4bdd14a..5be1225 100644
+--- a/native/src/context.cpp
++++ b/native/src/context.cpp
+@@ -243,2 +243,3 @@ void Context::Shutdown() {
+ #if defined(OS_MACOSX)
++  temp_window_.reset(nullptr);
+   util_mac::CefShutdownOnMainThread();
+diff --git a/native/src/temp_window_mac.mm b/native/src/temp_window_mac.mm
+index 32794cc..c4fea1a 100644
+--- a/native/src/temp_window_mac.mm
++++ b/native/src/temp_window_mac.mm
+@@ -33,3 +33,10 @@ TempWindowMac::~TempWindowMac() {
+
+-  [window_ close];
++  NSWindow* window = window_;
++  if ([NSThread isMainThread]) {
++    [window close];
++  } else {
++    dispatch_sync(dispatch_get_main_queue(), ^{
++      [window close];
++    });
++  }
+ }
+diff --git a/native/src/util_mac.mm b/native/src/util_mac.mm
+index d266b06..0a99151 100644
+--- a/native/src/util_mac.mm
++++ b/native/src/util_mac.mm
+@@ -227,6 +227,9 @@ bool g_handling_send_event = false;
+
++  if (g_mouse_monitor_) {
++    [NSEvent removeMonitor:g_mouse_monitor_];
++    g_mouse_monitor_ = nil;
++  }
++
+   CefShutdown();
+   g_client_app_ = nullptr;
+-
+-  [NSEvent removeMonitor:g_mouse_monitor_];
+ }

@@ -369,11 +369,12 @@ class AppLifecycleTest {
         try (var windows = new ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"))) {
             windows.setSoTimeout(5_000);
             var config = RepositoryTest.config();
+            config.setKeyboardSource(KeyboardSource.GERMAN_APPLE);
             var profile = config.getProfiles().getFirst();
             profile.getTargets().clear();
             profile.getDesktopEndpoints().add(new DesktopEndpoint(UUID.randomUUID().toString(),
                     "Windows fixture", DesktopProtocol.RDP, "127.0.0.1", windows.getLocalPort(),
-                    null, "win-fixture.example.test", "tester", "WIN-FIXTURE"));
+                    null, "win-fixture.example.test", "tester", "WIN-FIXTURE", RdpKeyboardLayout.US));
             start(config, (target, credentials) -> fail("Direct RDP must not open SSH"));
             Tab tab = Fx.call(() -> {
                 assertTrue(button(stage, "Connect").isDisabled());
@@ -384,6 +385,15 @@ class AppLifecycleTest {
                         .flatMap(pane -> pane.getTabs().stream())
                         .filter(candidate -> candidate.getContent() instanceof RdpSessionView)
                         .findFirst().orElseThrow();
+            });
+            Fx.call(() -> {
+                var summary = (Label) tab.getContent().lookup("#keyboardSummary");
+                assertEquals("Keyboard: Deutsch (Apple) → US (Windows)", summary.getText());
+                @SuppressWarnings("unchecked")
+                var layout = (ComboBox<RdpKeyboardLayout>) tab.getContent().lookup("#layout");
+                layout.setValue(RdpKeyboardLayout.GERMAN);
+                assertEquals("Keyboard: Deutsch (Apple) → Deutsch (Windows)", summary.getText());
+                return null;
             });
             for (boolean closeTab : List.of(false, true)) {
                 Fx.call(() -> {
@@ -406,6 +416,11 @@ class AppLifecycleTest {
                 if (!closeTab) {
                     waitUntil(() -> Fx.call(() -> ((Label) tab.getContent().lookup("#status"))
                             .getText().equals("Connection cancelled.")));
+                    Fx.call(() -> {
+                        assertEquals(RdpKeyboardLayout.US,
+                                ((ComboBox<?>) tab.getContent().lookup("#layout")).getValue());
+                        return null;
+                    });
                 }
             }
         }
@@ -837,7 +852,7 @@ class AppLifecycleTest {
         Fx.call(() -> {
             button(stage, "Edit").fire();
             var window = editor();
-            var list = (ListView<?>) window.getScene().getRoot().lookup(".list-view");
+            var list = (ListView<?>) window.getScene().lookup("#desktopEndpointList");
             list.getSelectionModel().selectFirst();
             changeEndpoint(window, "Edit endpoint", "Edit RDP endpoint", dialog -> {
                 assertEquals("win.example.test", field(dialog, "windowsHost").getText());
@@ -902,6 +917,53 @@ class AppLifecycleTest {
         button(editor, action).fire();
         assertTrue(complete.isDone(), "Endpoint dialog must load");
         complete.join();
+    }
+
+    /**
+     * Saves and selects two KVM devices in the production editor without an SSH target.
+     *
+     * @throws Exception if the editor or repository cannot complete the fixture
+     */
+    @Test
+    void kvmOnlyProfileEditsAndSelectsEachDevice() throws Exception {
+        ConfigurationRepository repo = start(false, (target, credentials) -> fail("KVM must not open SSH"));
+        Fx.call(() -> {
+            button(stage, "New profile").fire();
+            var window = editor();
+            field(window, "profileName").setText("KVM lab");
+            ((CheckBox) window.getScene().getRoot().lookupAll(".check-box").stream()
+                    .filter(n -> n instanceof CheckBox c && c.getText().equals("Enable SSH target"))
+                    .findFirst().orElseThrow()).setSelected(false);
+            showSettings(window, "KVM endpoints");
+            changeEndpoint(window, "Add KVM endpoint", "Add KVM endpoint", dialog -> {
+                field(dialog, "kvmName").setText("JetKVM 1");
+                field(dialog, "kvmUrl").setText("ssh://jetkvm1");
+                ((Button) ((DialogPane) dialog.getScene().getRoot()).lookupButton(ButtonType.OK)).fire();
+                assertTrue(dialog.isShowing());
+                assertTrue(((Label) dialog.getScene().lookup("#kvmUrlValidation")).getText().contains("HTTP"));
+                field(dialog, "kvmUrl").setText("http://jetkvm1/");
+            }, ButtonType.OK);
+            changeEndpoint(window, "Add KVM endpoint", "Add KVM endpoint", dialog -> {
+                field(dialog, "kvmName").setText("JetKVM 2");
+                field(dialog, "kvmUrl").setText("http://jetkvm2/");
+            }, ButtonType.OK);
+            button(window, "Save").fire();
+            return null;
+        });
+        waitUntil(AppLifecycleTest::profileEditorClosed);
+        var saved = repo.load().getProfiles().getLast();
+        assertNull(saved.sshTarget());
+        assertEquals(List.of("http://jetkvm1/", "http://jetkvm2/"),
+                saved.getKvmEndpoints().stream().map(KvmEndpoint::url).toList());
+        Fx.call(() -> {
+            var selector = (ComboBox<?>) stage.getScene().lookup("#kvmEndpoint");
+            assertEquals(saved.getKvmEndpoints(), selector.getItems());
+            assertFalse(selector.isDisabled());
+            assertEquals(saved.getKvmEndpoints().getFirst(), selector.getValue());
+            selector.getSelectionModel().selectLast();
+            assertEquals(saved.getKvmEndpoints().getLast(), selector.getValue());
+            return null;
+        });
     }
 
     /**

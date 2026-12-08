@@ -5,6 +5,7 @@ import static java.nio.file.StandardOpenOption.*;
 import com.google.gson.*;
 
 import de.kneitzel.model.AppConfig;
+import de.kneitzel.model.RdpKeyboardLayout;
 import de.kneitzel.model.X11Mode;
 import de.neitzel.core.config.ApplicationDirectories;
 
@@ -67,25 +68,42 @@ public class ConfigurationRepository {
                     || !root.getAsJsonObject().getAsJsonPrimitive("schemaVersion").isNumber())
                 throw new IllegalArgumentException("Schema version must be an integer");
             int version = root.getAsJsonObject().get("schemaVersion").getAsBigDecimal().intValueExact();
-            if (version != 1 && version != 2 && version != AppConfig.VERSION)
+            if (version < 1 || version > AppConfig.VERSION)
                 throw new IllegalArgumentException("Unsupported configuration version");
             checkStoredIds(root);
+            if (version < 4) addLegacyKeyboardLayouts(root.getAsJsonObject());
             AppConfig config = gson.fromJson(root, AppConfig.class);
             if (version == 1) Configurations.validateVersionOneProfiles(config);
-            if (version < AppConfig.VERSION) {
+            if (version < 3) {
                 for (var profile : config.getProfiles()) {
                     if (profile.sshTarget() != null) {
                         profile.sshTarget().setX11Mode(X11Mode.SYSTEM);
                         profile.sshTarget().setAllowPrivateX11(false);
                     }
                 }
-                config.setSchemaVersion(AppConfig.VERSION);
             }
+            config.setSchemaVersion(AppConfig.VERSION);
             Configurations.validate(config);
             return config;
         } catch (IOException | RuntimeException e) {
             blocked = true;
             throw new IOException("Cannot read configuration. Original preserved: " + file, e);
+        }
+    }
+
+    /**
+     * Supplies the legacy default for record components that Gson otherwise reads as null.
+     *
+     * @param root validated configuration tree from before keyboard layout settings
+     */
+    private static void addLegacyKeyboardLayouts(JsonObject root) {
+        if (!root.has("profiles")) return;
+        for (JsonElement value : root.getAsJsonArray("profiles")) {
+            JsonObject profile = value.getAsJsonObject();
+            if (!profile.has("desktopEndpoints")) continue;
+            for (JsonElement desktop : profile.getAsJsonArray("desktopEndpoints")) {
+                desktop.getAsJsonObject().addProperty("keyboardLayout", RdpKeyboardLayout.LEGACY.name());
+            }
         }
     }
 
@@ -99,7 +117,8 @@ public class ConfigurationRepository {
         JsonObject object = element.getAsJsonObject();
         for (String key :
                 java.util.List.of(
-                        "profiles", "targets", "desktopEndpoints", "portMappings", "commands", "assignments")) {
+                        "profiles", "targets", "desktopEndpoints", "kvmEndpoints", "portMappings", "commands",
+                        "assignments", "keyboardRuleSets")) {
             if (!object.has(key)) continue;
             JsonElement children = object.get(key);
             if (!children.isJsonArray())

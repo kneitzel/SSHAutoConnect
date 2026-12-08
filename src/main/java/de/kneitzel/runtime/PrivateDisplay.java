@@ -36,6 +36,8 @@ final class PrivateDisplay implements AutoCloseable {
     private final boolean restricted;
     /** Whether the display presents one native window per top-level X11 window. */
     private final boolean rootless;
+    /** Keyboard settings captured before opening this transport. */
+    private final X11Keyboard keyboard;
     /** Dedicated server, never shared between transports. */
     private volatile LocalX11Server server;
     /** Whether the server has accepted a local connection. */
@@ -59,36 +61,71 @@ final class PrivateDisplay implements AutoCloseable {
     private volatile boolean granted;
     /** Guards idempotent terminal shutdown. */
     private volatile boolean closed;
+    /** Prevents reusing a corrupted or terminated helper and its revoked cookie. */
+    private volatile boolean unavailable;
     /** Restricts this display to one transport registration. */
     private boolean registered;
 
-    /** Creates per-session authorizations and defers the server until an X client arrives. */
+    /**
+     * Creates per-session authorizations and defers the server until an X client arrives.
+     * @param launcher separately installed WeirdX executable
+     * @param failureStatus receives display failures for the SSH tab
+     * @param restricted whether the startup authorization is restricted
+     * @param rootless whether managed X windows get separate native stages
+     * @param keyboard snapshot of this integrated display's keyboard settings
+     */
     PrivateDisplay(Path launcher, java.util.function.Consumer<String> failureStatus, boolean restricted,
-                   boolean rootless) {
+                   boolean rootless, X11Keyboard keyboard) {
         this.launcher = launcher;
         this.failureStatus = failureStatus;
         this.restricted = restricted;
         this.rootless = rootless;
+        this.keyboard = keyboard;
         var random = new SecureRandom();
         random.nextBytes(proxy);
         random.nextBytes(local);
         deadlines.setRemoveOnCancelPolicy(true);
     }
 
-    /** Starts exactly one server and opens a standard X11 connection for the arriving client. */
-    private SocketChannel connect() throws IOException {
+    /**
+     * Checks that an eagerly started helper remained available through SSH authentication.
+     * @return whether the private display listener can serve new terminal channels
+     */
+    boolean active() {
+        var current = server;
+        return ready && !unavailable && !closed && current != null && current.process().isAlive();
+    }
+
+    /**
+     * Starts the helper at profile connection time and checks that it accepts a socket connection.
+     * @throws IOException if the optional helper cannot launch or become ready
+     */
+    void prepare() throws IOException {
+        try (var socket = connectToHelper(false)) {
+            // Reaching the socket proves local readiness before a remote client is admitted.
+        }
+    }
+
+    /**
+     * Starts the helper if needed and opens one stream for the caller.
+     * @param requireGrant whether this stream carries a forwarded client
+     * @return connected private X11 stream
+     * @throws IOException if startup or connection fails
+     */
+    private SocketChannel connectToHelper(boolean requireGrant) throws IOException {
         synchronized (startup) {
-            if (!granted) throw new IOException("Display closed");
+            if (closed || unavailable || (requireGrant && !granted)) throw new IOException("Display unavailable");
             if (server != null) return server.connect();
             try {
                 synchronized (this) {
-                    if (!granted) throw new IOException("Display closed");
-                    server = LocalX11Server.start(launcher, local, restricted, rootless);
+                    if (closed) throw new IOException("Display closed");
+                    server = LocalX11Server.start(launcher, local, restricted, rootless, keyboard);
                 }
                 SocketChannel socket = server.connect();
                 ready = true;
                 server.process().onExit().thenRun(() -> {
                     if (!closed) {
+                        unavailable = true;
                         revoke();
                         failureStatus.accept("WeirdX server stopped. This SSH shell remains available.");
                     }
@@ -101,33 +138,43 @@ final class PrivateDisplay implements AutoCloseable {
                     server = null;
                 }
                 if (!closed) {
+                    unavailable = true;
                     revoke();
-                    failureStatus.accept("Could not start the optional WeirdX server. Check its installation.");
+                    failureStatus.accept(failure instanceof LocalX11Server.UnsupportedKeyboardException
+                            ? failure.getMessage() + " SSH shell available."
+                            : "Could not start the optional WeirdX server. Check its installation.");
                 }
                 throw failure;
             }
         }
     }
 
-    /** Installs this transport's listener and enables admission after x11-req succeeds. */
+    /**
+     * Registers the transport handler once and requests X11 forwarding for this shell channel.
+     * @param ssh authenticated owner of all forwarded X11 streams
+     * @param session shell channel on which to send the X11 forwarding request
+     * @throws IOException if the display closes or the server refuses forwarding
+     */
     void negotiate(SSHClient ssh, Session session) throws IOException {
         synchronized (this) {
-            if (closed || registered) throw new IOException("Display unavailable");
-            registered = true;
-            ssh.registerX11Forwarder(channel -> {
-                try {
-                    handle(ssh, channel);
-                } catch (IOException failure) {
-                    // Admission and teardown own the SSH OPEN/CLOSE handshake. Propagating a
-                    // post-close error here makes SSHJ send a second OPEN_FAILURE.
-                    System.getLogger(PrivateDisplay.class.getName()).log(System.Logger.Level.DEBUG,
-                            "X11 channel ended ({0})", failure.getClass().getSimpleName());
-                }
-            });
+            if (closed || unavailable) throw new IOException("Display unavailable");
+            if (!registered) {
+                ssh.registerX11Forwarder(channel -> {
+                    try {
+                        handle(ssh, channel);
+                    } catch (IOException failure) {
+                        // Admission and teardown own the SSH OPEN/CLOSE handshake. Propagating a
+                        // post-close error here makes SSHJ send a second OPEN_FAILURE.
+                        System.getLogger(PrivateDisplay.class.getName()).log(System.Logger.Level.DEBUG,
+                                "X11 channel ended ({0})", failure.getClass().getSimpleName());
+                    }
+                });
+                registered = true;
+            }
         }
         session.reqX11Forwarding(LocalX11Server.AUTHENTICATION, HexFormat.of().formatHex(proxy), 0);
         synchronized (this) {
-            if (closed) throw new IOException("Display has stopped");
+            if (closed || unavailable) throw new IOException("Display has stopped");
             granted = true;
         }
     }
@@ -230,7 +277,7 @@ final class PrivateDisplay implements AutoCloseable {
     /** Forwards the server's setup response, then streams ordinary bytes in both directions. */
     private void relay(Channel.Forwarded channel, InputStream sshInput, byte[] setup) throws IOException {
         Thread down = null;
-        try (var socket = connect()) {
+        try (var socket = connectToHelper(true)) {
             var localInput = new DataInputStream(Channels.newInputStream(socket));
             var sshOutput = channel.getOutputStream();
             var owner = Thread.currentThread();

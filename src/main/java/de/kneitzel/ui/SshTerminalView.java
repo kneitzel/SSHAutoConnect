@@ -2,8 +2,8 @@ package de.kneitzel.ui;
 
 import com.techsenger.jeditermfx.core.model.JediTerminal;
 import com.techsenger.jeditermfx.core.util.TermSize;
-import com.techsenger.jeditermfx.ui.JediTermFxWidget;
 
+import de.kneitzel.model.KeyboardRule;
 import de.kneitzel.runtime.SshShell;
 
 import javafx.application.Platform;
@@ -12,11 +12,14 @@ import javafx.scene.Node;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
+import javafx.scene.input.KeyCode;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.HBox;
 import javafx.stage.Stage;
 import javafx.stage.Window;
 
+import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 
 /** Owns the terminal widget and the lifetime of one shell Dockable. */
@@ -31,7 +34,7 @@ public final class SshTerminalView extends BorderPane {
     private final String readyMessage;
 
     /** Terminal renderer and its emulator worker. */
-    private final JediTermFxWidget terminal = new SshTerminalWidget();
+    private final SshTerminalWidget terminal;
 
     /** Displays opening, disconnect, and shell exit results. */
     private final Label status = new Label("Opening terminal…");
@@ -53,11 +56,15 @@ public final class SshTerminalView extends BorderPane {
      *
      * @param opener opens the chosen connection outside the FX thread
      * @param readyMessage initial status after the shell attaches
+     * @param appleOptionText whether Option can generate text
+     * @param keyboardRules resolved replacements for this shell
      * @param toggleFullScreen action for this Dockable's window
      */
-    public SshTerminalView(ShellOpener opener, String readyMessage, Runnable toggleFullScreen) {
+    public SshTerminalView(ShellOpener opener, String readyMessage, boolean appleOptionText,
+                           List<KeyboardRule> keyboardRules, Runnable toggleFullScreen) {
         this.opener = opener;
         this.readyMessage = readyMessage;
+        terminal = new SshTerminalWidget(appleOptionText, keyboardRules);
         setCenter(terminal.getPane());
         Button fullScreen = new Button();
         var host = sceneProperty().flatMap(Scene::windowProperty);
@@ -93,6 +100,16 @@ public final class SshTerminalView extends BorderPane {
         HBox controls = new HBox(8, fullScreen, status);
         controls.setPadding(new Insets(4, 8, 4, 8));
         setTop(controls);
+    }
+
+    /**
+     * Checks whether a keyboard-rule target can be encoded in a terminal.
+     * @param key virtual target key
+     * @param modifiers requested target modifiers
+     * @return whether the entire target chord can be sent as terminal input
+     */
+    public static boolean supportsKeyboardChord(KeyCode key, Set<KeyCode> modifiers) {
+        return SshTerminalWidget.supportsChord(key, modifiers);
     }
 
     /** Creates an interactive shell with the terminal's measured geometry. */

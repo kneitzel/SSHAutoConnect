@@ -46,6 +46,7 @@ public final class LegacyMigration {
                 Profile p = new Profile();
                 p.setName(entry.getKey());
                 SshConfig t = new SshConfig();
+                t.setX11Mode(X11Mode.SYSTEM);
                 p.getTargets().add(t);
                 config.getProfiles().add(p);
                 if (!entry.getValue().isJsonObject()) {

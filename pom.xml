@@ -3,7 +3,7 @@
     <modelVersion>4.0.0</modelVersion>
     <groupId>de.kneitzel</groupId>
     <artifactId>SshAutoConnect</artifactId>
-    <version>1.1.0</version>
+    <version>1.1.1-SNAPSHOT</version>
     <properties>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <maven.compiler.release>25</maven.compiler.release>
@@ -13,9 +13,10 @@
         <jpackage.input>${project.build.directory}/jpackage/input</jpackage.input>
         <jpackage.skip>false</jpackage.skip>
         <jeditermfx.revision>03e7d5ba9049f6eacbb905a6a8747139bae9d84d</jeditermfx.revision>
-        <neitzellib.revision>ed8e60aa6a29c763de4b3b8a8264c2c1da6ff299</neitzellib.revision>
+        <neitzellib.revision>29092cdbff3a3098b07db437224de3e8570e5620</neitzellib.revision>
 
         <!-- Dependency versions -->
+        <ceffx.version>1.0.0-20261112.230452-99</ceffx.version>
         <gson.version>2.13.2</gson.version>
         <java-keyring.version>1.0.4</java-keyring.version>
         <javafx.version>27.0.1.1</javafx.version>
@@ -24,7 +25,7 @@
         <jsch.version>2.28.8</jsch.version>
         <junit.version>6.1.3</junit.version>
         <lombok.version>1.18.48</lombok.version>
-        <neitzellib.version>1.0.10</neitzellib.version>
+        <neitzellib.version>1.0.11-SNAPSHOT</neitzellib.version>
         <pty4j.version>0.14.0</pty4j.version>
         <slf4j.version>2.0.17</slf4j.version>
         <sshj.version>0.41.2</sshj.version>
@@ -48,6 +49,13 @@
             <snapshots>
                 <enabled>false</enabled>
             </snapshots>
+        </repository>
+        <repository>
+            <id>techsenger-snapshots</id>
+            <url>https://repo.repsy.io/mvn/techsenger/snapshots</url>
+            <releases>
+                <enabled>false</enabled>
+            </releases>
         </repository>
     </repositories>
     <dependencyManagement>
@@ -95,6 +103,11 @@
         </dependencies>
     </dependencyManagement>
     <dependencies>
+        <dependency>
+            <groupId>com.techsenger.ceffx</groupId>
+            <artifactId>ceffx-core</artifactId>
+            <version>${ceffx.version}</version>
+        </dependency>
         <dependency>
             <groupId>com.hierynomus</groupId>
             <artifactId>sshj</artifactId>
@@ -262,6 +275,7 @@
                         </goals>
                         <configuration>
                             <includeScope>runtime</includeScope>
+                            <useBaseVersion>false</useBaseVersion>
                             <outputDirectory>${project.build.directory}/lib</outputDirectory>
                         </configuration>
                     </execution>
@@ -334,6 +348,7 @@
                                 <mkdir dir="${jpackage.input}/lib" />
                                 <copy file="${project.build.directory}/${project.build.finalName}.jar" todir="${jpackage.input}" />
                                 <copy file="${project.basedir}/LICENSE.md" todir="${jpackage.input}" />
+                                <copy file="${project.basedir}/THIRD-PARTY-LICENSES.md" todir="${jpackage.input}" />
                                 <copy todir="${jpackage.input}/lib">
                                     <fileset dir="${project.build.directory}/lib" includes="*.jar" />
                                 </copy>
@@ -348,6 +363,7 @@ os.name=${os.name}
 os.arch=${os.arch}
 javafx.version=${javafx.version}
 sshj.version=${sshj.version}
+ceffx.version=${ceffx.version}
 jeditermfx.version=${jeditermfx.version}
 jeditermfx.revision=${jeditermfx.revision}
 neitzellib.version=${neitzellib.version}
@@ -370,6 +386,8 @@ neitzellib.revision=${neitzellib.revision}
                                 <exec executable="${jpackage.executable}" failonerror="true">
                                     <arg value="--type" />
                                     <arg value="app-image" />
+                                    <arg value="--jlink-options" />
+                                    <arg value="--strip-debug --no-header-files --no-man-pages" />
                                     <arg value="--name" />
                                     <arg value="${app.name}" />
                                     <arg value="--app-version" />
@@ -391,6 +409,12 @@ neitzellib.revision=${neitzellib.revision}
                                     <arg value="--dest" />
                                     <arg value="${project.build.directory}/app" />
                                     <arg line="${jpackage.platform.args}" />
+                                </exec>
+                                <exec executable="${java.home}/bin/java" failonerror="true">
+                                    <arg file="${project.basedir}/scripts/PackageCef.java" />
+                                    <arg file="${project.build.directory}/app" />
+                                    <arg file="${project.basedir}/.build/cef-downloads" />
+                                    <arg file="${project.basedir}/src/main/packaging/cef/CEFFX-LICENSE.txt" />
                                 </exec>
                             </target>
                         </configuration>

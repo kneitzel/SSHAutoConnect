@@ -2,6 +2,7 @@ package de.kneitzel.ui;
 
 import de.kneitzel.model.DesktopEndpoint;
 import de.kneitzel.model.DesktopProtocol;
+import de.kneitzel.model.RdpKeyboardLayout;
 
 import lombok.Getter;
 import lombok.Setter;
@@ -30,6 +31,10 @@ public final class DesktopEndpointDraft {
     private String username;
     /** Optional Windows domain or computer name. */
     private String domain;
+    /** Layout expected by this Windows desktop. */
+    private RdpKeyboardLayout keyboardLayout;
+    /** Whether committed text is sent as Windows target keys. */
+    private boolean rdpTargetKeys;
 
     /**
      * Creates a draft for an existing endpoint or a new endpoint of the chosen protocol.
@@ -47,6 +52,8 @@ public final class DesktopEndpointDraft {
         windowsHost = saved == null || saved.windowsHost() == null ? "" : saved.windowsHost();
         username = saved == null || saved.username() == null ? "" : saved.username();
         domain = saved == null || saved.domain() == null ? "" : saved.domain();
+        keyboardLayout = saved == null ? RdpKeyboardLayout.LEGACY : saved.keyboardLayout();
+        rdpTargetKeys = saved != null && saved.rdpTargetKeys();
     }
 
     /**
@@ -68,6 +75,7 @@ public final class DesktopEndpointDraft {
         return new DesktopEndpoint(id, name.strip(), protocol, host.strip(), destinationPort,
                 viaSsh ? sshTargetId : null, protocol == DesktopProtocol.RDP ? identity : null,
                 protocol == DesktopProtocol.RDP ? username.strip() : null,
-                protocol == DesktopProtocol.RDP ? domain.strip() : null);
+                protocol == DesktopProtocol.RDP ? domain.strip() : null, keyboardLayout,
+                protocol == DesktopProtocol.RDP && rdpTargetKeys);
     }
 }

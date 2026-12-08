@@ -1,7 +1,8 @@
 # SSH Auto Connect
 
 JavaFX desktop manager for independent SSH profiles, local forwarding, named remote
-commands, a dockable SFTP file browser, embedded terminals, X11 forwarding, and RDP and VNC desktops.
+commands, a dockable SFTP file browser, embedded terminals, X11 forwarding, RDP and VNC desktops,
+and browser-based IP-KVM consoles.
 NeitzelLib supplies docking, FXML Component bindings, native configuration paths
 and Open/Quit tray lifecycle.
 
@@ -11,8 +12,11 @@ Use JDK 25 to verify and package the app.
 java scripts/Build.java clean verify
 ```
 
-Maven resolves NeitzelLib 1.0.10 and JediTermFX 2.0.0 from Gitea. The build
-script uses the isolated `.build/maven-repository` cache. [Gitea Maven package registry](https://gitea.neitzel.de/konrad/-/packages?type=maven)
+The build script installs the pinned NeitzelLib snapshot from GitHub source
+and resolves JediTermFX 2.0.0 from Gitea into the isolated
+`.build/maven-repository` cache. The package phase stages the pinned CEF and
+CEFFX native files for the build host in the app image.
+[Gitea Maven package registry](https://gitea.neitzel.de/konrad/-/packages?type=maven)
 To use a different local cache, pass `-Dmaven.repo.local=/path/to/cache`.
 You can invoke Maven directly with the same cache:
 
@@ -47,12 +51,30 @@ Create a profile and use **Enable SSH target** if it needs SSH. The
 **Desktop endpoints** tab stores named RDP and VNC settings. RDP can connect
 directly or through the profile's SSH target and can use a separate Windows
 certificate name. VNC uses the profile's SSH target. A profile containing only
-direct RDP endpoints needs no SSH target. The **X11** tab stores the local
+direct RDP or KVM endpoints needs no SSH target. In **KVM endpoints**, store
+each device’s name and HTTP or HTTPS address, including an explicit port if
+the device uses one. The editor checks the URL format when saving. The **X11** tab stores the local
 display backend, display and xauth overrides, and forwarding trust settings.
 
-Versions 1 and 2 open in memory with their original profile and target
-IDs, mappings, commands and saved credentials. Existing X11 settings migrate
-to **System display**. A successful save writes version 3. Renaming a profile, target or endpoint preserves its ID.
+Versions 1–3 open in memory with their original IDs, mappings, commands,
+desktop endpoints and saved credentials. Versions 1 and 2 migrate to
+**System display**. Version 3 keeps its saved backend. A successful save
+writes version 4. Renaming a profile, target or endpoint preserves its ID.
+
+Choose the active local keyboard input source in **Application settings**.
+For RDP, set the Windows layout in each desktop endpoint. **Previous
+behavior** keeps the original suggestion based on the application language.
+The RDP tab shows the effective layout and offers a temporary override before
+sign-in. New tabs use the latest saved settings. In the **X11** tab, select
+the initial virtual layout for the integrated display.
+
+Use **Application settings → Keyboard rule sets** to record a local shortcut
+and replace it with text or with a target key and modifiers. Select a preview
+destination to see the available outputs and to check the selected RDP layout.
+RDP previews show both Unicode and target keys when the server’s capability
+is unknown. Set a default in Application settings, then choose a set or
+**Built-in behavior** in an individual desktop endpoint or the profile’s
+**Keyboard** tab. Open sessions keep the rules they started with.
 
 Use **Connect** for SSH. Multiple SSH profiles can connect concurrently.
 Configured mappings bind to local loopback and connect to the remote host's
@@ -160,12 +182,78 @@ floating window. Drag the tab back or choose **Return to main** to redock it.
 Closing a terminal ends its shell. Disconnecting the profile closes its
 embedded terminals.
 
+## Keyboard settings
+
+In **Application settings**, select the active local keyboard source. With
+**German (Apple)**, finalized macOS Option characters are sent as text in
+the focused SSH terminal, RDP and VNC surfaces. Select **Use Option as Meta
+in SSH terminals** to send the terminal's Escape prefix instead. This setting
+also applies when the shell in an X11 tab has focus.
+
+Choose **German (Windows)** or **US (Windows)** per RDP endpoint. The tab
+allows a one-attempt override before sign-in. RDP sends Unicode when
+negotiated. **Send target keys** always uses the selected Windows layout's
+keys, including Right Alt+Q for @ on German Windows and Shift+2 on US
+Windows. Check that the selected layout still matches Windows if someone
+changes the layout in the remote session. The tab reports characters that
+have no direct key on the chosen layout.
+
+Use **Application settings** to create a named rule set. Record a local chord
+and select replacement text or a supported target chord. Select a default
+set globally or override it on a desktop endpoint or SSH profile. For
+example, Option+L → `@` requests text, while Option+L → Shift+2 requests those
+specific target keys. The preview shows both the Unicode and target-key
+paths when RDP capabilities are unknown. New sessions use the settings
+saved when their tab opens. VNC sends RFB keysyms whose interpretation
+depends on the server's keyboard mapping.
+
+## IP-KVM consoles
+
+In the profile editor, open **KVM endpoints** and add a name and a local
+HTTP or HTTPS address for each device. In the **Connection** tab select a
+device and choose **Open KVM**. Sign in through the device's page. Each
+open console has its own browser view and sign-in state. The device page
+handles keyboard and mouse when the console has focus.
+
+The console can float or enter **Full Screen**. Close its tab to end that
+console. If a device is unreachable, restore its connection, close its
+tab and open it again.
+
+The macOS ARM64, Windows x64 and Linux x64 app images include the CEFFX
+browser, its pinned Chromium runtime, helpers and license notices. The
+first console does not download additional browser files. The bundled
+CEFFX native build runs the Chromium processes without the Chromium sandbox.
+Use these consoles for trusted devices. Linux needs a desktop environment with the CEF system libraries, including GTK, NSS and
+X11 libraries. For development runs from a class folder, point the
+`sshautoconnect.cef.path` Java system property to the packaged
+`cef` directory alongside the application JAR.
+
 ## X11 forwarding
 
-Select an SSH profile and open **X11 Terminal** on the Connection tab.
-Each tab owns its SSH login, remote PTY and X11 forwarding. The profile’s
-regular **Connect** and **Disconnect** actions control its separate JSch session.
-The tab reports the selected backend and forwarding policy.
+In an SSH profile, open **X11** and set **X11 forwarding on Connect** to
+**Untrusted (-X)** or **Trusted (-Y)**. Save the profile, reconnect, then
+open **New terminal** on the Connection tab. The remote shell receives
+the forwarded `DISPLAY` if the server accepts the request. Forwarding on
+Connect starts out disabled. Use `-Y` only for applications and accounts
+you trust, since it grants wider X11 access.
+
+With forwarding enabled, **Connect** starts and checks the profile's
+WeirdX process. WeirdX displays its first window when a remote X11 program
+maps it. The profile's normal terminal tabs share that display through a
+dedicated SSH login. Commands, SFTP and port forwards still use the
+profile's regular SSH login. If WeirdX is unavailable, the application
+probes for a usable system X11 server and uses OpenSSH with the selected
+`-X` or `-Y` setting. Each system-display terminal runs its own OpenSSH
+login using OpenSSH's host-key and authentication settings. If neither
+display is available, a normal SSH shell remains available. The status shows
+the selected backend or reason for the fallback. **Disconnect** releases
+the profile's managed display and its terminal sessions.
+
+The separate **X11 Terminal** action on the Connection tab opens a tab
+with its own SSH login, remote PTY and display selection. Its settings are
+independent of **X11 forwarding on Connect**. The default **WeirdX, then
+system display** prefers WeirdX and probes the system display if WeirdX
+cannot start. Previously saved explicit backend choices remain effective.
 
 Choose **Open separate windows on the integrated display (rootless)** on the
 profile's **X11** tab to open each managed application window or dialog in its
@@ -176,35 +264,67 @@ Rootless menus and tooltips open as undecorated popups attached to their
 application window. GTK and Qt popup interaction is qualified with the
 trusted integrated backend.
 
+In the X11 profile settings, choose the German or US virtual keyboard for the
+integrated display. The global keyboard source and the SSH target's rules apply
+independently to each new display, including integrated fallback in Automatic
+mode. Use the WeirdX helper from the same test release for German Apple text,
+the German virtual keyboard or custom rules. The X11 Terminal reports the
+active backend. If the installed helper cannot accept the keyboard settings,
+the terminal reports that an update is needed and the SSH shell stays available.
+
+For **System display**, the local X server handles keystrokes in its own
+windows. In XQuartz on macOS, enable keymap synchronization (`sync_keymap`)
+to follow the active macOS layout. The `option_sends_alt` setting selects
+whether Option sends Alt or acts as the X11 layout group switch. Review these
+settings in XQuartz when typing characters such as `@` with Option.
+[XQuartz manual](https://github.com/XQuartz/xorg-server/blob/master/hw/xquartz/man/Xquartz.man)
+
 | Display backend | Behavior |
 | --- | --- |
-| System display | The existing Unix OpenSSH connection forwards to the profile’s display override, the launch environment’s `DISPLAY`, or the XQuartz launchd socket. OpenSSH owns authentication and cookies. Untrusted forwarding is the default. The profile can explicitly allow trusted forwarding. |
+| WeirdX, then system display | Starts and checks a private WeirdX server before opening the terminal. If the helper is unavailable, uses a verified local X11 display with the same trust setting. |
+| System display | OpenSSH forwards to the resolved local display. OpenSSH owns authentication and cookies. Untrusted forwarding is the default. The profile can explicitly allow trusted forwarding. |
 | Integrated display | A dedicated SSHJ login negotiates X11 forwarding. The first client with a valid setup starts the separately installed WeirdX server. WeirdX presents the tab’s private display as a virtual desktop or as separate windows according to the profile. Closing the last X window leaves the shell and helper available for the next program. Closing the terminal ends the owned login and helper. |
 | Integrated display — untrusted forwarding | The same private server starts with a restricted authorization for all forwarded clients. This profile hides SECURITY administration and protects trusted resources, root image data and global input. Individual applications can require operations outside the restricted policy. |
 | Automatic | An authenticated `xdpyinfo` check selects a usable system display. A missing discovered display can use WeirdX when the profile allows integrated fallback. The selected trust level determines the integrated policy. Display and authorization failures, missing probe tools and timeouts are reported in the tab. |
 
 ### Optional private display server
 
+To use the standalone WeirdX JAR, copy `sshautoconnect-weirdx-standalone.jar`
+to `app/lib/` in the Windows app image. On macOS, the equivalent is
+`SSHAutoConnect.app/Contents/app/lib/`. On Linux, use `lib/app/lib/` in the
+app image. Add it before signing macOS bundles. SSHAutoConnect runs the JAR
+as a separate process with its bundled Java and JavaFX base and graphics.
+Distribute the matching WeirdX source archive alongside the JAR.
+
 Download the archive for your platform and unpack it as a separate application.
 Keep the whole image together. [SSHAutoConnect-WeirdX 2.0.0](https://github.com/kneitzel/WeirdX/releases/tag/v2.0.0)
 On macOS, install `SSHAutoConnect-WeirdX.app` in Applications. On any supported platform,
 set the `SSHAUTOCONNECT_WEIRDX` environment variable or the
 `sshautoconnect.weirdx.launcher` Java system property to the absolute path of
-its executable. The app also looks for `SSHAutoConnect-WeirdX` or
+its executable or standalone JAR. An explicit path takes precedence over the
+JAR in the app image.
+Without either, the app also looks for `SSHAutoConnect-WeirdX` or
 `SSHAutoConnect-WeirdX.exe` on `PATH`.
 
-When a private X11 tab opens, it looks for the launcher. If the launcher is
-unavailable, the tab opens a regular SSH shell and reports how to enable X11.
-An authorized X11 client starts one server per tab. Each forwarded connection
-uses standard X11 over its own stream on the tab's local Unix-domain socket.
-The socket and its Xauthority file live in a per-tab directory with access
-restricted to the local user. Closing the tab ends the server and removes
-those files.
+The explicit **Integrated display** modes for the separate **X11 Terminal**
+start the private helper on demand when an authorized X11 client connects.
+A profile using **X11 forwarding on Connect** prepares its helper during
+connection setup. Each forwarded client uses
+standard X11 over its own stream on the local Unix-domain socket. The socket
+and Xauthority file live in a directory restricted to the local user.
+Closing the separate tab or disconnecting the profile releases the
+corresponding helper and removes its files.
 
 The system backend requires OpenSSH and local `xauth`. Use **Local xauth
 executable** to set an absolute override. Automatic mode also needs
 `xdpyinfo` when it probes an existing display. On macOS those tools can
-come from XQuartz. The remote `sshd` needs `X11Forwarding yes` and working
+come from XQuartz. On Windows, use a current Win32 OpenSSH client and a
+local X server that listens on loopback TCP and requires Xauthority.
+Ensure `xdpyinfo.exe` and `xauth.exe` are on `PATH` or set the profile's
+xauth override. The Windows probe checks the profile's local display
+override, then `DISPLAY`, then `127.0.0.1:0`. Untrusted forwarding
+requires the server's X SECURITY extension.
+The remote `sshd` needs `X11Forwarding yes` and working
 `xauth` for either backend. The integrated shell stays available with a
 status message if the server refuses forwarding.
 
@@ -215,8 +335,9 @@ before opening an integrated tab. Clients admitted under the same trust
 policy can share resources inside their private display. Two remote logins
 under the same Unix account can use that account’s shared Xauthority entries,
 including entries from trusted sessions. Use separate remote accounts when
-applications need separate security domains. The helper has no local display
-listener. A helper without usable SECURITY rejects the untrusted connection.
+applications need separate security domains. The helper listens on a local
+Unix-domain socket and opens no TCP port. A helper without usable SECURITY
+rejects the untrusted connection.
 
 The integrated tab and system display selection were exercised with Linux
 Xvfb and OpenSSH. The earlier macOS system test used OpenSSH 10.5p1 and
@@ -328,10 +449,10 @@ still compiles/stages the application. The old `--skip-build` flag remains an al
 On Windows use `-SkipTests` (alias `-SkipBuild`) with the PowerShell wrapper.
 Additional Maven options are forwarded by both wrappers.
 
-The image's `notices/` directory contains the runtime inventory in
-`components.properties` and `runtime-dependencies.txt`, and the OpenJFX
-license and third-party notices. The optional WeirdX image has its own Java
-runtime and license notices and is installed separately.
+The image includes [the bilingual license inventory](THIRD-PARTY-LICENSES.md)
+and the build-specific inventory and notices under `notices/`. The optional
+WeirdX JAR uses the app image's runtime in a separate process. The separately
+available WeirdX app image includes its own runtime.
 
 Run `./prototypes/private-x11/verify-ui.sh --package` to rebuild from sources
 on Linux and drive the installed launcher against an isolated OpenSSH fixture.
@@ -360,4 +481,7 @@ report records the test environments and remaining checks.
 
 ## License
 
-This project is licensed under the [MIT License](LICENSE.md). Earlier versions were published under the Unlicense. The independently distributed WeirdX server uses GPL-2.0-or-later.
+This project is licensed under the [MIT License](LICENSE.md). Earlier versions
+were published under the Unlicense. See the [German and English license
+inventory](THIRD-PARTY-LICENSES.md) for all shipped components, including the
+separate WeirdX server under GPL-2.0-or-later.

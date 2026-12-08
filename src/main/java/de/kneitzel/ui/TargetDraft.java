@@ -1,6 +1,8 @@
 package de.kneitzel.ui;
 
+import de.kneitzel.model.X11ForwardingMode;
 import de.kneitzel.model.X11Mode;
+import de.kneitzel.model.X11KeyboardLayout;
 
 import lombok.Getter;
 import lombok.Setter;
@@ -31,14 +33,18 @@ public class TargetDraft {
     private String x11Display = "";
     /** Optional local xauth executable path. */
     private String xauthPath = "";
+    /** X11 forwarding applied to ordinary terminal tabs on this profile's connection. */
+    private X11ForwardingMode x11Forwarding = X11ForwardingMode.DISABLED;
     /** Whether the profile requests trusted X11 forwarding. */
     private boolean trustedX11;
     /** Backend choice for newly opened X11 terminals. */
-    private X11Mode x11Mode = X11Mode.SYSTEM;
+    private X11Mode x11Mode = X11Mode.WEIRDX_FIRST;
     /** Allows automatic mode to use the private display's shared trust domain. */
     private boolean allowPrivateX11;
     /** Whether the integrated display uses separate native windows. */
     private boolean rootlessX11;
+    /** Initial virtual keyboard layout selected for the integrated display. */
+    private X11KeyboardLayout x11KeyboardLayout = X11KeyboardLayout.US;
     /** Remote directory proposed for uploads. */
     private String uploadDirectory = "/tmp/";
     /** Whether the edited target should connect at startup. */

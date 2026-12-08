@@ -31,6 +31,22 @@ public interface SshTransport extends AutoCloseable {
     boolean connected();
 
     /**
+     * Prepares optional terminal forwarding for the current authenticated transport.
+     * @param settings captured profile forwarding policy
+     * @param credentials session authentication material
+     * @param keyboard private display input settings
+     * @throws InterruptedException if connection preparation is cancelled
+     */
+    default void prepareX11(SshConfig settings, Credentials credentials, X11Keyboard keyboard)
+            throws InterruptedException { }
+
+    /**
+     * Reports forwarding setup independently of ordinary SSH readiness.
+     * @return current forwarding status, or an empty string when disabled
+     */
+    default String x11Status() { return ""; }
+
+    /**
      * Opens a shell with a remote pseudo-terminal on this authenticated transport.
      *
      * @param columns initial terminal width in cells

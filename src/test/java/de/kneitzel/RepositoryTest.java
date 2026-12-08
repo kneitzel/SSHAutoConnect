@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import de.kneitzel.config.*;
 import de.kneitzel.model.*;
+import javafx.scene.input.KeyCode;
 
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.io.TempDir;
@@ -47,6 +48,7 @@ class RepositoryTest {
         var source = config();
         var profile = source.getProfiles().getFirst();
         var target = profile.sshTarget();
+        target.setX11Mode(X11Mode.SYSTEM);
         target.setAutoConnect(true);
         target.setSaveCredentials(true);
         target.setEncryptedCredentials(new SecretEnvelope(1, "key", "nonce", "ciphertext"));
@@ -61,23 +63,27 @@ class RepositoryTest {
         var gson = new com.google.gson.Gson();
         var v1 = gson.toJsonTree(source).getAsJsonObject();
         v1.addProperty("schemaVersion", 1);
+        v1.remove("keyboardSource");
         var storedProfile = v1.getAsJsonArray("profiles").get(0).getAsJsonObject();
         storedProfile.remove("desktopEndpoints");
+        storedProfile.remove("kvmEndpoints");
         var storedTarget = storedProfile.getAsJsonArray("targets").get(0).getAsJsonObject();
         storedTarget.remove("x11Display");
         storedTarget.remove("xauthPath");
         storedTarget.remove("trustedX11");
+        storedTarget.remove("x11Mode");
+        storedTarget.remove("x11KeyboardLayout");
         Path file = temp.resolve("config.json");
         Files.writeString(file, v1.toString());
 
         var repository = new ConfigurationRepository(file);
         var loaded = repository.load();
-        assertEquals(3, loaded.getSchemaVersion());
+        assertEquals(AppConfig.VERSION, loaded.getSchemaVersion());
         assertEquals(v1.toString(), Files.readString(file));
         assertEquals(gson.toJsonTree(source), gson.toJsonTree(loaded));
         repository.save(loaded);
         assertEquals(gson.toJsonTree(source), gson.toJsonTree(repository.load()));
-        assertTrue(Files.readString(file).contains("\"schemaVersion\": 3"));
+        assertTrue(Files.readString(file).contains("\"schemaVersion\": " + AppConfig.VERSION));
     }
 
     /** Preserves the external system policy and options when upgrading a v2 document. */
@@ -91,11 +97,13 @@ class RepositoryTest {
         var gson = new com.google.gson.Gson();
         var root = gson.toJsonTree(settings).getAsJsonObject();
         root.addProperty("schemaVersion", 2);
+        root.remove("keyboardSource");
         var stored = root.getAsJsonArray("profiles").get(0).getAsJsonObject()
                 .getAsJsonArray("targets").get(0).getAsJsonObject();
         stored.remove("x11Mode");
         stored.remove("allowPrivateX11");
         stored.remove("rootlessX11");
+        stored.remove("x11KeyboardLayout");
         var file = temp.resolve("x11.json");
         Files.writeString(file, gson.toJson(root));
         var repository = new ConfigurationRepository(file);
@@ -119,6 +127,178 @@ class RepositoryTest {
         var recovery = new ConfigurationRepository(file);
         assertThrows(IOException.class, recovery::load);
         assertThrows(IOException.class, () -> recovery.save(upgraded));
+    }
+
+    /**
+     * A new profile defaults to WeirdX first while explicit saved modes keep their old semantics.
+     * @throws IOException if the configuration cannot be saved or reloaded
+     */
+    @Test
+    void defaultsToWeirdXFirstUnlessAnExistingBackendWasSaved() throws IOException {
+        var settings = config();
+        var target = settings.getProfiles().getFirst().sshTarget();
+        assertEquals(X11Mode.WEIRDX_FIRST, target.getX11Mode());
+        assertEquals(X11ForwardingMode.DISABLED, target.getX11Forwarding());
+        var repository = new ConfigurationRepository(temp.resolve("display-modes.json"));
+        for (var mode : X11Mode.values()) {
+            target.setX11Mode(mode);
+            repository.save(settings);
+            assertEquals(mode, repository.load().getProfiles().getFirst().sshTarget().getX11Mode());
+        }
+    }
+
+    /**
+     * Loads old profile data with connection forwarding disabled, then round-trips both trust choices.
+     * @throws IOException if the fixture cannot be read or saved
+     */
+    @Test
+    void connectionX11PolicyIsAdditiveAndIndependentOfTheSeparateTerminal() throws IOException {
+        var settings = config();
+        var target = settings.getProfiles().getFirst().sshTarget();
+        target.setX11Mode(X11Mode.PRIVATE_UNTRUSTED);
+        target.setTrustedX11(true);
+        var gson = new com.google.gson.Gson();
+        var root = gson.toJsonTree(settings).getAsJsonObject();
+        root.getAsJsonArray("profiles").get(0).getAsJsonObject().getAsJsonArray("targets")
+                .get(0).getAsJsonObject().remove("x11Forwarding");
+        var file = temp.resolve("connection-x11.json");
+        Files.writeString(file, gson.toJson(root));
+        var repository = new ConfigurationRepository(file);
+        var loaded = repository.load();
+        var migrated = loaded.getProfiles().getFirst().sshTarget();
+        assertEquals(X11ForwardingMode.DISABLED, migrated.getX11Forwarding());
+        assertEquals(X11Mode.PRIVATE_UNTRUSTED, migrated.getX11Mode());
+        assertTrue(migrated.isTrustedX11());
+        for (var mode : X11ForwardingMode.values()) {
+            migrated.setX11Forwarding(mode);
+            repository.save(loaded);
+            var reloaded = repository.load().getProfiles().getFirst().sshTarget();
+            assertEquals(mode, reloaded.getX11Forwarding());
+            assertEquals(X11Mode.PRIVATE_UNTRUSTED, reloaded.getX11Mode());
+            assertTrue(reloaded.isTrustedX11());
+        }
+    }
+
+    /**
+     * Upgrades v3 endpoints and private X11 settings, then saves independent layouts.
+     *
+     * @throws IOException if the fixture cannot be read or saved
+     */
+    @Test
+    void migratesVersionThreeAndPreservesSavedKeyboardLayouts() throws IOException {
+        var source = config();
+        var profile = source.getProfiles().getFirst();
+        var target = profile.sshTarget();
+        target.setX11Mode(X11Mode.AUTOMATIC);
+        target.setAllowPrivateX11(true);
+        target.setRootlessX11(true);
+        var direct = new DesktopEndpoint("direct", "Direct", DesktopProtocol.RDP,
+                "office.example.test", 3389, null, "office.example.test", null, null);
+        var forwarded = new DesktopEndpoint("via-ssh", "Forwarded", DesktopProtocol.RDP,
+                "localhost", 3389, target.getId(), "lab.example.test", null, null);
+        profile.getDesktopEndpoints().addAll(java.util.List.of(direct, forwarded));
+
+        var gson = new com.google.gson.Gson();
+        var stored = gson.toJsonTree(source).getAsJsonObject();
+        stored.addProperty("schemaVersion", 3);
+        stored.remove("keyboardSource");
+        var storedProfile = stored.getAsJsonArray("profiles").get(0).getAsJsonObject();
+        storedProfile.remove("kvmEndpoints");
+        storedProfile.getAsJsonArray("targets").get(0).getAsJsonObject().remove("x11KeyboardLayout");
+        for (var desktop : storedProfile.getAsJsonArray("desktopEndpoints")) {
+            desktop.getAsJsonObject().remove("keyboardLayout");
+            desktop.getAsJsonObject().remove("rdpTargetKeys");
+        }
+        Path file = temp.resolve("v3.json");
+        Files.writeString(file, stored.toString());
+        var repository = new ConfigurationRepository(file);
+        var loaded = repository.load();
+        assertEquals(stored.toString(), Files.readString(file));
+        assertEquals(gson.toJsonTree(source), gson.toJsonTree(loaded));
+
+        loaded.setKeyboardSource(KeyboardSource.GERMAN_APPLE);
+        var edited = loaded.getProfiles().getFirst();
+        edited.sshTarget().setX11KeyboardLayout(X11KeyboardLayout.GERMAN);
+        edited.getDesktopEndpoints().clear();
+        edited.getDesktopEndpoints().addAll(java.util.List.of(
+                new DesktopEndpoint(direct.id(), direct.name(), direct.protocol(), direct.host(),
+                        direct.port(), direct.sshTargetId(), direct.windowsHost(), null, null,
+                        RdpKeyboardLayout.GERMAN, true),
+                new DesktopEndpoint(forwarded.id(), forwarded.name(), forwarded.protocol(),
+                        forwarded.host(), forwarded.port(), forwarded.sshTargetId(),
+                        forwarded.windowsHost(), null, null, RdpKeyboardLayout.US)));
+        repository.save(loaded);
+        assertEquals(gson.toJsonTree(loaded), gson.toJsonTree(new ConfigurationRepository(file).load()));
+    }
+
+    /**
+     * Restores independent global and connection rule sets after reload and snapshots them per session.
+     *
+     * @throws IOException if the fixture cannot be saved or loaded
+     */
+    @Test
+    void keyboardRulesRoundTripWithIndependentSnapshots() throws IOException {
+        var settings = config();
+        var profile = settings.getProfiles().getFirst();
+        var plain = new KeyboardRule(KeyCode.L, java.util.Set.of(KeyCode.ALT), "@", null, java.util.Set.of());
+        var shifted = new KeyboardRule(KeyCode.L, java.util.Set.of(KeyCode.ALT), null,
+                KeyCode.DIGIT2, java.util.Set.of(KeyCode.SHIFT));
+        var global = new KeyboardRuleSet("text", "Text", java.util.List.of(plain));
+        var alternate = new KeyboardRuleSet("keys", "Chords", java.util.List.of(shifted));
+        settings.getKeyboardRuleSets().addAll(java.util.List.of(global, alternate));
+        settings.setDefaultKeyboardRuleSetId(global.id());
+        profile.sshTarget().setKeyboardRuleSetId("");
+        var desktop = new DesktopEndpoint("rdp", "Office", DesktopProtocol.RDP, "windows", 3389,
+                null, "windows", "user", null, RdpKeyboardLayout.US, false, alternate.id());
+        profile.getDesktopEndpoints().add(desktop);
+        var repository = new ConfigurationRepository(temp.resolve("rules.json"));
+        repository.save(settings);
+        var loaded = repository.load();
+        var reloaded = loaded.getProfiles().getFirst();
+        var inherited = loaded.resolveKeyboardRules(null);
+        assertEquals(java.util.List.of(plain), inherited);
+        assertEquals(java.util.List.of(shifted),
+                loaded.resolveKeyboardRules(reloaded.getDesktopEndpoints().getFirst().keyboardRuleSetId()));
+        assertTrue(loaded.resolveKeyboardRules(reloaded.sshTarget().getKeyboardRuleSetId()).isEmpty());
+        loaded.setDefaultKeyboardRuleSetId(alternate.id());
+        assertEquals(java.util.List.of(plain), inherited);
+        assertEquals(java.util.List.of(shifted), loaded.resolveKeyboardRules(null));
+        assertThrows(UnsupportedOperationException.class, () -> inherited.add(shifted));
+        assertThrows(IllegalArgumentException.class,
+                () -> new KeyboardRuleSet("duplicate", "Duplicate", java.util.List.of(plain, shifted)));
+        loaded.getKeyboardRuleSets().remove(alternate);
+        assertThrows(IllegalArgumentException.class, () -> repository.save(loaded));
+    }
+
+    /**
+     * Restores a KVM-only profile without probing DNS, and retains an explicit HTTPS port.
+     *
+     * @throws IOException if the fixture cannot be saved or loaded
+     */
+    @Test
+    void persistsKvmOnlyProfilesAndRejectsUnsupportedUrls() throws IOException {
+        var config = new AppConfig();
+        var profile = new Profile();
+        profile.setName("KVM devices");
+        var first = new KvmEndpoint("first", "JetKVM 1", "http://jetkvm1/");
+        var second = new KvmEndpoint("second", "JetKVM 2", "http://jetkvm2/");
+        var tls = new KvmEndpoint("tls", "HTTPS KVM", "https://kvm.fixture.invalid:8443/console");
+        profile.getKvmEndpoints().addAll(java.util.List.of(first, second, tls));
+        config.getProfiles().add(profile);
+        Path file = temp.resolve("kvm.json");
+        new ConfigurationRepository(file).save(config);
+        var loaded = new ConfigurationRepository(file).load().getProfiles().getFirst();
+        assertNull(loaded.sshTarget());
+        assertTrue(loaded.getDesktopEndpoints().isEmpty());
+        assertEquals(java.util.List.of(first, second, tls), loaded.getKvmEndpoints());
+        assertEquals(8443, loaded.getKvmEndpoints().getLast().uri().getPort());
+        for (String invalid : java.util.List.of("jetkvm1", "ftp://jetkvm1", "https://",
+                "http://bad host/", "http://user:pass@jetkvm1/", "http://jetkvm1:0/",
+                "https://jetkvm1:65536/", "https://jetkvm1:/")) {
+            assertThrows(IllegalArgumentException.class, () -> new KvmEndpoint("invalid", "Invalid", invalid));
+        }
+        profile.getKvmEndpoints().add(new KvmEndpoint("other", first.name(), "http://other/"));
+        assertThrows(IllegalArgumentException.class, () -> Configurations.validate(config));
     }
 
     /**

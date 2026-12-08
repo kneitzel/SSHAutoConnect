@@ -7,7 +7,7 @@ import lombok.Setter;
 
 import java.util.*;
 
-/** Named configuration grouping an optional SSH target and desktop endpoints. */
+/** Named configuration grouping an optional SSH target, remote desktops and KVM devices. */
 @Getter
 @Setter
 public class Profile {
@@ -23,6 +23,8 @@ public class Profile {
     private List<SshConfig> targets = new ArrayList<>();
     /** Ordered named RDP and VNC endpoints belonging to the profile. */
     private List<DesktopEndpoint> desktopEndpoints = new ArrayList<>();
+    /** Ordered named browser endpoints for KVM devices. */
+    private List<KvmEndpoint> kvmEndpoints = new ArrayList<>();
 
     /**
      * Locates the optional SSH target for this profile.

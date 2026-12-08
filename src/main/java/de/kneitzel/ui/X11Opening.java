@@ -4,6 +4,7 @@ import de.kneitzel.SshConfig;
 import de.kneitzel.runtime.PrivateX11Shell;
 import de.kneitzel.runtime.SshShell;
 import de.kneitzel.runtime.X11Terminal;
+import de.kneitzel.runtime.X11Keyboard;
 import de.kneitzel.security.Credentials;
 
 import javafx.application.Platform;
@@ -23,6 +24,9 @@ import java.util.concurrent.ExecutionException;
 public final class X11Opening implements SshTerminalView.ShellOpener, PrivateX11Shell.Login {
     /** Detached settings captured when the tab was requested. */
     private final SshConfig settings;
+
+    /** Detached keyboard settings for an integrated display. */
+    private final X11Keyboard keyboard;
 
     /** Resolves previously retained credentials on the worker. */
     private final Callable<Credentials> saved;
@@ -45,11 +49,18 @@ public final class X11Opening implements SshTerminalView.ShellOpener, PrivateX11
     /** Visible to the worker before it publishes dialogs or opens resources. */
     private volatile boolean cancelled;
 
-    /** Captures the tab snapshot and credential source. */
-    public X11Opening(SshConfig settings, Callable<Credentials> saved, Window owner) {
+    /**
+     * Captures the tab snapshot and credential source.
+     * @param settings detached SSH and X11 settings
+     * @param saved resolves previously retained credentials on demand
+     * @param owner native window owning any credential dialog
+     * @param keyboard per-session settings for an integrated display
+     */
+    public X11Opening(SshConfig settings, Callable<Credentials> saved, Window owner, X11Keyboard keyboard) {
         this.settings = settings;
         this.saved = saved;
         this.owner = owner;
+        this.keyboard = keyboard;
     }
 
     @Override
@@ -63,7 +74,7 @@ public final class X11Opening implements SshTerminalView.ShellOpener, PrivateX11
                                         checkCancelled();
                                         result.complete(
                                                 X11Terminal.openSelected(
-                                                        settings, columns, rows, this));
+                                                        settings, columns, rows, this, keyboard));
                                     } catch (Exception failure) {
                                         result.completeExceptionally(failure);
                                     }

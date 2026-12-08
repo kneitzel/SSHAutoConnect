@@ -65,6 +65,16 @@ public final class Configurations {
         require(
                 config.getCleanupTimeoutSeconds() > 0 && config.getCleanupTimeoutSeconds() <= 3600,
                 "Cleanup timeout must be 1–3600 seconds");
+        require(config.getKeyboardSource() != null, "Unknown local keyboard source");
+        require(config.getKeyboardRuleSets() != null, "Keyboard rule sets missing");
+        Set<String> ruleSetIds = new HashSet<>(), ruleSetNames = new HashSet<>();
+        for (KeyboardRuleSet set : config.getKeyboardRuleSets()) {
+            require(set != null, "Null keyboard rule set");
+            id(ruleSetIds, set.id());
+            text(set.name(), "Keyboard rule-set name");
+            require(ruleSetNames.add(set.name()), "Duplicate keyboard rule-set name: " + set.name());
+        }
+        validateRuleSetReference(config.getDefaultKeyboardRuleSetId(), ruleSetIds);
         require(config.getProfiles() != null, "Profiles missing");
         Set<String> ids = new HashSet<>(), names = new HashSet<>();
         for (Profile p : config.getProfiles()) {
@@ -75,17 +85,42 @@ public final class Configurations {
             require(p.getTargets() != null && p.getTargets().size() <= 1,
                     "A profile can have at most one SSH target");
             require(p.getDesktopEndpoints() != null, "Desktop endpoints missing");
-            require(!p.getTargets().isEmpty() || !p.getDesktopEndpoints().isEmpty(),
-                    "Add an SSH target or a desktop endpoint");
-            if (!p.getTargets().isEmpty()) validateTarget(ids, p.getTargets().getFirst());
+            require(p.getKvmEndpoints() != null, "KVM endpoints missing");
+            require(!p.getTargets().isEmpty() || !p.getDesktopEndpoints().isEmpty()
+                            || !p.getKvmEndpoints().isEmpty(),
+                    "Add an SSH target, desktop endpoint or KVM endpoint");
+            if (!p.getTargets().isEmpty()) {
+                SshConfig target = p.getTargets().getFirst();
+                validateTarget(ids, target);
+                validateRuleSetReference(target.getKeyboardRuleSetId(), ruleSetIds);
+            }
             Set<String> endpointNames = new HashSet<>();
             for (DesktopEndpoint endpoint : p.getDesktopEndpoints()) {
                 validateDesktopEndpoint(endpoint, p.sshTarget());
+                validateRuleSetReference(endpoint.keyboardRuleSetId(), ruleSetIds);
                 id(ids, endpoint.id());
                 require(endpointNames.add(endpoint.name().strip()),
                         "Duplicate desktop endpoint name: " + endpoint.name());
             }
+            Set<String> kvmNames = new HashSet<>();
+            for (KvmEndpoint endpoint : p.getKvmEndpoints()) {
+                require(endpoint != null, "KVM endpoint missing");
+                id(ids, endpoint.id());
+                text(endpoint.name(), "KVM endpoint name");
+                require(kvmNames.add(endpoint.name()), "Duplicate KVM endpoint name: " + endpoint.name());
+            }
         }
+    }
+
+    /**
+     * Checks that an explicit rule-set reference exists.
+     *
+     * @param reference a stable ID, null to inherit, or empty for built-in behavior
+     * @param ids currently available rule-set IDs
+     */
+    private static void validateRuleSetReference(String reference, Set<String> ids) {
+        require(reference == null || reference.isEmpty() || ids.contains(reference),
+                "Unknown keyboard rule set: " + reference);
     }
 
     /**
@@ -100,13 +135,18 @@ public final class Configurations {
         text(endpoint.host(), "Desktop host");
         port(endpoint.port());
         require(endpoint.protocol() != null, "Desktop protocol is required");
+        require(endpoint.keyboardLayout() != null, "Unknown Windows keyboard layout");
         if (endpoint.sshTargetId() != null)
             require(target != null && endpoint.sshTargetId().equals(target.getId()),
                     "Desktop endpoint " + endpoint.name() + " needs this profile's SSH target");
-        if (endpoint.protocol() == DesktopProtocol.RDP)
+        if (endpoint.protocol() == DesktopProtocol.RDP) {
             text(endpoint.windowsHost(), "Windows certificate name");
-        else
+        } else {
+            require(!endpoint.rdpTargetKeys(), "Target-key mode is only available for RDP");
             require(endpoint.sshTargetId() != null, "VNC requires an SSH route");
+            require(endpoint.keyboardLayout() == RdpKeyboardLayout.LEGACY,
+                    "Windows keyboard layout requires an RDP endpoint");
+        }
     }
 
     /**
@@ -122,7 +162,9 @@ public final class Configurations {
         text(t.getHostname(), "Hostname");
         text(t.getUsername(), "Username");
         port(t.getPort());
+        require(t.getX11Forwarding() != null, "Unknown X11 forwarding policy");
         require(t.getX11Mode() != null, "Unknown X11 display mode");
+        require(t.getX11KeyboardLayout() != null, "Unknown integrated X11 keyboard layout");
         require(
                 !t.getHostname().startsWith("-") && !t.getUsername().startsWith("-"),
                 "Host/user must not start with '-' ");

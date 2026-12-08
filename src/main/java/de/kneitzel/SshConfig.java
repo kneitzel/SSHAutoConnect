@@ -39,14 +39,20 @@ public class SshConfig {
     private String x11Display = "";
     /** Optional absolute path to the local xauth executable. */
     private String xauthPath = "";
+    /** X11 forwarding applied to ordinary terminal tabs on this profile's connection. */
+    private X11ForwardingMode x11Forwarding = X11ForwardingMode.DISABLED;
     /** Whether this profile explicitly requests trusted X11 forwarding. */
     private boolean trustedX11;
     /** Backend choice for newly opened X11 terminals. */
-    private X11Mode x11Mode = X11Mode.SYSTEM;
+    private X11Mode x11Mode = X11Mode.WEIRDX_FIRST;
     /** Allows automatic mode to use the private display's shared trust domain. */
     private boolean allowPrivateX11;
     /** Presents integrated X11 toplevels in separate native windows. */
     private boolean rootlessX11;
+    /** Initial virtual keyboard layout for this target's integrated display. */
+    private X11KeyboardLayout x11KeyboardLayout = X11KeyboardLayout.US;
+    /** Keyboard rule-set ID, null to inherit the default, or empty for built-in behavior. */
+    private String keyboardRuleSetId;
     /** Initial remote directory for uploads. */
     private String uploadDirectory = "/tmp/";
     /** Local forwarding rules in configured order. */

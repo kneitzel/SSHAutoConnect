@@ -14,6 +14,7 @@
                 <Button fx:id="disconnect" text="Cancel" onAction="#disconnect"/>
                 <Label fx:id="status" wrapText="true"/>
             </HBox>
+            <Label fx:id="keyboardSummary" wrapText="true"/>
             <FlowPane fx:id="login" hgap="8" vgap="7" rowValignment="BOTTOM">
                 <VBox spacing="3">
                     <Label text="Windows account"/>

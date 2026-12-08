@@ -66,6 +66,10 @@ public class SSHAutoConnect extends Application {
     private final Set<CompletableFuture<Void>> terminalCleanup = new HashSet<>();
     /** Desktop views associated with their dockable session IDs. */
     private final Map<DockableId, DesktopSessionView> desktopViews = new HashMap<>();
+    /** Browser views owned by the active docking workspace. */
+    private final Set<KvmSessionView> kvmViews = new HashSet<>();
+    /** Browser views still closing their native clients. */
+    private final Set<CompletableFuture<Void>> kvmCleanup = new HashSet<>();
     /** Desktop sessions and forwarding listeners still being closed. */
     private final Set<CompletableFuture<Void>> desktopCleanup = new HashSet<>();
     /** Distinguishes multiple open desktop sessions for one profile. */
@@ -131,6 +135,10 @@ public class SSHAutoConnect extends Application {
     private final ComboBox<DesktopEndpoint> vncEndpoint = new ComboBox<>();
     /** Opens the chosen VNC endpoint in a Dockable. */
     private final Button openVnc = new Button("Open VNC");
+    /** KVM device selected in the current profile. */
+    private final ComboBox<KvmEndpoint> kvmEndpoint = new ComboBox<>();
+    /** Opens the selected KVM console once its dockable adapter is available. */
+    private final Button openKvm = new Button("Open KVM");
     /** Selector for a named command on the current target. */
     private final ComboBox<NamedCommand> command = new ComboBox<>();
     /** Starts the selected target's SSH session. */
@@ -205,11 +213,17 @@ public class SSHAutoConnect extends Application {
     @Override
     public void start(Stage primary) {
         stage = primary;
+        KvmSessionView.setBrowserQuitAction(this::requestQuit);
         Platform.setImplicitExit(false);
         command.setPrefWidth(260);
         command.setPromptText("Select a command");
         configureDesktopControl(rdpEndpoint, openRdp, "rdpEndpoint", "Select a Windows endpoint");
         configureDesktopControl(vncEndpoint, openVnc, "vncEndpoint", "Select a VNC endpoint");
+        kvmEndpoint.setId("kvmEndpoint");
+        kvmEndpoint.setPromptText("Select a KVM endpoint");
+        kvmEndpoint.setPrefWidth(260);
+        openKvm.disableProperty().bind(kvmEndpoint.valueProperty().isNull().or(kvmEndpoint.disableProperty()));
+        openKvm.setOnAction(event -> openSelectedKvm());
         stage.setTitle("SSH Auto Connect");
         stage.getIcons().add(new Image(SSHAutoConnect.class.getResource("/icon.png").toExternalForm()));
         details.setEditable(false);
@@ -295,6 +309,7 @@ public class SSHAutoConnect extends Application {
                         new HBox(6, embeddedTerminal, x11Terminal, terminal),
                         new HBox(6, rdpEndpoint, openRdp),
                         new HBox(6, vncEndpoint, openVnc),
+                        new HBox(6, kvmEndpoint, openKvm),
                         terminalNote,
                         details);
         VBox.setVgrow(details, Priority.ALWAYS);
@@ -454,7 +469,7 @@ public class SSHAutoConnect extends Application {
         var target = selectedCoordinator();
         var profile = selected();
         if (profile == null || !canOpenSshView(target)) return;
-        openTerminal(profile.getName(), "Terminal", target, target::openShell, "Connected");
+        openTerminal(profile, "Terminal", target, target::openShell, "Connected");
     }
 
     /** Opens an independent X11 terminal using the saved display policy. */
@@ -463,31 +478,45 @@ public class SSHAutoConnect extends Application {
         if (profile == null || profile.sshTarget() == null || closing) return;
         SshConfig settings = Configurations.copy(profile.sshTarget(), SshConfig.class);
         Credentials cached = credentials.get(settings.getId());
+        var keyboard = x11Keyboard(settings);
         var opening = new X11Opening(settings, () -> {
             if (cached != null) return cached;
             if (settings.getEncryptedCredentials() == null) return null;
             return protection.decrypt(settings.getId(), settings.getEncryptedCredentials());
-        }, stage);
-        openTerminal(profile.getName(), "X11 Terminal", null, opening, "SSH connected");
+        }, stage, keyboard);
+        openTerminal(profile, "X11 Terminal", null, opening, "SSH connected");
+    }
+
+    /**
+     * Resolves the local keyboard settings for an X11 display before opening a new connection.
+     * @param target profile settings that select the virtual layout and replacements
+     * @return detached keyboard settings for this display
+     */
+    private X11Keyboard x11Keyboard(SshConfig target) {
+        return new X11Keyboard(config.getKeyboardSource(), target.getX11KeyboardLayout(),
+                config.resolveKeyboardRules(target.getKeyboardRuleSetId()));
     }
 
     /**
      * Creates a dockable terminal using the given shell factory.
      *
-     * @param profile profile display name
+     * @param profile profile supplying the name and keyboard settings
      * @param kind terminal type shown in the title
      * @param target underlying JSch connection to track, or null for an independent client
      * @param opener starts this terminal's shell
      * @param readyMessage initial status after the connector attaches
      */
-    private void openTerminal(String profile, String kind, TargetCoordinator target,
+    private void openTerminal(Profile profile, String kind, TargetCoordinator target,
                               SshTerminalView.ShellOpener opener, String readyMessage) {
         long number = ++terminalNumber;
-        String title = profile + " — " + kind + " " + number;
+        String title = profile.getName() + " — " + kind + " " + number;
         DockableId id = new DockableId("terminal-" + number);
+        boolean appleOptionText = config.getKeyboardSource() == KeyboardSource.GERMAN_APPLE
+                && !config.isTerminalOptionAsMeta();
+        var keyboardRules = config.resolveKeyboardRules(profile.sshTarget().getKeyboardRuleSetId());
         ActionResult result = openSessionView(id, () -> {
-            var view = new SshTerminalView(opener, readyMessage, () ->
-                    SessionFullScreen.toggle(docking, id, title));
+            var view = new SshTerminalView(opener, readyMessage, appleOptionText, keyboardRules,
+                    () -> SessionFullScreen.toggle(docking, id, title));
             Dockable dockable = new Dockable(id, view);
             dockable.setTitle(title);
             dockable.setFocusTarget(view::focusTarget);
@@ -561,8 +590,13 @@ public class SSHAutoConnect extends Application {
             Supplier<TargetCoordinator> route = () -> coordinators.get(endpoint.sshTargetId());
             Runnable fullScreen = () -> SessionFullScreen.toggle(docking, id, title);
             DesktopSessionView view = switch (protocol) {
-                case RDP -> new RdpSessionView(endpoint, route, fullScreen, this::trackDesktopCleanup);
-                case VNC -> new VncSessionView(endpoint, route, fullScreen, this::trackDesktopCleanup);
+                case RDP -> new RdpSessionView(
+                        endpoint, config.getKeyboardSource(), config.resolveKeyboardRules(endpoint.keyboardRuleSetId()),
+                        route, fullScreen, this::trackDesktopCleanup);
+                case VNC -> new VncSessionView(
+                        endpoint, config.getKeyboardSource(), config.resolveKeyboardRules(endpoint.keyboardRuleSetId()),
+                        route, fullScreen,
+                        this::trackDesktopCleanup);
             };
             Dockable dockable = new Dockable(id, view);
             dockable.setTitle(title);
@@ -581,6 +615,35 @@ public class SSHAutoConnect extends Application {
             status.setText(docking.describeFailure(rejected.failure()));
     }
 
+    /** Opens the selected device in an independent browser owned by its dockable. */
+    private void openSelectedKvm() {
+        Profile profile = selected();
+        KvmEndpoint endpoint = kvmEndpoint.getValue();
+        if (profile == null || endpoint == null || !profile.getKvmEndpoints().contains(endpoint)
+                || closing || recovery || migration) return;
+
+        DockableId id = new DockableId("kvm-" + endpoint.id());
+        String title = profile.getName() + " — " + endpoint.name() + " · KVM";
+        ActionResult result = openSessionView(id, () -> {
+            var view = new KvmSessionView(endpoint.uri(), () -> SessionFullScreen.toggle(docking, id, title),
+                    cleanup -> trackSessionCleanup(kvmCleanup, cleanup));
+            Dockable dockable = new Dockable(id, view);
+            dockable.setTitle(title);
+            dockable.setFocusTarget(view::focusTarget);
+            dockable.setOnDiscarded(view::close);
+            dockable.setOnClosed(() -> {
+                kvmViews.remove(view);
+                view.close();
+            });
+            return dockable;
+        });
+        if (result instanceof ActionResult.Applied) {
+            docking.findDockable(id).ifPresent(dockable -> kvmViews.add((KvmSessionView) dockable.getContent()));
+        } else if (result instanceof ActionResult.Rejected rejected) {
+            status.setText(docking.describeFailure(rejected.failure()));
+        }
+    }
+
     /**
      * Checks whether a saved desktop endpoint depends on an SSH target that is closing.
      * @param endpoint selected desktop endpoint, or null if nothing is selected
@@ -597,6 +660,7 @@ public class SSHAutoConnect extends Application {
      */
     private boolean canOpenSshView(TargetCoordinator target) {
         return target != null && target.connected() && !closing
+                && target.state() != TargetCoordinator.State.CONNECTING
                 && !disconnectingTargets.containsKey(target.targetId());
     }
 
@@ -606,12 +670,21 @@ public class SSHAutoConnect extends Application {
      * @param cleanup completion of the attempt's cleanup
      */
     private void trackDesktopCleanup(CompletableFuture<Void> cleanup) {
-        desktopCleanup.add(cleanup);
+        trackSessionCleanup(desktopCleanup, cleanup);
+    }
+
+    /**
+     * Retains a closing session until its resources have been released.
+     * @param pending close operations owned by the session type
+     * @param cleanup completion of this session
+     */
+    private void trackSessionCleanup(Set<CompletableFuture<Void>> pending, CompletableFuture<Void> cleanup) {
+        pending.add(cleanup);
         cleanup.whenComplete((unused, failure) -> Platform.runLater(() -> {
-            desktopCleanup.remove(cleanup);
+            pending.remove(cleanup);
             if (failure != null)
                 System.getLogger(SSHAutoConnect.class.getName()).log(System.Logger.Level.WARNING,
-                        "Could not finish desktop session cleanup", failure);
+                        "Could not finish session cleanup", failure);
         }));
     }
 
@@ -627,15 +700,28 @@ public class SSHAutoConnect extends Application {
         List<DesktopEndpoint> endpoints = profile == null ? List.of()
                 : profile.getDesktopEndpoints().stream()
                         .filter(endpoint -> endpoint.protocol() == protocol).toList();
+        refreshEndpointChoices(endpoints, selector, DesktopEndpoint::id);
+    }
+
+    /**
+     * Refreshes the endpoints available on a selector while keeping a still-valid choice.
+     *
+     * @param <T> endpoint type used by the selector
+     * @param endpoints endpoints belonging to the currently selected profile
+     * @param selector control offering those endpoints
+     * @param identity stable endpoint ID for preserving a selection after a profile edit
+     */
+    private <T> void refreshEndpointChoices(List<T> endpoints, ComboBox<T> selector,
+                                             Function<T, String> identity) {
         if (!selector.getItems().equals(endpoints)) {
-            DesktopEndpoint previous = selector.getValue();
+            T previous = selector.getValue();
             selector.getItems().setAll(endpoints);
             if (endpoints.isEmpty()) {
                 selector.getSelectionModel().clearSelection();
                 selector.setValue(null);
             } else {
-                DesktopEndpoint selected = previous == null ? endpoints.getFirst()
-                        : endpoints.stream().filter(endpoint -> endpoint.id().equals(previous.id()))
+                T selected = previous == null ? endpoints.getFirst()
+                        : endpoints.stream().filter(endpoint -> identity.apply(endpoint).equals(identity.apply(previous)))
                                 .findFirst().orElse(endpoints.getFirst());
                 selector.getSelectionModel().select(selected);
             }
@@ -773,7 +859,8 @@ public class SSHAutoConnect extends Application {
                                                 states.put(target.getId(), snapshot);
                                                 refresh();
                                             }
-                                        }));
+                                        }),
+                        x11Keyboard(target));
         owner.set(c);
         coordinators.put(target.getId(), c);
         obtainCredentials(
@@ -974,6 +1061,7 @@ public class SSHAutoConnect extends Application {
         x11Terminal.setDisable(configured == null || recovery || migration || closing);
         refreshDesktopEndpoints(p, DesktopProtocol.RDP, rdpEndpoint);
         refreshDesktopEndpoints(p, DesktopProtocol.VNC, vncEndpoint);
+        refreshEndpointChoices(p == null ? List.of() : p.getKvmEndpoints(), kvmEndpoint, KvmEndpoint::id);
         desktopViews.values().forEach(DesktopSessionView::checkRoute);
         fileViews.forEach((owner, open) -> {
             if (!owner.connected()) open.view().disconnected();
@@ -998,7 +1086,7 @@ public class SSHAutoConnect extends Application {
         if (command.getValue() == null && !commands.isEmpty())
             command.getSelectionModel().selectFirst();
         if (p == null) {
-            details.setText("Create a profile to configure SSH or remote desktops.");
+            details.setText("Create a profile to configure SSH, remote desktops or KVM devices.");
             return;
         }
         StringBuilder text = new StringBuilder(p.getName()).append("\n");
@@ -1010,6 +1098,12 @@ public class SSHAutoConnect extends Application {
                         .append(endpoint.sshTargetId() == null ? " (direct)" : " (via SSH)").append("\n");
             }
             text.append("\n");
+        }
+        if (!p.getKvmEndpoints().isEmpty()) {
+            text.append("\nKVM devices\n");
+            for (KvmEndpoint endpoint : p.getKvmEndpoints()) {
+                text.append(endpoint.name()).append(" — ").append(endpoint.url()).append("\n");
+            }
         }
         if (configured == null) {
             details.setText(text.toString());
@@ -1152,18 +1246,31 @@ public class SSHAutoConnect extends Application {
         CheckBox sshEnabled = new CheckBox("Enable SSH target");
         sshEnabled.setSelected(previousTarget != null);
         var endpoints = new DesktopEndpointsForm(
-                profile.getDesktopEndpoints(), target, sshEnabled.selectedProperty());
+                profile.getDesktopEndpoints(), target, sshEnabled.selectedProperty(), config);
+        var targetRules = KeyboardRulesPane.connectionPicker(config, target.getKeyboardRuleSetId());
+        var x11Note = new Label("System X11 uses the local X server’s keyboard settings.");
+        x11Note.setWrapText(true);
+        var keyboardTab = new Tab("Keyboard", new VBox(8,
+                new Label("Rule set for SSH and the integrated X11 display"), targetRules, x11Note));
         var tabs = form.getSettingsTabs();
+        tabs.getTabs().add(keyboardTab);
         var sshTabs = List.copyOf(tabs.getTabs());
         var desktopTab = new Tab("Desktop endpoints", endpoints);
-        tabs.getTabs().add(desktopTab);
+        var kvmDevices = new KvmEndpointsForm(profile.getKvmEndpoints());
+        var kvmTab = new Tab("KVM endpoints", kvmDevices);
+        tabs.getTabs().addAll(desktopTab, kvmTab);
         for (Tab tab : sshTabs) tab.disableProperty().bind(sshEnabled.selectedProperty().not());
         sshEnabled.selectedProperty().addListener((property, before, enabled) -> {
-            if (!enabled) tabs.getSelectionModel().select(desktopTab);
+            if (!enabled && sshTabs.contains(tabs.getSelectionModel().getSelectedItem()))
+                tabs.getSelectionModel().select(desktopTab);
         });
-        tabs.getSelectionModel().select(sshEnabled.isSelected() ? sshTabs.getFirst() : desktopTab);
+        if (sshEnabled.isSelected()) tabs.getSelectionModel().select(sshTabs.getFirst());
+        else tabs.getSelectionModel().select(profile.getDesktopEndpoints().isEmpty()
+                && !profile.getKvmEndpoints().isEmpty() ? kvmTab : desktopTab);
         editorDirty = () -> sshEnabled.isSelected() != (previousTarget != null)
-                || form.dirty() || !endpoints.values().equals(profile.getDesktopEndpoints());
+                || form.dirty() || !endpoints.values().equals(profile.getDesktopEndpoints())
+                || !kvmDevices.values().equals(profile.getKvmEndpoints())
+                || !Objects.equals(targetRules.selectedId(), target.getKeyboardRuleSetId());
         Button save = new Button(migration ? "Apply to migration review" : "Save"),
                 discard = new Button("Cancel");
         Label note =
@@ -1177,7 +1284,7 @@ public class SSHAutoConnect extends Application {
                 () -> {
                     form.clearSecrets();
                     window.hide();
-                    tabs.getTabs().remove(desktopTab);
+                    tabs.getTabs().removeAll(desktopTab, kvmTab, keyboardTab);
                     for (Tab tab : sshTabs) tab.disableProperty().unbind();
                     editor = null;
                     editorDirty = null;
@@ -1197,6 +1304,7 @@ public class SSHAutoConnect extends Application {
                 () -> {
                     try {
                         SshConfig value = sshEnabled.isSelected() ? form.value() : null;
+                        if (value != null) value.setKeyboardRuleSetId(targetRules.selectedId());
                         Credentials entered = value == null ? Credentials.EMPTY : form.credentials();
                         AppConfig candidate = Configurations.copy(config, AppConfig.class);
                         Profile edited = Configurations.copy(profile, Profile.class);
@@ -1204,14 +1312,21 @@ public class SSHAutoConnect extends Application {
                         edited.getTargets().clear();
                         if (value != null) edited.getTargets().add(value);
                         edited.setDesktopEndpoints(endpoints.values());
+                        edited.setKvmEndpoints(kvmDevices.values());
                         if (isNew) candidate.getProfiles().add(edited);
                         else candidate.getProfiles().set(index(candidate, profile.getId()), edited);
                         if (value != null && !value.isSaveCredentials()) value.setEncryptedCredentials(null);
                         if (migration) {
                             AppConfig entry = new AppConfig();
+                            entry.setKeyboardRuleSets(candidate.getKeyboardRuleSets());
+                            entry.setDefaultKeyboardRuleSetId(candidate.getDefaultKeyboardRuleSetId());
                             entry.getProfiles().add(edited);
                             Configurations.validate(entry);
-                        } else Configurations.validate(candidate);
+                            KeyboardRulesPane.validateCompatibility(entry);
+                        } else {
+                            Configurations.validate(candidate);
+                            KeyboardRulesPane.validateCompatibility(candidate);
+                        }
                         Runnable done =
                                 () -> {
                                     if (value != null && (!entered.equals(Credentials.EMPTY)
@@ -1433,33 +1548,67 @@ public class SSHAutoConnect extends Application {
                                 }));
     }
 
-    /** Opens the application-level startup and cleanup settings. */
+    /** Opens the application-level startup, cleanup and keyboard settings. */
     private void applicationSettings() {
         if (recovery || closing) return;
-        Dialog<ButtonType> dialog = new Dialog<>();
+        Dialog<AppConfig> dialog = new Dialog<>();
+        dialog.initOwner(stage);
         dialog.setTitle("Application settings");
         CheckBox trayOnly = new CheckBox("Start in system tray only");
         trayOnly.setSelected(config.isStartInTray());
         TextField timeout = new TextField("" + config.getCleanupTimeoutSeconds());
+        ComboBox<KeyboardSource> keyboardSource = new ComboBox<>();
+        keyboardSource.getItems().setAll(KeyboardSource.values());
+        keyboardSource.setValue(config.getKeyboardSource());
+        keyboardSource.setAccessibleText("Local keyboard input source");
+        var keyboardRules = new KeyboardRulesPane(config);
+        CheckBox terminalMeta = new CheckBox("Use Option as Meta in SSH terminals (Escape prefix)");
+        terminalMeta.setSelected(config.isTerminalOptionAsMeta());
+        var error = new Label();
+        error.setWrapText(true);
         dialog.getDialogPane()
                 .setContent(
                         new VBox(
                                 8,
                                 trayOnly,
                                 new Label("Overall cleanup timeout seconds"),
-                                timeout));
+                                timeout,
+                                new Label("Local keyboard input source"),
+                                keyboardSource, terminalMeta, keyboardRules, error));
         dialog.getDialogPane().getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
-        if (dialog.showAndWait().orElse(ButtonType.CANCEL) == ButtonType.OK)
+        var result = new AtomicReference<AppConfig>();
+        dialog.getDialogPane().lookupButton(ButtonType.OK)
+                .addEventFilter(javafx.event.ActionEvent.ACTION, event -> {
             try {
                 AppConfig candidate = Configurations.copy(config, AppConfig.class);
                 candidate.setStartInTray(trayOnly.isSelected());
-                candidate.setCleanupTimeoutSeconds(Integer.parseInt(timeout.getText()));
+                try {
+                    candidate.setCleanupTimeoutSeconds(Integer.parseInt(timeout.getText().strip()));
+                } catch (NumberFormatException ex) {
+                    throw new IllegalArgumentException("Cleanup timeout must be 1–3600 seconds", ex);
+                }
+                candidate.setKeyboardSource(keyboardSource.getValue());
+                candidate.setTerminalOptionAsMeta(terminalMeta.isSelected());
+                keyboardRules.applyTo(candidate);
                 Configurations.validate(candidate);
-                if (migration) config = candidate;
-                else saveConfiguration(candidate, () -> config = candidate);
-            } catch (Exception e) {
-                Fx.error(Fx.message(e));
+                KeyboardRulesPane.validateCompatibility(candidate);
+                result.set(candidate);
+            } catch (IllegalArgumentException ex) {
+                error.setText(ex.getMessage());
+                event.consume();
             }
+        });
+        dialog.setResultConverter(button -> button == ButtonType.OK ? result.get() : null);
+        dialog.showAndWait().ifPresent(candidate -> {
+            int selectedIndex = profiles.getSelectionModel().getSelectedIndex();
+            Runnable applied = () -> {
+                config = candidate;
+                profiles.getItems().setAll(candidate.getProfiles());
+                profiles.getSelectionModel().select(selectedIndex);
+            };
+            if (migration) applied.run();
+            else saveConfiguration(candidate, applied);
+        });
     }
 
     /**
@@ -1649,12 +1798,20 @@ public class SSHAutoConnect extends Application {
             if (!disconnectingTargets.containsKey(target.targetId()))
                 tasks.add(target.disconnect(config.getCleanupTimeoutSeconds()));
         }
-        CompletableFuture.allOf(tasks.toArray(CompletableFuture[]::new))
-                .orTimeout(config.getCleanupTimeoutSeconds() + 2L, TimeUnit.SECONDS)
+        var otherSessions = CompletableFuture.allOf(tasks.toArray(CompletableFuture[]::new))
+                .orTimeout(config.getCleanupTimeoutSeconds() + 2L, TimeUnit.SECONDS);
+        var browserRuntime = CompletableFuture.allOf(kvmCleanup.toArray(CompletableFuture[]::new))
+                .handle((unused, failure) -> null)
+                .thenComposeAsync(unused -> KvmSessionView.shutdownBrowserRuntime(), Platform::runLater);
+        CompletableFuture.allOf(otherSessions, browserRuntime)
                 .whenComplete(
                         (unused, error) ->
                                 Platform.runLater(
                                         () -> {
+                                            if (error != null) {
+                                                System.getLogger(SSHAutoConnect.class.getName()).log(
+                                                        System.Logger.Level.WARNING, "Session cleanup incomplete", error);
+                                            }
                                             coordinators.values().forEach(TargetCoordinator::close);
                                             Platform.exit();
                                         }));
@@ -1665,6 +1822,8 @@ public class SSHAutoConnect extends Application {
         if (tray != null) tray.close();
         List.copyOf(openTerminals).forEach(this::releaseTerminal);
         List.copyOf(desktopViews.values()).forEach(DesktopSessionView::close);
+        List.copyOf(kvmViews).forEach(KvmSessionView::close);
+        KvmSessionView.shutdownBrowserRuntime();
         coordinators.values().forEach(TargetCoordinator::close);
         credentials.clear();
         forms.values().forEach(SshConfigForm::clearSecrets);

@@ -15,9 +15,11 @@
             <DirectBinding control="xtermCommand" property="text" path="xtermCommand" direction="both"/>
             <DirectBinding control="x11Display" property="text" path="x11Display" direction="both"/>
             <DirectBinding control="xauthPath" property="text" path="xauthPath" direction="both"/>
+            <DirectBinding control="x11Forwarding" property="value" path="x11Forwarding" direction="both"/>
             <DirectBinding control="x11Mode" property="value" path="x11Mode" direction="both"/>
             <DirectBinding control="allowPrivateX11" property="selected" path="allowPrivateX11" direction="both"/>
             <DirectBinding control="rootlessX11" property="selected" path="rootlessX11" direction="both"/>
+            <DirectBinding control="x11KeyboardLayout" property="value" path="x11KeyboardLayout" direction="both"/>
             <DirectBinding control="trustedX11" property="selected" path="trustedX11" direction="both"/>
             <DirectBinding control="uploadDirectory" property="text" path="uploadDirectory" direction="both"/>
             <DirectBinding control="autoConnect" property="selected" path="autoConnect" direction="both"/>
@@ -59,16 +61,21 @@
             </Tab>
             <Tab text="X11">
                 <VBox spacing="6">
-                    <Label text="Display backend"/>
+                    <Label text="X11 forwarding on Connect"/>
+                    <ComboBox fx:id="x11Forwarding" accessibleText="X11 forwarding on Connect"/>
+                    <Label wrapText="true" text="Applies to New terminal after reconnecting. Uses WeirdX when available, otherwise a running system X11 server."/>
+                    <Label text="Display backend for the separate X11 Terminal"/>
                     <ComboBox fx:id="x11Mode"/>
-                    <CheckBox fx:id="allowPrivateX11" text="Automatic mode may use the integrated display at the selected trust level"/>
+                    <CheckBox fx:id="allowPrivateX11" text="Allow WeirdX fallback when preferring the system display"/>
                     <CheckBox fx:id="rootlessX11" text="Open separate windows on the integrated display (rootless)"/>
+                    <Label text="Integrated display keyboard layout"/>
+                    <ComboBox fx:id="x11KeyboardLayout" accessibleText="Integrated display keyboard layout"/>
                     <Label wrapText="true" text="Applications using the same account can read that account’s Xauthority entries. Keep trusted and untrusted applications under separate remote accounts when they need separate security domains."/>
                     <Label text="Local display override"/>
                     <TextField fx:id="x11Display" promptText="Use the local display"/>
                     <Label text="Local xauth executable"/>
                     <TextField fx:id="xauthPath" promptText="Use the local xauth"/>
-                    <CheckBox fx:id="trustedX11" text="Use trusted X11 forwarding in System and Automatic modes"/>
+                    <CheckBox fx:id="trustedX11" text="Use trusted forwarding for System and automatic backend choices"/>
                 </VBox>
             </Tab>
             <Tab text="Forwardings">

@@ -6,8 +6,13 @@ import de.kneitzel.model.*;
 import de.kneitzel.runtime.*;
 import de.kneitzel.security.*;
 
+import org.apache.sshd.common.channel.Channel;
+import org.apache.sshd.common.channel.RequestHandler;
 import org.apache.sshd.common.file.virtualfs.VirtualFileSystemFactory;
+import org.apache.sshd.common.session.Session;
 import org.apache.sshd.server.SshServer;
+import org.apache.sshd.server.channel.ChannelSession;
+import org.apache.sshd.server.channel.ChannelSessionFactory;
 import org.apache.sshd.server.forward.AcceptAllForwardingFilter;
 import org.apache.sshd.server.keyprovider.SimpleGeneratorHostKeyProvider;
 import org.apache.sshd.server.session.ServerSession;
@@ -17,6 +22,7 @@ import org.apache.sshd.sftp.server.SftpEventListener;
 import org.apache.sshd.sftp.server.SftpSubsystemFactory;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 
 import java.io.*;
 import java.net.*;
@@ -127,6 +133,56 @@ class SshIntegrationTest {
             assertTrue(second.connected());
             second.resize(112, 42);
             assertShellReply(second, "shell-two");
+        }
+    }
+
+    /**
+     * Proves an installed WeirdX helper is ready on Connect and normal terminal channels request X11.
+     * @throws Exception if the loopback SSH transport or actual local helper fails
+     */
+    @Test
+    @Timeout(25)
+    @EnabledIfSystemProperty(named = "weirdx.fixture.launcher", matches = ".+")
+    void normalTerminalNegotiatesForwardingOnTheConnectionOwnedBackend() throws Exception {
+        List<String> shellCommand = File.separatorChar == '/' ? List.of("/bin/sh")
+                : List.of("cmd.exe", "/D", "/Q", "/K", "prompt $S");
+        server.setShellFactory(channel -> new ProcessShellFactory(shellCommand.getFirst(), shellCommand).createShell(channel));
+        var authorizations = new CopyOnWriteArrayList<String>();
+        server.setChannelFactories(List.of(new ChannelSessionFactory() {
+            /** {@inheritDoc} */
+            @Override public Channel createChannel(Session session) {
+                return new ChannelSession(List.of()) {
+                    /** {@inheritDoc} */
+                    @Override protected RequestHandler.Result handleX11ForwardingParsed(String request,
+                            ServerSession client, boolean singleConnection, String protocol, String cookie, int screen) {
+                        if (singleConnection || !"MIT-MAGIC-COOKIE-1".equals(protocol) || screen != 0)
+                            return RequestHandler.Result.ReplyFailure;
+                        authorizations.add(cookie);
+                        getEnvironment().getEnv().put("DISPLAY", "localhost:10.0");
+                        return RequestHandler.Result.ReplySuccess;
+                    }
+                };
+            }
+        }));
+        String property = "sshautoconnect.weirdx.launcher";
+        String previous = System.getProperty(property);
+        System.setProperty(property, System.getProperty("weirdx.fixture.launcher"));
+        try (var transport = open((host, fingerprint) -> true)) {
+            var credentials = new Credentials("fixture-password", "");
+            target.setX11Forwarding(X11ForwardingMode.UNTRUSTED);
+            transport.prepareX11(target, credentials, X11Keyboard.LEGACY);
+            assertEquals("WeirdX · untrusted forwarding ready", transport.x11Status());
+            try (var first = transport.openShell(80, 24); var second = transport.openShell(100, 30)) {
+                assertEquals(2, authorizations.size());
+                assertEquals(32, authorizations.getFirst().length());
+                assertEquals(authorizations.getFirst(), authorizations.getLast());
+                assertShellReply(first, "first-weirdx");
+                first.close();
+                assertShellReply(second, "second-weirdx");
+            }
+        } finally {
+            if (previous == null) System.clearProperty(property);
+            else System.setProperty(property, previous);
         }
     }
 

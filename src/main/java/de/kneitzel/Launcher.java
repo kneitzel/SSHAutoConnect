@@ -1,5 +1,7 @@
 package de.kneitzel;
 
+import de.kneitzel.ui.KvmSessionView;
+
 /** Separate launcher permits JavaFX on the application classpath in jpackage. */
 public final class Launcher {
     /**
@@ -8,6 +10,7 @@ public final class Launcher {
      * @param args command-line arguments passed to the application launcher
      */
     public static void main(String[] args) {
+        KvmSessionView.prepareBrowserRuntime();
         javafx.application.Application.launch(SSHAutoConnect.class, args);
     }
 
