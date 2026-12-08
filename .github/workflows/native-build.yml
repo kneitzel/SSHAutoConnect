@@ -15,13 +15,17 @@ on:
         description: Create a Windows preview with WeirdX and its source
         type: boolean
         default: false
+      package_weirdx_linux:
+        description: Create a Linux x64 preview with WeirdX and its source
+        type: boolean
+        default: false
   workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: native-${{ github.workflow }}-${{ github.ref }}-${{ inputs.package_weirdx == true && 'weirdx-preview' || inputs.test_weirdx == true && 'weirdx' || 'standard' }}
+  group: native-${{ github.workflow }}-${{ github.ref }}-${{ inputs.test_weirdx == true }}-${{ inputs.package_weirdx == true }}-${{ inputs.package_weirdx_linux == true }}
   cancel-in-progress: true
 
 jobs:
@@ -48,7 +52,8 @@ jobs:
     env:
       APP_LAUNCHER: ${{ matrix.launcher }}
       APP_ARCHIVE: target/SSHAutoConnect-${{ github.ref_type == 'tag' && format('{0}-', github.ref_name) || '' }}${{ matrix.platform }}.${{ matrix.extension }}
-      TEST_WEIRDX: ${{ inputs.test_weirdx == true || inputs.package_weirdx == true }}
+      TEST_WEIRDX: ${{ (matrix.platform == 'windows-x64' && (inputs.test_weirdx == true || inputs.package_weirdx == true)) || (matrix.platform == 'linux-x64' && inputs.package_weirdx_linux == true) }}
+      PACKAGE_WEIRDX: ${{ (matrix.platform == 'windows-x64' && inputs.package_weirdx == true) || (matrix.platform == 'linux-x64' && inputs.package_weirdx_linux == true) }}
       WEIRDX_TEST_JAR: .build/weirdx-standalone/sshautoconnect-weirdx/target/sshautoconnect-weirdx-standalone.jar
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -68,8 +73,8 @@ jobs:
             scripts/Build.java
             .mvn/wrapper/maven-wrapper.properties
 
-      - name: Check out WeirdX for the Windows test
-        if: runner.os == 'Windows' && env.TEST_WEIRDX == 'true'
+      - name: Check out WeirdX for X11 verification
+        if: env.TEST_WEIRDX == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: kneitzel/WeirdX
@@ -77,13 +82,18 @@ jobs:
           path: .build/weirdx-standalone
           persist-credentials: false
 
-      - name: Build and test the standalone WeirdX JAR
+      - name: Build and test the standalone WeirdX JAR on Windows
         if: runner.os == 'Windows' && env.TEST_WEIRDX == 'true'
         working-directory: .build/weirdx-standalone
         run: .\mvnw.cmd -B -ntp clean verify
 
+      - name: Build and test the standalone WeirdX JAR on Linux
+        if: runner.os == 'Linux' && env.TEST_WEIRDX == 'true'
+        working-directory: .build/weirdx-standalone
+        run: ./mvnw -B -ntp clean verify
+
       - name: Test and package on macOS and Windows
-        if: runner.os != 'Linux' && !(runner.os == 'Windows' && env.TEST_WEIRDX == 'true')
+        if: runner.os != 'Linux' && env.TEST_WEIRDX != 'true'
         run: java scripts/Build.java clean verify
 
       - name: Test X11 forwarding with WeirdX and package on Windows
@@ -94,7 +104,13 @@ jobs:
 
       - name: Test and package on Linux
         if: runner.os == 'Linux'
-        run: xvfb-run -a java scripts/Build.java clean verify
+        run: |
+          test_args=()
+          if [[ "$TEST_WEIRDX" == true ]]; then
+            jar="$PWD/$WEIRDX_TEST_JAR"
+            test_args+=("-Dweirdx.standalone.test.jar=$jar" "-Dweirdx.fixture.launcher=$jar")
+          fi
+          xvfb-run -a java scripts/Build.java clean verify "${test_args[@]}"
 
       - name: Verify the packaged Windows runtime and license inventory
         if: runner.os == 'Windows' && env.TEST_WEIRDX == 'true'
@@ -106,6 +122,14 @@ jobs:
           $java = (Resolve-Path -LiteralPath 'target/app/SSHAutoConnect/runtime/bin/java.exe').Path
           $jar = (Resolve-Path -LiteralPath $env:WEIRDX_TEST_JAR).Path
           java scripts/Build.java "-Djvm=$java" "-Dtest=LocalX11ServerTest#startsStandaloneJarWithHostJava" "-Dweirdx.standalone.test.jar=$jar" surefire:test
+
+      - name: Verify the packaged Linux runtime and license inventory
+        if: runner.os == 'Linux' && env.TEST_WEIRDX == 'true'
+        run: |
+          cmp THIRD-PARTY-LICENSES.md target/app/SSHAutoConnect/lib/app/THIRD-PARTY-LICENSES.md
+          runtime_java="$PWD/target/app/SSHAutoConnect/lib/runtime/bin/java"
+          jar="$PWD/$WEIRDX_TEST_JAR"
+          java scripts/Build.java "-Djvm=$runtime_java" '-Dtest=LocalX11ServerTest#startsStandaloneJarWithHostJava' "-Dweirdx.standalone.test.jar=$jar" surefire:test
 
       - name: Launch and archive the macOS image
         if: runner.os == 'macOS'
@@ -154,7 +178,7 @@ jobs:
           java --enable-native-access=ALL-UNNAMED -cp "$appJar" .github/scripts/KvmPackageSmoke.java .github/scripts/kvm-smoke.html
 
       - name: Assemble the Windows WeirdX preview
-        if: runner.os == 'Windows' && inputs.package_weirdx == true
+        if: runner.os == 'Windows' && env.PACKAGE_WEIRDX == 'true'
         run: |
           $downloads = (New-Item -ItemType Directory -Path target/weirdx-preview).FullName
           $app = 'target/app/SSHAutoConnect/app'
@@ -169,11 +193,24 @@ jobs:
             "$digest  $($_.Name)"
           } | Set-Content -LiteralPath "$downloads/SHA256SUMS" -Encoding ascii
 
-      - name: Upload the Windows WeirdX preview
-        if: runner.os == 'Windows' && inputs.package_weirdx == true
+      - name: Assemble the Linux WeirdX preview
+        if: runner.os == 'Linux' && env.PACKAGE_WEIRDX == 'true'
+        run: |
+          downloads="$PWD/target/weirdx-preview"
+          app=target/app/SSHAutoConnect/lib/app
+          mkdir "$downloads"
+          cp "$WEIRDX_TEST_JAR" "$app/lib/sshautoconnect-weirdx-standalone.jar"
+          tar -czf "$downloads/SSHAutoConnect-linux-x64-weirdx-preview.tar.gz" -C target/app SSHAutoConnect
+          git -C .build/weirdx-standalone -c core.autocrlf=false -c core.eol=lf archive --format=zip --prefix=WeirdX-standalone/ --output="$downloads/WeirdX-standalone-sources.zip" HEAD
+          cp "$app/THIRD-PARTY-LICENSES.md" "$downloads/"
+          cd "$downloads"
+          sha256sum SSHAutoConnect-linux-x64-weirdx-preview.tar.gz THIRD-PARTY-LICENSES.md WeirdX-standalone-sources.zip > SHA256SUMS
+
+      - name: Upload the WeirdX preview
+        if: env.PACKAGE_WEIRDX == 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: SSHAutoConnect-windows-x64-weirdx-preview
+          name: SSHAutoConnect-${{ matrix.platform }}-weirdx-preview
           path: target/weirdx-preview/
           if-no-files-found: error
           compression-level: 0
