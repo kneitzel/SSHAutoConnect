@@ -409,11 +409,13 @@ to build the standalone JAR, exercise X11 forwarding, and check the packaged
 Java runtime and license inventory. This option is off by default. The JAR is
 used as a test fixture outside the downloadable application image.
 
-Select **Create a Windows preview with WeirdX and its source** to run those
-checks and upload a separate `SSHAutoConnect-windows-x64-weirdx-preview`
-artifact. It contains the app ZIP with the standalone WeirdX JAR, the matching
-WeirdX source archive, the third-party license inventory and `SHA256SUMS`. The
-preview option is off by default. Download the files together for manual testing.
+Select **Create a Windows preview with WeirdX and its source** or **Create a
+Linux x64 preview with WeirdX and its source** to run the WeirdX checks on the
+selected platform and upload a separate preview artifact. It contains the app
+archive (`.zip` on Windows or `.tar.gz` on Linux) with the standalone WeirdX JAR,
+the matching WeirdX source archive, the third-party license inventory and
+`SHA256SUMS`. Both preview options are off by default. Download the files
+together for manual testing.
 
 For a GitHub release, merge the approved release version in `pom.xml` and push
 an annotated tag for that commit, such as `v1.1.0` for version `1.1.0`. The
