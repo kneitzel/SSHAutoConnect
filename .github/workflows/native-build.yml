@@ -175,8 +175,9 @@ jobs:
             app_jar=$(find target/app/SSHAutoConnect/lib/app -maxdepth 1 -name '*.jar')
             xvfb-run -a java --enable-native-access=ALL-UNNAMED -cp "$app_jar" .github/scripts/KvmPackageSmoke.java .github/scripts/kvm-smoke.html
           else
-            app_jar=$(find target/app/SSHAutoConnect.app/Contents/app -maxdepth 1 -name '*.jar')
-            java --enable-native-access=ALL-UNNAMED -cp "$app_jar" .github/scripts/KvmPackageSmoke.java .github/scripts/kvm-smoke.html
+            bundle=target/app/SSHAutoConnect.app/Contents
+            app_jar=$(find "$bundle/app" -maxdepth 1 -name '*.jar')
+            "$bundle/runtime/Contents/Home/bin/java" --enable-native-access=ALL-UNNAMED -cp "$app_jar" .github/scripts/KvmPackageSmoke.java .github/scripts/kvm-smoke.html
           fi
 
       - name: Decode WebRTC video with the packaged browser on Windows
