@@ -6,13 +6,18 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      test_weirdx:
+        description: Build and test WeirdX on Windows
+        type: boolean
+        default: false
   workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: native-${{ github.workflow }}-${{ github.ref }}
+  group: native-${{ github.workflow }}-${{ github.ref }}-${{ inputs.test_weirdx == true && 'weirdx' || 'standard' }}
   cancel-in-progress: true
 
 jobs:
@@ -39,6 +44,7 @@ jobs:
     env:
       APP_LAUNCHER: ${{ matrix.launcher }}
       APP_ARCHIVE: target/SSHAutoConnect-${{ github.ref_type == 'tag' && format('{0}-', github.ref_name) || '' }}${{ matrix.platform }}.${{ matrix.extension }}
+      WEIRDX_TEST_JAR: .build/weirdx-standalone/sshautoconnect-weirdx/target/sshautoconnect-weirdx-standalone.jar
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -57,13 +63,44 @@ jobs:
             scripts/Build.java
             .mvn/wrapper/maven-wrapper.properties
 
+      - name: Check out WeirdX for the Windows test
+        if: runner.os == 'Windows' && inputs.test_weirdx == true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: kneitzel/WeirdX
+          ref: 06cb11cc1eaf1ea10b40d093df53b5f36136f5f1
+          path: .build/weirdx-standalone
+          persist-credentials: false
+
+      - name: Build and test the standalone WeirdX JAR
+        if: runner.os == 'Windows' && inputs.test_weirdx == true
+        working-directory: .build/weirdx-standalone
+        run: .\mvnw.cmd -B -ntp clean verify
+
       - name: Test and package on macOS and Windows
-        if: runner.os != 'Linux'
+        if: runner.os != 'Linux' && !(runner.os == 'Windows' && inputs.test_weirdx == true)
         run: java scripts/Build.java clean verify
+
+      - name: Test X11 forwarding with WeirdX and package on Windows
+        if: runner.os == 'Windows' && inputs.test_weirdx == true
+        run: |
+          $jar = (Resolve-Path -LiteralPath $env:WEIRDX_TEST_JAR).Path
+          java scripts/Build.java clean verify "-Dweirdx.standalone.test.jar=$jar" "-Dweirdx.fixture.launcher=$jar"
 
       - name: Test and package on Linux
         if: runner.os == 'Linux'
         run: xvfb-run -a java scripts/Build.java clean verify
+
+      - name: Verify the packaged Windows runtime and license inventory
+        if: runner.os == 'Windows' && inputs.test_weirdx == true
+        run: |
+          $license = 'target/app/SSHAutoConnect/app/THIRD-PARTY-LICENSES.md'
+          if ((Get-FileHash -LiteralPath $license).Hash -ne (Get-FileHash -LiteralPath 'THIRD-PARTY-LICENSES.md').Hash) {
+            throw 'The packaged license inventory differs from the repository.'
+          }
+          $java = (Resolve-Path -LiteralPath 'target/app/SSHAutoConnect/runtime/bin/java.exe').Path
+          $jar = (Resolve-Path -LiteralPath $env:WEIRDX_TEST_JAR).Path
+          java scripts/Build.java "-Djvm=$java" "-Dtest=LocalX11ServerTest#startsStandaloneJarWithHostJava" "-Dweirdx.standalone.test.jar=$jar" surefire:test
 
       - name: Launch and archive the macOS image
         if: runner.os == 'macOS'
