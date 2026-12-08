@@ -351,10 +351,11 @@ class SshIntegrationTest {
                     assertForwardReply(firstService, firstLease.address(), 1);
                     assertForwardReply(secondService, secondLease.address(), 2);
                     firstLease.close();
-                    awaitForwardRelease(firstLease.address());
                     assertForwardReply(secondService, secondLease.address(), 3);
                     assertForwardReply(firstService,
                             new InetSocketAddress("127.0.0.1", mapping.getLocalPort()), 4);
+                    // A release probe can race with the closed lease and reach the shared destination.
+                    awaitForwardRelease(firstLease.address());
                     server.stop(true);
                     long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
                     while (coordinator.connected() && System.nanoTime() < deadline) Thread.sleep(25);
