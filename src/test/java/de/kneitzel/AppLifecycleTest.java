@@ -194,21 +194,22 @@ class AppLifecycleTest {
         var second = new Profile();
         second.setName("Devices only");
         second.getKvmEndpoints().add(new KvmEndpoint("kvm-fixture", "Fixture", "http://127.0.0.1"));
-        config.getProfiles().add(second);
+        config.getProfiles().addFirst(second);
         start(config, (settings, credentials) -> {
             throw new java.io.IOException("Fixture SSH error");
         });
-        waitUntil(() -> Fx.call(() -> ((Label) stage.getScene().lookup("#connectionMessage"))
-                .getText().equals("Fixture SSH error")));
+        waitUntil(() -> Fx.call(() -> ((Label) stage.getScene().lookup("#applicationStatus"))
+                .getText().contains("Fixture SSH error")));
         Fx.call(() -> {
             var scene = stage.getScene();
             var list = (ListView<?>) scene.lookup("#profiles");
-            assertTrue(((Label) scene.lookup("#x11State")).getText().contains("-X"));
-            assertEquals("Connect", connectionAction(stage).getText());
-            list.getSelectionModel().selectLast();
             assertFalse(scene.lookup("#connectionMessage").isVisible());
             assertFalse(connectionAction(stage).isVisible());
             assertFalse(openDevice(stage, "kvm-fixture").isDisabled());
+            list.getSelectionModel().selectLast();
+            assertTrue(((Label) scene.lookup("#x11State")).getText().contains("-X"));
+            assertEquals("Connect", connectionAction(stage).getText());
+            assertEquals("Fixture SSH error", ((Label) scene.lookup("#connectionMessage")).getText());
             return null;
         });
     }

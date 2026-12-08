@@ -155,6 +155,8 @@ public class SSHAutoConnect extends Application {
     private final TitledPane connectionDetails = new TitledPane();
     /** Last exceptional SSH operation per target, removed when an operation is retried. */
     private final Map<String, String> connectionFailures = new HashMap<>();
+    /** Identifies the newest observed operation per target, even while a connect is cancelled. */
+    private final Map<String, CompletableFuture<?>> connectionOperations = new HashMap<>();
     /** Selector for a named command on the current target. */
     private final ComboBox<NamedCommand> command = new ComboBox<>();
     /** Starts the selected target's SSH session. */
@@ -293,6 +295,7 @@ public class SSHAutoConnect extends Application {
         var menuBar = new MenuBar(application, profile, view);
         menuBar.setId("mainMenu");
         root.setTop(menuBar);
+        status.setId("applicationStatus");
         root.setBottom(status);
         BorderPane.setMargin(status, new Insets(8));
         stage.setScene(new Scene(root, 1080, 680));
@@ -961,6 +964,9 @@ public class SSHAutoConnect extends Application {
             closeFilesView(old);
             old.close();
         }
+        connectionFailures.remove(target.getId());
+        connectionOperations.remove(target.getId());
+        states.remove(target.getId());
         var owner = new AtomicReference<TargetCoordinator>();
         TargetCoordinator c =
                 new TargetCoordinator(
@@ -970,30 +976,35 @@ public class SSHAutoConnect extends Application {
                                 Platform.runLater(
                                         () -> {
                                             if (coordinators.get(target.getId()) == owner.get()) {
-                                                states.put(target.getId(), snapshot);
+                                                var previous = states.put(target.getId(), snapshot);
+                                                if (previous != null && !previous.message().equals(snapshot.message()))
+                                                    connectionFailures.remove(target.getId());
                                                 refresh();
                                             }
                                         }),
                         x11Keyboard(target));
         owner.set(c);
         coordinators.put(target.getId(), c);
+        refresh();
         obtainCredentials(
-                target,
+                c,
                 automatic,
                 value -> {
-                    if (value != null) observeConnection(c, c.connect(value));
+                    if (value != null && !closing && coordinators.get(target.getId()) == c)
+                        observeConnection(c, c.connect(value));
                 });
     }
 
     /**
      * Uses session or stored credentials and requests input when appropriate.
      *
-     * @param target SSH target for the operation
+     * @param owner active target requesting credentials
      * @param automatic whether startup initiated the connection
      * @param ready continuation receiving the available credentials
      */
     private void obtainCredentials(
-            SshConfig target, boolean automatic, Consumer<Credentials> ready) {
+            TargetCoordinator owner, boolean automatic, Consumer<Credentials> ready) {
+        SshConfig target = owner.settings();
         Credentials cached = credentials.get(target.getId());
         if (cached != null) {
             ready.accept(cached);
@@ -1015,15 +1026,13 @@ public class SSHAutoConnect extends Application {
                             (value, error) ->
                                     Platform.runLater(
                                             () -> {
+                                                if (closing || coordinators.get(target.getId()) != owner) return;
                                                 if (error == null) {
                                                     credentials.put(target.getId(), value);
                                                     ready.accept(value);
                                                 } else {
-                                                    startupAttention = true;
-                                                    stage.show();
-                                                    status.setText(
-                                                            "Authentication required; encrypted"
-                                                                    + " data preserved");
+                                                    reportConnectionFailure(owner,
+                                                            "Could not unlock saved credentials. Authentication is required.");
                                                     if (automatic) {
                                                         ready.accept(null);
                                                     } else promptCredentials(target, ready);
@@ -1037,9 +1046,7 @@ public class SSHAutoConnect extends Application {
             if (target.getPrivateKeyPath() != null && !target.getPrivateKeyPath().isBlank()) {
                 ready.accept(Credentials.EMPTY);
             } else {
-                startupAttention = true;
-                stage.show();
-                status.setText(target.getName() + ": Authentication required");
+                reportConnectionFailure(owner, "Authentication is required.");
                 ready.accept(null);
             }
             return;
@@ -1138,6 +1145,7 @@ public class SSHAutoConnect extends Application {
         TargetCoordinator coordinator = coordinators.remove(id);
         states.remove(id);
         connectionFailures.remove(id);
+        connectionOperations.remove(id);
         credentials.remove(id);
         if (coordinator != null) {
             observe(disconnectTarget(coordinator).whenComplete(
@@ -1170,18 +1178,32 @@ public class SSHAutoConnect extends Application {
      */
     private void observeConnection(TargetCoordinator owner, CompletableFuture<?> future) {
         String id = owner.targetId();
+        connectionOperations.put(id, future);
         connectionFailures.remove(id);
         refresh();
-        future.whenComplete((unused, failure) -> {
-            if (failure == null) return;
-            Platform.runLater(() -> {
-                if (closing || coordinators.get(id) != owner) return;
-                connectionFailures.put(id, Fx.message(failure));
-                startupAttention = true;
-                stage.show();
-                refresh();
-            });
-        });
+        future.whenComplete((unused, failure) -> Platform.runLater(() -> {
+            if (!connectionOperations.remove(id, future) || failure == null) return;
+            reportConnectionFailure(owner, Fx.message(failure));
+        }));
+    }
+
+    /**
+     * Displays a failure on the target and names the profile in the footer when it is off-screen.
+     * @param owner active target that reported the failure
+     * @param message diagnostic to display and include in the copyable details
+     */
+    private void reportConnectionFailure(TargetCoordinator owner, String message) {
+        String id = owner.targetId();
+        if (closing || coordinators.get(id) != owner) return;
+        connectionFailures.put(id, message);
+        if (selectedCoordinator() != owner) {
+            config.getProfiles().stream()
+                    .filter(profile -> profile.sshTarget() != null && id.equals(profile.sshTarget().getId()))
+                    .findFirst().ifPresent(profile -> status.setText(profile.getName() + " · " + message));
+        }
+        startupAttention = true;
+        stage.show();
+        refresh();
     }
 
     /** Synchronizes displayed actions and details with the current selection and session. */
@@ -1689,6 +1711,7 @@ public class SSHAutoConnect extends Application {
                                                     coordinators.remove(target.getId());
                                                     states.remove(target.getId());
                                                     connectionFailures.remove(target.getId());
+                                                    connectionOperations.remove(target.getId());
                                                 }
                                                 SshConfigForm form = forms.remove(p.getId());
                                                 if (form != null) {
