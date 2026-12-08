@@ -168,7 +168,6 @@ jobs:
           overwrite: true
 
       - name: Decode WebRTC video with the packaged browser on macOS and Linux
-        id: kvm_smoke_unix
         if: runner.os != 'Windows'
         timeout-minutes: 3
         run: |
@@ -178,34 +177,8 @@ jobs:
           else
             bundle=target/app/SSHAutoConnect.app/Contents
             app_jar=$(find "$bundle/app" -maxdepth 1 -name '*.jar')
-            diagnostics="$RUNNER_TEMP/kvm-smoke"
-            mkdir -p "$diagnostics"
-            touch "$diagnostics/start"
-            "$bundle/runtime/Contents/Home/bin/java" --enable-native-access=ALL-UNNAMED \
-              "-XX:ErrorFile=$diagnostics/hs_err_pid%p.log" -cp "$app_jar" .github/scripts/KvmPackageSmoke.java .github/scripts/kvm-smoke.html
+            "$bundle/runtime/Contents/Home/bin/java" --enable-native-access=ALL-UNNAMED -cp "$app_jar" .github/scripts/KvmPackageSmoke.java .github/scripts/kvm-smoke.html
           fi
-
-      - name: Collect macOS KVM crash reports
-        if: failure() && runner.os == 'macOS' && steps.kvm_smoke_unix.outcome == 'failure'
-        run: |
-          diagnostics="$RUNNER_TEMP/kvm-smoke"
-          sleep 5
-          for reports in "$HOME/Library/Logs/DiagnosticReports" /Library/Logs/DiagnosticReports; do
-            if [ -d "$reports" ]; then
-              find "$reports" -type f -newer "$diagnostics/start" \( -name 'java*.ips' -o -name 'ceffx*.ips' \) \
-                -exec cp {} "$diagnostics/" \;
-            fi
-          done
-          rm -f "$diagnostics/start"
-
-      - name: Upload macOS KVM crash reports
-        if: failure() && runner.os == 'macOS' && steps.kvm_smoke_unix.outcome == 'failure'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: macos-kvm-crash-reports
-          path: ${{ runner.temp }}/kvm-smoke/
-          if-no-files-found: ignore
-          retention-days: 7
 
       - name: Decode WebRTC video with the packaged browser on Windows
         if: runner.os == 'Windows'
