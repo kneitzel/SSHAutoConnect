@@ -164,6 +164,55 @@ class AppLifecycleTest {
                 .filter(item -> name.equals(item.getText())).findFirst().orElseThrow();
     }
 
+    /**
+     * Finds the connection control even when a devices-only profile hides it.
+     * @param window application window
+     * @return the shared Connect and Disconnect action
+     */
+    private static Button connectionAction(Stage window) {
+        return (Button) window.getScene().lookup("#connectionAction");
+    }
+
+    /**
+     * Finds the action for a specific configured desktop or KVM device.
+     * @param window application window
+     * @param id saved endpoint identifier
+     * @return the button embedded in that device's row
+     */
+    private static Button openDevice(Stage window, String id) {
+        return (Button) window.getScene().lookup("#open-device-" + id);
+    }
+
+    /** A failed SSH login stays in the selected profile's Connection view. */
+    @Test
+    void connectionFailureBelongsToTheFailingProfile() throws Exception {
+        var config = RepositoryTest.config();
+        var target = config.getProfiles().getFirst().sshTarget();
+        target.setPrivateKeyPath(temp.toString());
+        target.setAutoConnect(true);
+        target.setX11Forwarding(X11ForwardingMode.UNTRUSTED);
+        var second = new Profile();
+        second.setName("Devices only");
+        second.getKvmEndpoints().add(new KvmEndpoint("kvm-fixture", "Fixture", "http://127.0.0.1"));
+        config.getProfiles().add(second);
+        start(config, (settings, credentials) -> {
+            throw new java.io.IOException("Fixture SSH error");
+        });
+        waitUntil(() -> Fx.call(() -> ((Label) stage.getScene().lookup("#connectionMessage"))
+                .getText().equals("Fixture SSH error")));
+        Fx.call(() -> {
+            var scene = stage.getScene();
+            var list = (ListView<?>) scene.lookup("#profiles");
+            assertTrue(((Label) scene.lookup("#x11State")).getText().contains("-X"));
+            assertEquals("Connect", connectionAction(stage).getText());
+            list.getSelectionModel().selectLast();
+            assertFalse(scene.lookup("#connectionMessage").isVisible());
+            assertFalse(connectionAction(stage).isVisible());
+            assertFalse(openDevice(stage, "kvm-fixture").isDisabled());
+            return null;
+        });
+    }
+
     /** A context request targets the clicked profile, and the same actions are on the menu bar and sidebar. */
     @Test
     void profileContextMenuTargetsTheClickedProfile() throws Exception {
@@ -424,9 +473,10 @@ class AppLifecycleTest {
                     null, "win-fixture.example.test", "tester", "WIN-FIXTURE", RdpKeyboardLayout.US));
             start(config, (target, credentials) -> fail("Direct RDP must not open SSH"));
             Tab tab = Fx.call(() -> {
-                assertTrue(button(stage, "Connect").isDisabled());
-                assertFalse(button(stage, "Open RDP").isDisabled());
-                button(stage, "Open RDP").fire();
+                assertFalse(connectionAction(stage).isVisible());
+                var open = openDevice(stage, profile.getDesktopEndpoints().getFirst().id());
+                assertFalse(open.isDisabled());
+                open.fire();
                 return stage.getScene().getRoot().lookupAll(".tab-pane").stream()
                         .filter(TabPane.class::isInstance).map(TabPane.class::cast)
                         .flatMap(pane -> pane.getTabs().stream())
@@ -773,33 +823,31 @@ class AppLifecycleTest {
             menuItem(stage, "Connection").fire();
             button(stage, "New terminal").fire();
             menuItem(stage, "Connection").fire();
-            button(stage, "Open RDP").fire();
+            openDevice(stage, forwarded.id()).fire();
             menuItem(stage, "Connection").fire();
-            button(stage, "Open VNC").fire();
+            openDevice(stage, "forwarded-vnc").fire();
             menuItem(stage, "Connection").fire();
-            var rdp = (ComboBox<?>) stage.getScene().lookup("#rdpEndpoint");
-            rdp.getSelectionModel().select(rdp.getItems().indexOf(direct));
-            button(stage, "Open RDP").fire();
+            openDevice(stage, direct.id()).fire();
             menuItem(stage, "Connection").fire();
             var tabs = (TabPane) stage.getScene().lookup(".tab-pane");
             assertEquals(6, tabs.getTabs().size());
-            button(stage, "Disconnect").fire();
-            assertTrue(button(stage, "Disconnect").isDisabled());
-            assertTrue(button(stage, "Connect").isDisabled());
-            assertFalse(button(stage, "Open RDP").isDisabled());
-            rdp.getSelectionModel().select(rdp.getItems().indexOf(forwarded));
-            for (String action : List.of("Files", "New terminal", "Open RDP", "Open VNC")) {
-                Button open = button(stage, action);
-                assertTrue(open.isDisabled(), action);
+            assertEquals("Disconnect", connectionAction(stage).getText());
+            connectionAction(stage).fire();
+            assertTrue(connectionAction(stage).isDisabled());
+            assertEquals("Disconnecting…", connectionAction(stage).getText());
+            assertFalse(openDevice(stage, direct.id()).isDisabled());
+            for (Button open : List.of(button(stage, "Files"), button(stage, "New terminal"),
+                    openDevice(stage, forwarded.id()), openDevice(stage, "forwarded-vnc"))) {
+                assertTrue(open.isDisabled(), open.getAccessibleText());
                 open.getOnAction().handle(new ActionEvent());
             }
             return tabs;
         });
         waitUntil(() -> Fx.call(() -> pane.getTabs().size() == 2));
         assertTrue(Fx.call(() -> pane.getTabs().stream().anyMatch(tab -> tab.getText().contains("Direct"))));
-        waitUntil(() -> Fx.call(() -> !button(stage, "Open RDP").isDisabled()));
+        waitUntil(() -> Fx.call(() -> !openDevice(stage, forwarded.id()).isDisabled()));
         Fx.call(() -> {
-            button(stage, "Open RDP").fire();
+            openDevice(stage, forwarded.id()).fire();
             assertEquals(3, pane.getTabs().size());
             return null;
         });
@@ -894,7 +942,7 @@ class AppLifecycleTest {
         assertEquals(3390, saved.port());
         assertEquals("win.example.test", saved.windowsHost());
         assertEquals("alice", saved.username());
-        waitUntil(() -> Fx.call(() -> button(stage, "Connect").isDisabled()));
+        waitUntil(() -> Fx.call(() -> !connectionAction(stage).isVisible()));
 
         Fx.call(() -> {
             button(stage, "Edit").fire();
@@ -1003,12 +1051,12 @@ class AppLifecycleTest {
         assertEquals(List.of("http://jetkvm1/", "http://jetkvm2/"),
                 saved.getKvmEndpoints().stream().map(KvmEndpoint::url).toList());
         Fx.call(() -> {
-            var selector = (ComboBox<?>) stage.getScene().lookup("#kvmEndpoint");
-            assertEquals(saved.getKvmEndpoints(), selector.getItems());
-            assertFalse(selector.isDisabled());
-            assertEquals(saved.getKvmEndpoints().getFirst(), selector.getValue());
-            selector.getSelectionModel().selectLast();
-            assertEquals(saved.getKvmEndpoints().getLast(), selector.getValue());
+            for (var endpoint : saved.getKvmEndpoints()) {
+                var open = openDevice(stage, endpoint.id());
+                assertFalse(open.isDisabled());
+                assertEquals("Open " + endpoint.name(), open.getAccessibleText());
+            }
+            assertFalse(connectionAction(stage).isVisible());
             return null;
         });
     }

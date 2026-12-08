@@ -41,6 +41,7 @@ public final class TargetCoordinator implements AutoCloseable {
      * @param mappings current forwarding status by identifier
      * @param commands recorded command outcomes by identity
      * @param message diagnostic or progress text shown to the operator
+     * @param x11Status diagnostic from the selected X11 backend
      */
     public record Snapshot(
             State state,
@@ -48,7 +49,8 @@ public final class TargetCoordinator implements AutoCloseable {
             boolean transferring,
             Map<String, String> mappings,
             Map<String, CommandResult> commands,
-            String message) {}
+            String message,
+            String x11Status) {}
 
     /** Detached settings used for this session's entire lifetime. */
     private final SshConfig settings;
@@ -765,8 +767,6 @@ public final class TargetCoordinator implements AutoCloseable {
         SshTransport current = transport;
         String forwarding = current != null && current.connected() ? current.x11Status() : "";
         publishedForwarding = forwarding;
-        String diagnostic = message;
-        if (!forwarding.isBlank()) diagnostic = message.isBlank() ? forwarding : message + "\n" + forwarding;
         observer.accept(
                 new Snapshot(
                         state,
@@ -774,7 +774,8 @@ public final class TargetCoordinator implements AutoCloseable {
                         transferring(),
                         Map.copyOf(mappingStatus),
                         Map.copyOf(results),
-                        diagnostic));
+                        message,
+                        forwarding));
     }
 
     /**

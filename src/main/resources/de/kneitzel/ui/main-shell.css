@@ -18,3 +18,32 @@
 .profile-action.profile-add:hover .label {
     -fx-text-fill: -fx-accent;
 }
+
+.connection-content {
+    -fx-padding: 16;
+}
+
+.connection-section {
+    -fx-padding: 12;
+    -fx-background-color: -fx-control-inner-background;
+    -fx-background-radius: 9;
+    -fx-border-color: -fx-box-border;
+    -fx-border-radius: 9;
+}
+
+.connection-title {
+    -fx-font-size: 19px;
+    -fx-font-weight: bold;
+}
+
+.connection-heading,
+.connection-primary,
+.connection-message {
+    -fx-font-weight: bold;
+}
+
+.connection-device {
+    -fx-padding: 8 0;
+    -fx-border-width: 1 0 0;
+    -fx-border-color: -fx-box-border;
+}
