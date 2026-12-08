@@ -419,9 +419,11 @@ together for manual testing.
 
 For a GitHub release, merge the approved release version in `pom.xml` and push
 an annotated tag for that commit, such as `v1.1.0` for version `1.1.0`. The
-**Tagged release** workflow attaches the three native archives and their SHA-256
-checksums to the GitHub release. Run it manually to preview the builds before
-pushing the tag. [Tagged release workflow](.github/workflows/release.yml)
+**Tagged release** workflow builds the three native archives for the release
+operator. After all jobs succeed, sign the Windows launcher locally, calculate
+checksums for the final archives, then upload and publish the draft GitHub
+release. Run the workflow manually to preview builds before tagging.
+[Tagged release workflow](.github/workflows/release.yml)
 
 ```sh
 ./scripts/package-app
