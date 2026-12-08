@@ -338,6 +338,7 @@ class SshIntegrationTest {
             var factory = JschTransport.factory(temp.resolve("known_hosts"), (host, fingerprint) -> true);
             try (var coordinator = new TargetCoordinator(target, factory, snapshot -> {})) {
                 CoordinatorTest.await(coordinator.connect(new Credentials("fixture-password", "")));
+                assertEquals(TargetCoordinator.State.CONNECTED, coordinator.state());
                 var first = new DesktopEndpoint("vnc", "VNC", DesktopProtocol.VNC, "127.0.0.1",
                         firstService.getLocalPort(), target.getId(), null, null, null);
                 var second = new DesktopEndpoint("rdp", "RDP", DesktopProtocol.RDP, "127.0.0.1",
@@ -405,7 +406,7 @@ class SshIntegrationTest {
     }
 
     /**
-     * Sends a single byte through a forwarding listener and confirms the destination.
+     * Exchanges a byte through a forwarding listener and confirms the destination in both directions.
      *
      * @param service expected destination listening socket
      * @param listener local forwarding address
@@ -417,12 +418,18 @@ class SshIntegrationTest {
         service.setSoTimeout(2000);
         var response = CompletableFuture.runAsync(() -> {
             try (var remote = service.accept()) {
-                remote.getOutputStream().write(expected);
+                remote.setSoTimeout(2000);
+                int request = remote.getInputStream().read();
+                assertEquals(expected, request);
+                remote.getOutputStream().write(request);
+                // Keep the destination open until the caller has read the echo and closed its socket.
+                assertEquals(-1, remote.getInputStream().read());
             } catch (IOException e) {
                 throw new CompletionException(e);
             }
         });
         try (var client = connectTo(listener)) {
+            client.getOutputStream().write(expected);
             assertEquals(expected, client.getInputStream().read());
         }
         response.get(2, TimeUnit.SECONDS);
