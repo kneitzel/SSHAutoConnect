@@ -47,8 +47,12 @@
         await receiver.setLocalDescription(await receiver.createAnswer());
         await sender.setRemoteDescription(receiver.localDescription);
         for (const candidate of fromReceiver) await sender.addIceCandidate(candidate);
-        const deadline = performance.now() + 35000;
-        const minimumFrames = location.pathname === "/second" ? 9 : 4;
+        const started = performance.now();
+        const deadline = started + 35000;
+        const secondConsole = location.pathname === "/second";
+        const minimumFrames = secondConsole ? 9 : 4;
+        // Keep one stream active past Chromium's five-second background refresh.
+        const earliestSuccess = started + (secondConsole ? 6000 : 0);
         let prior = 0;
         while (performance.now() < deadline) {
             await new Promise(resolve => setTimeout(resolve, 200));
@@ -57,7 +61,8 @@
                 if (report.type !== "inbound-rtp" || report.kind !== "video") continue;
                 const codec = reports.get(report.codecId)?.mimeType;
                 if (codec?.toLowerCase() === "video/vp8" && report.framesDecoded >= minimumFrames
-                        && prior > 0 && report.framesDecoded > prior && video.videoWidth === canvas.width) {
+                        && prior > 0 && report.framesDecoded > prior && video.videoWidth === canvas.width
+                        && performance.now() >= earliestSuccess) {
                     verified = new URLSearchParams({codec, frames: report.framesDecoded, h264Receive});
                     break;
                 }
