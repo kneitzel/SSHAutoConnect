@@ -404,6 +404,11 @@ Download the ZIP for your platform from the run's **Artifacts** section and
 unpack the native archive inside it to preserve the app layout and permissions.
 [Native builds on GitHub Actions](https://github.com/kneitzel/SSHAutoConnect/actions/workflows/native-build.yml)
 
+On a manual **Native builds** run, select **Build and test WeirdX on Windows**
+to build the standalone JAR, exercise X11 forwarding, and check the packaged
+Java runtime and license inventory. This option is off by default. The JAR is
+used as a test fixture outside the downloadable application image.
+
 For a GitHub release, merge the approved release version in `pom.xml` and push
 an annotated tag for that commit, such as `v1.1.0` for version `1.1.0`. The
 **Tagged release** workflow attaches the three native archives and their SHA-256
