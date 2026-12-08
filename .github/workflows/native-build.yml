@@ -161,7 +161,7 @@ jobs:
           Copy-Item -LiteralPath $env:WEIRDX_TEST_JAR -Destination "$app/lib/sshautoconnect-weirdx-standalone.jar"
           tar.exe -a -cf "$downloads/SSHAutoConnect-windows-x64-weirdx-preview.zip" -C target/app SSHAutoConnect
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          git -C .build/weirdx-standalone archive --format=zip --prefix=WeirdX-standalone/ "--output=$downloads/WeirdX-standalone-sources.zip" HEAD
+          git -C .build/weirdx-standalone -c core.autocrlf=false -c core.eol=lf archive --format=zip --prefix=WeirdX-standalone/ "--output=$downloads/WeirdX-standalone-sources.zip" HEAD
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item -LiteralPath "$app/THIRD-PARTY-LICENSES.md" -Destination $downloads
           Get-ChildItem -LiteralPath $downloads -File | Sort-Object Name | ForEach-Object {
