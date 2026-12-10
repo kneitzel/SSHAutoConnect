@@ -1,9 +1,13 @@
 package de.kneitzel.runtime;
 
+import lombok.AccessLevel;
+import lombok.RequiredArgsConstructor;
+
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Owns one remote directory request and its cancellation signal. */
+@RequiredArgsConstructor(access = AccessLevel.PACKAGE)
 public final class DirectoryListing {
     /** Result published by the transport worker. */
     private final CompletableFuture<RemoteDirectory> completion = new CompletableFuture<>();
@@ -11,16 +15,6 @@ public final class DirectoryListing {
     private final AtomicBoolean cancelled;
     /** Closes the channel associated with this request. */
     private final Runnable closeChannel;
-
-    /**
-     * Creates a directory request with a transport-specific cancellation callback.
-     * @param cancelled signal shared with the listing worker
-     * @param closeChannel operation that interrupts the active listing
-     */
-    DirectoryListing(AtomicBoolean cancelled, Runnable closeChannel) {
-        this.cancelled = cancelled;
-        this.closeChannel = closeChannel;
-    }
 
     /**
      * Observes the request without exposing the worker's completion.
