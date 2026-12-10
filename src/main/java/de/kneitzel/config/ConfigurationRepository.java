@@ -1,5 +1,7 @@
 package de.kneitzel.config;
 
+import lombok.RequiredArgsConstructor;
+
 import static java.nio.file.StandardOpenOption.*;
 
 import com.google.gson.*;
@@ -16,6 +18,7 @@ import java.nio.file.*;
 import java.nio.file.attribute.PosixFilePermissions;
 
 /** Invalid input locks this repository against overwrite for the rest of its lifetime. */
+@RequiredArgsConstructor
 public class ConfigurationRepository {
     /** Location of the versioned JSON document. */
     private final Path file;
@@ -23,15 +26,6 @@ public class ConfigurationRepository {
     private final Gson gson = new GsonBuilder().setPrettyPrinting().create();
     /** Protects the existing file against replacement after an unsuccessful load. */
     private boolean blocked;
-
-    /**
-     * Creates a repository backed by the given configuration file.
-     *
-     * @param file JSON file used for loading and atomic replacement
-     */
-    public ConfigurationRepository(Path file) {
-        this.file = file;
-    }
 
     /**
      * Resolves the native application configuration location for this user.

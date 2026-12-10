@@ -1,9 +1,13 @@
 package de.kneitzel.runtime;
 
+import lombok.AccessLevel;
+import lombok.RequiredArgsConstructor;
+
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Allows a view to cancel only the batch it submitted. */
+@RequiredArgsConstructor(access = AccessLevel.PACKAGE)
 public final class TransferBatch {
     /** Completes after each queued item has reported its result. */
     private final CompletableFuture<Void> completion = new CompletableFuture<>();
@@ -13,17 +17,6 @@ public final class TransferBatch {
 
     /** Sends cancellation to the owning coordinator. */
     private final Runnable cancel;
-
-    /**
-     * Creates a handle that shares its cancellation signal with the queue.
-     *
-     * @param cancelled signal used by the transfer worker
-     * @param cancel callback that unblocks the active channel for this batch
-     */
-    TransferBatch(AtomicBoolean cancelled, Runnable cancel) {
-        this.cancelled = cancelled;
-        this.cancel = cancel;
-    }
 
     /**
      * Observes the batch without exposing the queue's completion.
