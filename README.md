@@ -37,6 +37,71 @@ credential store. The SSH command timeout test uses POSIX shell commands and
 is skipped on Windows. Surefire failures fail the build. SSH/SFTP integration
 tests use temporary files and a loopback Apache SSHD server with synthetic credentials.
 
+## Code map
+
+Start with the path that matches the change. The entry points below connect user
+actions to the code that owns their behavior and the tests that exercise it.
+
+### SSH connection lifecycle
+
+- **Entry point.** [SSHAutoConnect.java](src/main/java/de/kneitzel/SSHAutoConnect.java)
+  wires Connect, Retry and Disconnect in `start`. `connect` obtains credentials
+  and starts the coordinator for the target ID. `disconnectTarget` closes views
+  owned by that SSH target as part of disconnecting it.
+- **Runtime.** [TargetCoordinator.java](src/main/java/de/kneitzel/runtime/TargetCoordinator.java)
+  owns the session settings snapshot, setup state, command assignments and
+  forwarding lifetimes. `retry` resumes incomplete setup while preserving
+  successful work. `disconnect` cancels transfers, runs bounded cleanup and
+  closes the transport. [JschTransport.java](src/main/java/de/kneitzel/runtime/JschTransport.java)
+  handles SSH operations.
+- **Checks.** [CoordinatorTest.java](src/test/java/de/kneitzel/CoordinatorTest.java)
+  covers partial setup, retry and cleanup. The
+  [disconnect scenario in AppLifecycleTest.java](src/test/java/de/kneitzel/AppLifecycleTest.java)
+  checks which views close. See [Commands, partial connections and editing](#commands-partial-connections-and-editing)
+  for the user-facing contract.
+
+### Configuration and migration
+
+- **Entry point.** [SSHAutoConnect.java](src/main/java/de/kneitzel/SSHAutoConnect.java)
+  loads the configuration during startup and calls `saveConfiguration` before
+  applying a saved edit. It asks for migration review when only the legacy file
+  exists. [LegacyMigration.java](src/main/java/de/kneitzel/config/LegacyMigration.java)
+  builds that proposal.
+- **Persistence.** [AppConfig.java](src/main/java/de/kneitzel/model/AppConfig.java)
+  defines the document and its schema version.
+  [ConfigurationRepository.java](src/main/java/de/kneitzel/config/ConfigurationRepository.java)
+  checks stored IDs and upgrades versioned JSON in memory on load. A save
+  validates the candidate and atomically replaces the file. A load failure
+  protects the existing file against overwrite.
+  [Configurations.java](src/main/java/de/kneitzel/config/Configurations.java)
+  defines document validation.
+- **Checks.** [RepositoryTest.java](src/test/java/de/kneitzel/RepositoryTest.java)
+  covers migration, identity preservation and malformed-file recovery.
+  [AppLifecycleTest.java](src/test/java/de/kneitzel/AppLifecycleTest.java) covers
+  saving and cancelling editor drafts. See [Configuration and first run](#configuration-and-first-run)
+  for the user-facing contract.
+
+### SFTP transfers
+
+- **Entry point.** `openSelectedFiles` in
+  [SSHAutoConnect.java](src/main/java/de/kneitzel/SSHAutoConnect.java) opens the
+  dockable file browser. [FilesView.java](src/main/java/de/kneitzel/ui/FilesView.java)
+  captures paths, asks for overwrite approval, shows progress and cancels its
+  pending listing and batches on close.
+- **Runtime.** `transferFiles` in
+  [TargetCoordinator.java](src/main/java/de/kneitzel/runtime/TargetCoordinator.java)
+  queues batches for the current SSH connection. The single-file Upload and
+  Download dialogs use the same queue. `transferFile` in
+  [JschTransport.java](src/main/java/de/kneitzel/runtime/JschTransport.java)
+  delegates to [SftpFiles.java](src/main/java/de/kneitzel/runtime/SftpFiles.java),
+  which stages and publishes files. The coordinator reports unconfirmed remote
+  publication separately from a failed transfer.
+- **Checks.** [SshIntegrationTest.java](src/test/java/de/kneitzel/SshIntegrationTest.java)
+  exercises overwrite, cancellation and publication outcomes against loopback
+  SSH. [AppLifecycleTest.java](src/test/java/de/kneitzel/AppLifecycleTest.java)
+  covers the Files view across docking, cancellation and reopening. See the
+  [SFTP user guide](#sftp-file-transfers) for the transfer contract.
+
 ## Configuration and first run
 
 Configuration is a versioned `config.json` in the native application directory:
