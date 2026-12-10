@@ -12,9 +12,8 @@ Use JDK 25 to verify and package the app.
 java scripts/Build.java clean verify
 ```
 
-The build script installs the pinned NeitzelLib snapshot from GitHub source
-and resolves JediTermFX 2.0.0 from Gitea into the isolated
-`.build/maven-repository` cache. The package phase stages the pinned CEF and
+The build script resolves NeitzelLib 1.0.11 and JediTermFX 2.0.0 from Gitea
+into the isolated `.build/maven-repository` cache. The package phase stages the pinned CEF and
 CEFFX native files for the build host in the app image.
 [Gitea Maven package registry](https://gitea.neitzel.de/konrad/-/packages?type=maven)
 To use a different local cache, pass `-Dmaven.repo.local=/path/to/cache`.

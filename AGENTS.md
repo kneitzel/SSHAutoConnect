@@ -1,8 +1,8 @@
 # SSHAutoConnect
 
 - **Build and verification.** Use the [README build entry point](README.md) from
-  this checkout. `scripts/Build.java` prepares the pinned NeitzelLib snapshot in
-  the isolated Maven cache. Use a display for desktop tests and `xvfb-run` on
+  this checkout. `scripts/Build.java` uses an isolated Maven cache for the
+  published dependencies. Use a display for desktop tests and `xvfb-run` on
   headless Linux.
 - **SSH setup, retry or disconnect.** Follow the
   [SSH lifecycle code path](README.md#ssh-connection-lifecycle) to the
