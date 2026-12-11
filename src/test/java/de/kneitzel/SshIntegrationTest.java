@@ -375,16 +375,80 @@ class SshIntegrationTest {
      */
     private static void awaitForwardRelease(InetSocketAddress address)
             throws IOException, InterruptedException {
+        awaitForwardRelease(address, timeoutMillis -> {
+            try (var client = new Socket()) {
+                client.connect(address, timeoutMillis);
+            }
+        });
+    }
+
+    /**
+     * Attempts one connection to the local forwarding listener.
+     */
+    @FunctionalInterface
+    private interface ForwardProbe {
+        /**
+         * Attempts the connection within the remaining time.
+         * @param timeoutMillis connection timeout in milliseconds
+         * @throws IOException if the connection or socket cleanup fails
+         */
+        void connect(int timeoutMillis) throws IOException;
+    }
+
+    /**
+     * Waits for the local port to refuse a connection.
+     * @param address address of the released listener
+     * @param probe connection attempt for the listener
+     * @throws IOException if a socket operation fails unexpectedly
+     * @throws InterruptedException if the test is interrupted while waiting
+     */
+    private static void awaitForwardRelease(InetSocketAddress address, ForwardProbe probe)
+            throws IOException, InterruptedException {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
-        while (System.nanoTime() < deadline) {
-            try (var client = connectTo(address)) {
-                // Closing a forwarding listener can race with a loopback connection.
+        SocketException lastReset = null;
+        for (long remaining; (remaining = deadline - System.nanoTime()) > 0; ) {
+            try {
+                probe.connect((int) Math.max(1, TimeUnit.NANOSECONDS.toMillis(remaining)));
             } catch (ConnectException refused) {
                 return;
+            } catch (SocketException failure) {
+                String message = failure.getMessage();
+                if (!"Connection reset".equals(message)
+                        && !"Connection reset by peer".equals(message)
+                        && !"Connection reset by peer (connect failed)".equals(message)) throw failure;
+                // A reset can race with listener shutdown. Only refusal verifies release.
+                lastReset = failure;
             }
             Thread.sleep(25);
         }
-        fail("Stopped SSH forwarding still accepts loopback connections at " + address);
+        fail("Loopback forwarding listener did not refuse a connection at " + address, lastReset);
+    }
+
+    /**
+     * Verifies that a reset during teardown is followed by another probe for explicit refusal.
+     * @throws Exception if the release check fails
+     */
+    @Test
+    void forwardingReleaseRetriesResetBeforeVerifyingRefusal() throws Exception {
+        var attempts = new AtomicInteger();
+        awaitForwardRelease(new InetSocketAddress("127.0.0.1", 1), timeoutMillis -> {
+            if (attempts.incrementAndGet() == 1) {
+                throw new SocketException("Connection reset by peer (connect failed)");
+            }
+            throw new ConnectException("Connection refused");
+        });
+        assertEquals(2, attempts.get());
+    }
+
+    /** Verifies that resets alone fail the release check and retain the last socket error. */
+    @Test
+    void forwardingReleaseRequiresRefusalWhenEveryProbeResets() {
+        var reset = new SocketException("Connection reset by peer (connect failed)");
+        var failure = assertThrows(AssertionError.class,
+                () -> awaitForwardRelease(new InetSocketAddress("127.0.0.1", 1), timeoutMillis -> {
+                    throw reset;
+                }));
+        assertSame(reset, failure.getCause());
     }
 
     /**
