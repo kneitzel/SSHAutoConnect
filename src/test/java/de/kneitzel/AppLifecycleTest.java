@@ -598,17 +598,19 @@ class AppLifecycleTest {
             var strip = tabs.lookup(".tab-header-area");
             double top = strip.localToScreen(strip.getLayoutBounds()).getMaxY();
             pointer(header, MouseEvent.MOUSE_PRESSED, start.getCenterX(), start.getCenterY(), false);
+            record Preview(double x, double y, double width, double height) {}
             for (var point : List.of(
-                    new double[]{bounds.getMinX() + 5, bounds.getCenterY(), .5, 1},
-                    new double[]{bounds.getMaxX() - 5, bounds.getCenterY(), .5, 1},
-                    new double[]{bounds.getCenterX(), top + 5, 1, .5},
-                    new double[]{bounds.getCenterX(), bounds.getMaxY() - 5, 1, .5},
-                    new double[]{bounds.getCenterX(), bounds.getCenterY(), 1, 1})) {
-                pointer(header, MouseEvent.MOUSE_DRAGGED, point[0], point[1], false);
+                    new Preview(bounds.getMinX() + 5, bounds.getCenterY(), .5, 1),
+                    new Preview(bounds.getMaxX() - 5, bounds.getCenterY(), .5, 1),
+                    new Preview(bounds.getCenterX(), top + 5, 1, .5),
+                    new Preview(bounds.getCenterX(), bounds.getMaxY() - 5, 1, .5),
+                    new Preview(bounds.getCenterX(), bounds.getCenterY(), 1, 1))) {
+                pointer(header, MouseEvent.MOUSE_DRAGGED, point.x(), point.y(), false);
                 var frame = (javafx.scene.shape.Rectangle) root.lookup(".dock-drop-indicator");
                 assertTrue(frame.isVisible());
-                assertEquals(point[2], frame.getWidth() / bounds.getWidth(), .08);
-                assertEquals(point[3], frame.getHeight() / bounds.getHeight(), .08);
+                assertTrue(frame.localToScreen(frame.getBoundsInLocal()).contains(point.x(), point.y()));
+                assertEquals(point.width(), frame.getWidth() / bounds.getWidth(), .08);
+                assertEquals(point.height(), frame.getHeight() / bounds.getHeight(), .08);
             }
             Event.fireEvent(header, new javafx.scene.input.KeyEvent(javafx.scene.input.KeyEvent.KEY_PRESSED,
                     "", "", javafx.scene.input.KeyCode.ESCAPE, false, false, false, false));
@@ -618,6 +620,11 @@ class AppLifecycleTest {
             root.applyCss();
             root.layout();
             assertEquals(2, root.lookupAll(".tab-pane").size());
+            var split = (SplitPane) root.lookup("#sessionDock").lookup(".split-pane");
+            double before = right.getWidth();
+            split.setDividerPositions(.35);
+            root.layout();
+            assertTrue(right.getWidth() > before + 20);
             var downId = new DockableId("down");
             var down = new TextArea("bottom");
             app.openSessionView(downId, () -> new Dockable(downId, down));
