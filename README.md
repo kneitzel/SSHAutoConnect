@@ -89,7 +89,7 @@ actions to the code that owns their behavior and the tests that exercise it.
   pending listing and batches on close.
 - **Runtime.** `transferFiles` in
   [TargetCoordinator.java](src/main/java/de/kneitzel/runtime/TargetCoordinator.java)
-  queues batches for the current SSH connection. The single-file Upload and
+  submits individual items to the application-wide [FileQueue](src/main/java/de/kneitzel/runtime/FileQueue.java). The single-file Upload and
   Download dialogs use the same queue. `transferFile` in
   [JschTransport.java](src/main/java/de/kneitzel/runtime/JschTransport.java)
   delegates to [SftpFiles.java](src/main/java/de/kneitzel/runtime/SftpFiles.java),
@@ -227,7 +227,13 @@ be dragged in from the operating system's file manager. Drop on a directory row
 to transfer into that directory, or into the list to use the current directory.
 **Upload selected** and **Download selected** use the current directory in the
 opposite pane. The existing **Upload** and **Download** dialogs use the same
-per-connection queue.
+application queue.
+
+**Application settings → Maximum parallel transfers** sets the shared limit
+(1–16, default 3). **View → File queue** opens the right panel. Select a live
+row to cancel its batch. Navigation takes priority over waiting file changes
+and can use one extra worker when transfers occupy all ordinary slots.
+Lowering the limit lets running work finish.
 
 Transfers stage each file beside its destination and ask before replacing a
 regular file. Select a transfer row and use **Cancel batch** to cancel its batch.

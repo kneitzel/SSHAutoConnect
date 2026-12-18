@@ -27,7 +27,7 @@ final class SftpFiles {
     private final Session session;
 
     /** Channel and cancellation identity for the active file operation. */
-    private volatile ActiveCopy active;
+    private final java.util.Set<ActiveCopy> active = ConcurrentHashMap.newKeySet();
     /** Separates listing cancellation from the transfer queue and other views. */
     private final Map<AtomicBoolean, ChannelSftp> listings = new ConcurrentHashMap<>();
 
@@ -108,7 +108,7 @@ final class SftpFiles {
         checkCancelled(cancel);
         ChannelSftp channel = (ChannelSftp) session.openChannel("sftp");
         ActiveCopy copy = new ActiveCopy(cancel, channel);
-        active = copy;
+        active.add(copy);
         try {
             checkCancelled(cancel);
             channel.connect(15000);
@@ -122,7 +122,7 @@ final class SftpFiles {
                     ? upload(channel, local, remote, cancel, progress, overwrite)
                     : download(channel, local, remote, cancel, progress, overwrite);
         } finally {
-            if (active == copy) active = null;
+            active.remove(copy);
             channel.disconnect();
         }
     }
@@ -133,8 +133,8 @@ final class SftpFiles {
      * @param token batch cancellation identity, or null for the active operation
      */
     void cancel(AtomicBoolean token) {
-        ActiveCopy copy = active;
-        if (copy != null && (token == null || copy.token() == token)) copy.channel().disconnect();
+        for (ActiveCopy copy : active)
+            if (token == null || copy.token() == token) copy.channel().disconnect();
     }
 
     /**

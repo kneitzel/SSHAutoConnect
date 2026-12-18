@@ -65,6 +65,8 @@ public final class Configurations {
         require(
                 config.getCleanupTimeoutSeconds() > 0 && config.getCleanupTimeoutSeconds() <= 3600,
                 "Cleanup timeout must be 1–3600 seconds");
+        require(config.getMaxTransfers() >= 1 && config.getMaxTransfers() <= 16,
+                "Maximum transfers must be 1–16");
         require(config.getKeyboardSource() != null, "Unknown local keyboard source");
         require(config.getKeyboardRuleSets() != null, "Keyboard rule sets missing");
         Set<String> ruleSetIds = new HashSet<>(), ruleSetNames = new HashSet<>();

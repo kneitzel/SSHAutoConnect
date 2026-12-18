@@ -37,6 +37,8 @@ public class SSHAutoConnect extends Application {
     private static final DockTarget SESSION_AREA = DockTarget.area("sessions");
     /** Identifies the reusable connection controls in the workspace. */
     private static final DockableId CONNECTION_VIEW = new DockableId("connection");
+    /** Application-wide limit shared between connections and local operations. */
+    private final FileQueue fileQueue = new FileQueue(3);
     /** Runs blocking configuration, connection and transfer work off the FX thread. */
     private final ExecutorService background = Executors.newVirtualThreadPerTaskExecutor();
     /** Checks established SSH sessions for loss of connectivity. */
@@ -296,6 +298,10 @@ public class SSHAutoConnect extends Application {
                 new SeparatorMenuItem(), menuItem("Quit", this::requestQuit));
         var profile = new Menu("Profile", null, profileMenuItems());
         var view = new Menu("View", null, menuItem("Connection", () -> showConnection(right)));
+        var queue = new CheckMenuItem("File queue");
+        queue.selectedProperty().addListener((o, old, show) ->
+                root.setRight(show ? new QueuePane(fileQueue, () -> queue.setSelected(false)) : null));
+        view.getItems().add(queue);
         var menuBar = new MenuBar(application, profile, view);
         menuBar.setId("mainMenu");
         root.setTop(menuBar);
@@ -353,6 +359,7 @@ public class SSHAutoConnect extends Application {
                                                 Fx.error(Fx.message(error));
                                             } else {
                                                 config = review.config();
+                                                fileQueue.setLimit(config.getMaxTransfers());
                                                 credentials.putAll(review.credentials());
                                                 migration = !review.notices().isEmpty();
                                                 status.setText(
@@ -991,7 +998,7 @@ public class SSHAutoConnect extends Application {
                                                 refresh();
                                             }
                                         }),
-                        x11Keyboard(target));
+                        x11Keyboard(target), fileQueue);
         owner.set(c);
         coordinators.put(target.getId(), c);
         refresh();
@@ -1763,6 +1770,8 @@ public class SSHAutoConnect extends Application {
         CheckBox trayOnly = new CheckBox("Start in system tray only");
         trayOnly.setSelected(config.isStartInTray());
         TextField timeout = new TextField("" + config.getCleanupTimeoutSeconds());
+        var maximum = new Spinner<Integer>(1, 16, config.getMaxTransfers());
+        maximum.setAccessibleText("Maximum parallel transfers");
         ComboBox<KeyboardSource> keyboardSource = new ComboBox<>();
         keyboardSource.getItems().setAll(KeyboardSource.values());
         keyboardSource.setValue(config.getKeyboardSource());
@@ -1778,7 +1787,7 @@ public class SSHAutoConnect extends Application {
                                 8,
                                 trayOnly,
                                 new Label("Overall cleanup timeout seconds"),
-                                timeout,
+                                timeout, new HBox(8, new Label("Maximum parallel transfers"), maximum),
                                 new Label("Local keyboard input source"),
                                 keyboardSource, terminalMeta, keyboardRules, error));
         dialog.getDialogPane().getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
@@ -1787,6 +1796,7 @@ public class SSHAutoConnect extends Application {
                 .addEventFilter(javafx.event.ActionEvent.ACTION, event -> {
             try {
                 AppConfig candidate = Configurations.copy(config, AppConfig.class);
+                candidate.setMaxTransfers(maximum.getValue());
                 candidate.setStartInTray(trayOnly.isSelected());
                 try {
                     candidate.setCleanupTimeoutSeconds(Integer.parseInt(timeout.getText().strip()));
@@ -1809,6 +1819,7 @@ public class SSHAutoConnect extends Application {
             int selectedIndex = profiles.getSelectionModel().getSelectedIndex();
             Runnable applied = () -> {
                 config = candidate;
+                fileQueue.setLimit(config.getMaxTransfers());
                 profiles.getItems().setAll(candidate.getProfiles());
                 profiles.getSelectionModel().select(selectedIndex);
             };
