@@ -733,12 +733,75 @@ class AppLifecycleTest {
                     .findFirst().orElseThrow();
             var menu = moved.getContextMenu();
             menu.getOnShowing().handle(null);
-            menu.getItems().get(4).fire();
+            menu.getItems().stream().filter(item -> item.getText().equals("Return to main"))
+                    .findFirst().orElseThrow().fire();
             assertSame(stage, left.getScene().getWindow());
             assertSame(second, right.getScene().getWindow());
             assertEquals(1, root.lookupAll(".tab-pane").size());
             return null;
         });
+    }
+
+    /**
+     * Directly drops a floating tab on a peer edge, then closes only that tab.
+     * @throws Exception on fixture or layout failure
+     */
+    @Test void floatingEdgeAndIndependentClose() throws Exception {
+        var config = RepositoryTest.config();
+        config.setFileRoots(List.of(temp.toString()));
+        start(config, (settings, credentials) -> fail());
+        Fx.call(() -> {
+            menuItem(stage, "New file window").fire();
+            menuItem(stage, "New file window").fire();
+            return null;
+        });
+        waitUntil(() -> Fx.call(() -> browsers().size() == 2 && browsers().stream()
+                .allMatch(view -> ((TreeView<?>) view.lookup("#folders")).getRoot() != null)));
+        var views = Fx.call(AppLifecycleTest::browsers);
+        var source = views.getFirst();
+        var peer = views.getLast();
+        Fx.call(() -> {
+            var host = (Stage) source.getScene().getWindow();
+            var other = (Stage) peer.getScene().getWindow();
+            var screen = Screen.getPrimary().getVisualBounds();
+            host.setWidth(.45 * screen.getWidth());
+            host.setX(screen.getMinX());
+            other.setWidth(.45 * screen.getWidth());
+            other.setX(screen.getMinX() + .5 * screen.getWidth());
+            return null;
+        });
+        waitUntil(() -> Fx.call(() -> source.getScene().getWidth() < Screen.getPrimary().getVisualBounds().getWidth() / 2));
+        Fx.call(() -> {
+            var host = (Stage) source.getScene().getWindow();
+            var tabs = (TabPane) host.getScene().lookup(".tab-pane");
+            var header = tabs.lookup("#" + tabs.getTabs().getFirst().getId());
+            var target = peer.getScene().lookup(".tab-pane");
+            var start = header.localToScreen(header.getLayoutBounds());
+            var area = target.localToScreen(target.getLayoutBounds());
+            pointer(header, MouseEvent.MOUSE_PRESSED, start.getCenterX(), start.getCenterY(), false);
+            pointer(header, MouseEvent.MOUSE_DRAGGED, area.getMaxX() - 6, area.getCenterY(), false);
+            var frame = peer.getScene().lookup(".dock-drop-indicator");
+            assertTrue(frame.isVisible());
+            assertEquals(area.getWidth() / 2, frame.getLayoutBounds().getWidth(), 5);
+            pointer(header, MouseEvent.MOUSE_RELEASED, area.getMaxX() - 6, area.getCenterY(), false);
+            assertFalse(host.isShowing());
+            assertSame(peer.getScene(), source.getScene());
+            var root = peer.getScene().getRoot();
+            root.applyCss();
+            root.layout();
+            assertEquals(2, root.lookupAll(".tab-pane").size());
+            return null;
+        });
+        var tab = Fx.call(() -> peer.getScene().getRoot().lookupAll(".tab-pane").stream()
+                .map(TabPane.class::cast).flatMap(pane -> pane.getTabs().stream())
+                .filter(item -> item.getContent() == source).findFirst().orElseThrow());
+        closeTab(tab);
+        waitUntil(() -> Fx.call(() -> browsers().equals(List.of(peer))));
+        Fx.call(() -> {
+            peer.refresh();
+            return null;
+        });
+        waitUntil(() -> Fx.call(() -> ((Label) peer.lookup("#message")).getText().endsWith("items")));
     }
 
     /**

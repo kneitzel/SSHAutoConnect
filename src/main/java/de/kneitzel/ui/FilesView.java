@@ -238,6 +238,7 @@ public final class FilesView extends BorderPane implements AutoCloseable {
         place = selected;
         updating = true;
         locations.setValue(place);
+        locations.setTooltip(new Tooltip(place.label()));
         updating = false;
         directory = null;
         volumes.clear();
@@ -321,7 +322,9 @@ public final class FilesView extends BorderPane implements AutoCloseable {
             lastAddress = directory == null ? null : directory.path();
             address.setText(directory == null ? "Computer" : listing.path());
             ready.set(directory != null);
-            title.accept(place.label() + (directory == null ? "" : " · " + shortName(directory)));
+            title.accept(directory == null ? "Computer" : (place.target() == null ? "" : place.label() + " · ")
+                    + shortName(directory));
+            address.setTooltip(new Tooltip(address.getText()));
             entries.getSelectionModel().clearSelection();
             entries.getItems().setAll(listing.entries().stream().sorted(Comparator.comparing(FileEntry::directory)
                     .reversed().thenComparing(FileEntry::name, String.CASE_INSENSITIVE_ORDER)).toList());

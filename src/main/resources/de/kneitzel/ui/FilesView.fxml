@@ -7,8 +7,8 @@
     </top>
     <center>
         <SplitPane fx:id="browser" dividerPositions="0.28">
-            <VBox spacing="7" minWidth="105" styleClass="file-sidebar">
-                <ComboBox fx:id="locations" accessibleText="File location" maxWidth="Infinity" minWidth="0"/>
+            <VBox spacing="7" prefWidth="205" minWidth="105" styleClass="file-sidebar">
+                <ComboBox fx:id="locations" accessibleText="File location" prefWidth="180" maxWidth="Infinity" minWidth="0"/>
                 <TreeView fx:id="folders" accessibleText="Folders" VBox.vgrow="ALWAYS" minWidth="0"/>
             </VBox>
             <BorderPane fx:id="content" minWidth="160" styleClass="file-content">
