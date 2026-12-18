@@ -608,6 +608,8 @@ class AppLifecycleTest {
                 @Override public boolean connected() { return super.connected() && (generation > 1 || first.connected()); }
                 @Override public RemoteDirectory listFiles(String path, AtomicBoolean token) {
                     reads.add(generation + ":" + path);
+                    if (generation == 2 && "/nested".equals(path) && Collections.frequency(reads, "2:/nested") == 1)
+                        throw new IllegalStateException("Retry listing");
                     if ("/slow".equals(path)) {
                         try {
                             cancelled.await(5, TimeUnit.SECONDS);
@@ -647,6 +649,14 @@ class AppLifecycleTest {
         waitUntil(() -> reads.contains("1:/folder"));
         Fx.call(() -> {
             var address = (TextField) view.lookup("#address");
+            address.setText("/nested");
+            address.fireEvent(new ActionEvent());
+            return null;
+        });
+        waitUntil(() -> Fx.call(() -> ((Label) view.lookup("#message")).getText().equals("2 items")
+                && reads.contains("1:/nested")));
+        Fx.call(() -> {
+            var address = (TextField) view.lookup("#address");
             address.setText("/slow");
             address.fireEvent(new ActionEvent());
             return null;
@@ -668,7 +678,12 @@ class AppLifecycleTest {
             return null;
         });
         waitUntil(() -> Fx.call(() -> remote.stream().noneMatch(v -> v.lookup("#offline").isVisible())
-                && Collections.frequency(reads, "2:/") == 2));
+                && reads.contains("2:/") && ((Label) view.lookup("#message")).getText().equals("Retry listing")));
+        Fx.call(() -> {
+            view.refresh();
+            return null;
+        });
+        waitUntil(() -> Collections.frequency(reads, "2:/nested") == 2);
         Fx.call(() -> {
             connectionAction(stage).fire();
             return null;

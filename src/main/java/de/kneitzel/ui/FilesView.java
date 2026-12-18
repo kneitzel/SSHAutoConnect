@@ -45,10 +45,12 @@ public final class FilesView extends BorderPane implements AutoCloseable {
     private boolean updating;
     /** Terminal lifetime flag. */
     private boolean closed;
-    /** Tile layout shown in icon mode. */
-    private final TilePane tiles = new TilePane(Orientation.HORIZONTAL, 6, 6);
-    /** Scrollable icon viewport. */
-    private final ScrollPane viewport = new ScrollPane(tiles);
+    /** Virtualized rows of icons with a shared list selection. */
+    private final ListView<Integer> viewport = new ListView<>();
+    /** Number of tiles fitting in each visible row. */
+    private int columns = 1;
+    /** Directory to retry after an interrupted navigation. Null also represents Computer. */
+    private String lastAddress;
     /** Selected location. */
     @FXML private ComboBox<Place> locations;
     /** Lazy tree of known directories. */
@@ -125,9 +127,17 @@ public final class FilesView extends BorderPane implements AutoCloseable {
             throw new UncheckedIOException(e);
         }
         offline.managedProperty().bind(offline.visibleProperty());
-        viewport.setFitToWidth(true);
-        viewport.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
-        tiles.setPadding(new Insets(8));
+        viewport.setFixedCellSize(102);
+        viewport.setAccessibleText("File icons");
+        viewport.setPlaceholder(new Label("Empty folder"));
+        viewport.setCellFactory(list -> new IconRow());
+        viewport.widthProperty().addListener((o, old, size) -> {
+            int fit = Math.max(1, (size.intValue() - 34) / 111);
+            if (columns != fit) {
+                columns = fit;
+                rebuildRows();
+            }
+        });
         entries.getSelectionModel().setSelectionMode(SelectionMode.MULTIPLE);
         entries.setPlaceholder(new Label("Empty folder"));
         entries.setCellFactory(list -> new EntryCell());
@@ -186,7 +196,7 @@ public final class FilesView extends BorderPane implements AutoCloseable {
             updating = false;
         }
         if (current != null && (offline.isVisible() || current.target() != place.target())) {
-            String path = directory == null ? null : directory.path();
+            String path = lastAddress;
             invalidate();
             place = current;
             browser.setDisable(false);
@@ -194,7 +204,7 @@ public final class FilesView extends BorderPane implements AutoCloseable {
             clearTree();
             directory = null;
             entries.getItems().clear();
-            tiles.getChildren().clear();
+            viewport.getItems().clear();
             navigate(path);
         }
     }
@@ -212,8 +222,9 @@ public final class FilesView extends BorderPane implements AutoCloseable {
         directory = null;
         shown = null;
         entries.getItems().clear();
-        tiles.getChildren().clear();
+        viewport.getItems().clear();
         clearTree();
+        lastAddress = place.path();
         address.setText(Objects.toString(place.path(), ""));
         title.accept(place.label());
         navigate(place.path());
@@ -248,7 +259,7 @@ public final class FilesView extends BorderPane implements AutoCloseable {
     /** Reloads the last successfully opened address. */
     @FXML public void refresh() {
         if (!closed && !offline.isVisible())
-            navigate(directory == null ? place.path() : directory.path());
+            navigate(lastAddress);
     }
 
     /** Opens or hides the live queue at the right edge. */
@@ -286,6 +297,7 @@ public final class FilesView extends BorderPane implements AutoCloseable {
             }
             shown = request;
             directory = listing.path().isEmpty() ? null : new FileLocation(place.target(), listing.path());
+            lastAddress = directory == null ? null : directory.path();
             address.setText(directory == null ? "Computer" : listing.path());
             title.accept(place.label() + (directory == null ? "" : " · " + shortName(directory)));
             entries.getSelectionModel().clearSelection();
@@ -335,13 +347,44 @@ public final class FilesView extends BorderPane implements AutoCloseable {
 
     /** Swaps the presentation while retaining the shared selection. */
     @FXML private void changeView() {
-        tiles.getChildren().clear();
+        viewport.getItems().clear();
         icons.setText(icons.isSelected() ? "List" : "Icons");
         content.setCenter(icons.isSelected() ? viewport : entries);
         if (!icons.isSelected()) return;
-        viewport.setVvalue(0);
-        for (FileEntry item : entries.getItems()) {
-            int index = tiles.getChildren().size();
+        rebuildRows();
+        viewport.scrollTo(0);
+    }
+
+    /** Updates only the virtual row indices. */
+    private void rebuildRows() {
+        if (!icons.isSelected()) return;
+        viewport.getItems().setAll(java.util.stream.IntStream.range(0,
+                Math.ceilDiv(entries.getItems().size(), columns)).boxed().toList());
+        viewport.refresh();
+    }
+
+    /** Builds icons only for rows in the viewport. */
+    private final class IconRow extends ListCell<Integer> {
+        /** Creates a virtual icon row. */
+        private IconRow() {}
+
+        @Override protected void updateItem(Integer row, boolean empty) {
+            super.updateItem(row, empty);
+            setGraphic(null);
+            if (empty || row == null) return;
+            var box = new HBox(6);
+            for (int i = row * columns; i < Math.min((row + 1) * columns, entries.getItems().size()); i++)
+                box.getChildren().add(tile(i));
+            setGraphic(box);
+        }
+
+        /**
+         * Creates an interactive tile at the given selection index.
+         * @param index flat index in the listing
+         * @return tile with current selection
+         */
+        private Label tile(int index) {
+            var item = entries.getItems().get(index);
             var tile = new Label(item.name(), FileIcons.create(item, home(resolve(item)), true));
             tile.setContentDisplay(ContentDisplay.TOP);
             tile.setTooltip(new Tooltip(item.name()));
@@ -361,16 +404,18 @@ public final class FilesView extends BorderPane implements AutoCloseable {
             tile.setOnMouseClicked(e -> {
                 if (e.getClickCount() == 2 && e.getButton() == MouseButton.PRIMARY) open(item);
             });
-            tiles.getChildren().add(tile);
+            tile.getProperties().put("fileIndex", index);
+            tile.pseudoClassStateChanged(PseudoClass.getPseudoClass("selected"),
+                    entries.getSelectionModel().isSelected(index));
+            return tile;
         }
-        paintSelection();
     }
 
-    /** Reflects list selections in icon mode. */
+    /** Reflects list selections in visible tiles. */
     private void paintSelection() {
-        for (int i = 0; i < tiles.getChildren().size(); i++)
-            tiles.getChildren().get(i).pseudoClassStateChanged(PseudoClass.getPseudoClass("selected"),
-                    entries.getSelectionModel().isSelected(i));
+        if (icons.isSelected()) for (var tile : viewport.lookupAll(".file-tile"))
+            tile.pseudoClassStateChanged(PseudoClass.getPseudoClass("selected"),
+                    entries.getSelectionModel().isSelected((int) tile.getProperties().get("fileIndex")));
     }
 
     /**
@@ -461,9 +506,22 @@ public final class FilesView extends BorderPane implements AutoCloseable {
             if (loading != null) loading.cancel();
             loading = null;
             loaded = true;
-            getChildren().setAll(listing.entries().stream().filter(FileEntry::directory)
+            var children = listing.entries().stream().filter(FileEntry::directory)
                     .sorted(Comparator.comparing(FileEntry::name, String.CASE_INSENSITIVE_ORDER))
-                    .map(entry -> folder(path.child(entry.name()))).toList());
+                    .map(entry -> folder(path.child(entry.name()))).toList();
+            var retained = new HashSet<>(children);
+            for (var child : getChildren()) if (!retained.contains(child)) ((Folder) child).evict();
+            getChildren().setAll(children);
+        }
+
+        /** Forgets removed descendants and their in-flight reads. */
+        private void evict() {
+            known.remove(path.path());
+            if (loading != null) {
+                requests.remove(loading);
+                loading.cancel();
+            }
+            getChildren().forEach(child -> ((Folder) child).evict());
         }
 
         @Override public boolean isLeaf() { return loaded && getChildren().isEmpty(); }

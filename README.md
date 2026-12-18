@@ -232,7 +232,7 @@ Double-click a folder, type a path and press Enter, or use **Up** and **Refresh*
 **Application settings → Local file locations** accepts one absolute path
 or shortcut per line. Home and / are the Unix defaults. Windows defaults
 to Home, Drives (one entry per drive) and Computer (a drive overview).
-These shortcuts set starting points and do not restrict access.
+These shortcuts set starting points and do not restrict access. Removing a shortcut leaves an open directory in place.
 
 Disconnect closes every tab currently browsing that profile. If SSH drops,
 the view is disabled with a red **disconnected** banner. Connect again to

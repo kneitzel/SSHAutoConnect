@@ -12,3 +12,5 @@
 .file-tile { -fx-padding: 8 3; -fx-background-radius: 6; -fx-alignment: top-center; }
 .file-tile:selected { -fx-background-color: -fx-selection-bar; -fx-text-fill: -fx-selection-bar-text; }
 .file-tile:hover { -fx-border-color: -fx-focus-color; -fx-border-radius: 6; }
+.file-content .list-cell:filled:selected .file-tile { -fx-text-fill: -fx-text-background-color; }
+.file-content .list-cell:filled:selected .file-tile:selected { -fx-text-fill: -fx-selection-bar-text; }
