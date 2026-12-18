@@ -23,6 +23,10 @@ public final class FilesView extends BorderPane implements AutoCloseable {
     /** Date representation shared by the file list and conflict prompts. */
     static final DateTimeFormatter DATE = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT)
             .withZone(ZoneId.systemDefault());
+    /** Commands shared across browser hosts. */
+    private final FileActions commands;
+    /** Internal drag controller for this tab. */
+    private final FileDrag drag;
     /** Shared scheduler. */
     private final FileQueue queue;
     /** Open another independent browser. */
@@ -107,15 +111,17 @@ public final class FilesView extends BorderPane implements AutoCloseable {
 
     /**
      * Opens a browser at the selected connection or the first local location.
-     * @param queue application file scheduler
+     * @param commands application file commands
      * @param choices current locations
      * @param initial preferred connection or null locally
      * @param newWindow opens another independent view
      * @param title receives tab titles
      */
-    public FilesView(FileQueue queue, List<Place> choices, TargetCoordinator initial,
+    public FilesView(FileActions commands, List<Place> choices, TargetCoordinator initial,
                      Runnable newWindow, Consumer<String> title) {
-        this.queue = queue;
+        this.commands = commands;
+        this.queue = commands.getQueue();
+        drag = new FileDrag(this, commands);
         this.newWindow = newWindow;
         this.title = title;
         var loader = new FXMLLoader(FilesView.class.getResource("FilesView.fxml"));
@@ -158,6 +164,8 @@ public final class FilesView extends BorderPane implements AutoCloseable {
         var another = new Button("New window");
         another.setOnAction(e -> this.newWindow.run());
         actions.getItems().add(another);
+        installActions();
+        commands.add(this);
         places(choices);
         locations.setOnAction(e -> {
             if (!updating && locations.getValue() != null) choose(locations.getValue());
@@ -185,6 +193,8 @@ public final class FilesView extends BorderPane implements AutoCloseable {
                     .findFirst().orElse(null);
             if (current == null && !offline.isVisible()) {
                 invalidate();
+                drag.stop();
+                commands.invalidateClipboard();
                 offline.setVisible(true);
                 browser.setDisable(true);
             }
@@ -391,6 +401,7 @@ public final class FilesView extends BorderPane implements AutoCloseable {
             tile.setPrefSize(105, 92);
             tile.getStyleClass().add("file-tile");
             tile.setUserData(item);
+            tile.setOnDragDetected(drag::start);
             tile.setOnMousePressed(e -> {
                 var selection = entries.getSelectionModel();
                 if (e.isShortcutDown() && selection.isSelected(index)) selection.clearSelection(index);
@@ -531,6 +542,7 @@ public final class FilesView extends BorderPane implements AutoCloseable {
     private final class EntryCell extends ListCell<FileEntry> {
         /** Installs directory activation once per cell. */
         private EntryCell() {
+            setOnDragDetected(e -> { if (!isEmpty()) drag.start(e); });
             setOnMouseClicked(e -> {
                 if (e.getClickCount() == 2 && e.getButton() == MouseButton.PRIMARY && !isEmpty()) open(getItem());
             });
@@ -554,9 +566,122 @@ public final class FilesView extends BorderPane implements AutoCloseable {
         }
     }
 
+    /** Adds transfer commands and accepts native file-manager imports. */
+    private void installActions() {
+        var copy = new Button("Copy");
+        var cut = new Button("Cut");
+        var paste = new Button("Paste");
+        var delete = new Button("Delete");
+        copy.setOnAction(e -> commands.capture(selection(), false));
+        cut.setOnAction(e -> commands.capture(selection(), true));
+        paste.setOnAction(e -> commands.paste(this, directory));
+        delete.setOnAction(e -> commands.submit(this, FileOperations.Action.DELETE, selection(), null));
+        for (var button : List.of(copy, cut, delete))
+            button.disableProperty().bind(javafx.beans.binding.Bindings.isEmpty(entries.getSelectionModel()
+                    .getSelectedItems()));
+        paste.disableProperty().bind(commands.empty);
+        actions.getItems().addAll(new Separator(), copy, cut, paste, delete);
+        for (var surface : List.of(entries, viewport)) {
+            surface.addEventFilter(KeyEvent.KEY_PRESSED, event -> {
+                if (event.isShortcutDown()) {
+                    switch (event.getCode()) {
+                        case C -> copy.fire();
+                        case X -> cut.fire();
+                        case V -> paste.fire();
+                        case A -> entries.getSelectionModel().selectAll();
+                        default -> { return; }
+                    }
+                } else if (event.getCode() == KeyCode.DELETE) delete.fire();
+                else return;
+                event.consume();
+            });
+        }
+        browser.setOnDragOver(event -> {
+            if (event.getDragboard().hasFiles()) {
+                var folder = dropAt(event.getScreenX(), event.getScreenY());
+                if (folder != null) {
+                    event.acceptTransferModes(TransferMode.COPY);
+                    message.setText("Copy → " + folder.path());
+                }
+                event.consume();
+            }
+        });
+        browser.setOnDragExited(e -> {
+            if (message.getText().startsWith("Copy →")) message.setText(entries.getItems().size() + " items");
+        });
+        browser.setOnDragDropped(event -> {
+            var folder = dropAt(event.getScreenX(), event.getScreenY());
+            boolean accepted = event.getDragboard().hasFiles() && folder != null;
+            if (accepted) commands.submit(this, FileOperations.Action.COPY, event.getDragboard().getFiles()
+                    .stream().map(file -> new FileLocation(null, file.getAbsolutePath())).toList(), folder);
+            event.setDropCompleted(accepted);
+            event.consume();
+        });
+    }
+
+    /**
+     * Captures the current immutable addresses, excluding virtual roots.
+     * @return transferable entries
+     */
+    List<FileLocation> selection() {
+        if (directory == null || pending != null || closed || offline.isVisible()) return List.of();
+        return entries.getSelectionModel().getSelectedItems().stream().map(this::resolve).toList();
+    }
+
+    /**
+     * Returns a volume captured by the listing worker.
+     * @param folder candidate address
+     * @return known local file store or null
+     */
+    FileStore volume(FileLocation folder) {
+        return shown == null || folder.target() != null ? null : shown.volume(folder.path());
+    }
+
+    /**
+     * Resolves the hovered directory without performing disk or network I/O.
+     * @param x screen x
+     * @param y screen y
+     * @return hovered folder, current folder or null outside a valid receiver
+     */
+    FileLocation dropAt(double x, double y) {
+        if (closed || pending != null || offline.isVisible() || !FileDrag.contains(browser, x, y)) return null;
+        if (FileDrag.contains(folders, x, y)) {
+            for (var node : folders.lookupAll(".tree-cell"))
+                if (node instanceof TreeCell<?> cell && cell.getTreeItem() instanceof Folder folder
+                        && FileDrag.contains(cell, x, y)) return folder.path;
+            return null;
+        }
+        var surface = content.getCenter();
+        if (!FileDrag.contains(surface, x, y)) return null;
+        for (var node : surface.lookupAll(icons.isSelected() ? ".file-tile" : ".list-cell")) {
+            if (!FileDrag.contains(node, x, y)) continue;
+            Object item = node instanceof EntryCell cell ? cell.getItem() : node.getUserData();
+            if (item instanceof FileEntry entry && entry.directory()) return resolve(entry);
+        }
+        return directory;
+    }
+
+    /** Opens the right-hand queue once when a batch is submitted. */
+    void revealQueue() {
+        if (!showQueue.isSelected()) showQueue.fire();
+    }
+
+    /**
+     * Reloads affected directories without superseding a newer navigation.
+     * @param sources captured original entries
+     * @param destination selected destination, null for deletion
+     */
+    void refreshAffected(List<FileLocation> sources, FileLocation destination) {
+        if (directory == null || pending != null || closed || offline.isVisible()) return;
+        if (directory.equals(destination) || sources.stream().anyMatch(file -> file.parent().equals(directory)))
+            refresh();
+    }
+
     /** Stops display requests on actual close, never on a docking move. */
     @Override public void close() {
         closed = true;
+        drag.stop();
+        commands.remove(this);
         invalidate();
         setRight(null);
     }

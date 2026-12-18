@@ -245,7 +245,24 @@ row to cancel its batch. Navigation takes priority over waiting file changes
 and can use one extra worker when transfers occupy all ordinary slots.
 Lowering the limit lets running work finish.
 
-Transfers stage each file beside its destination and ask before replacing a
+Select files and folders with Shift or the platform shortcut key. Drag to
+a folder in the tree or file area, or to the background of another browser.
+Hover over a Files tab to select it. The badge shows **Copy** or **Move** and
+the destination. On the same local volume or SSH connection the default is
+Move. Other destinations default to Copy. Hold Option to copy or Command to
+move on macOS, Ctrl to copy or Shift to move on Windows and Linux. Escape
+cancels the drag. Imports from the system file manager are copies.
+
+**Cut**, **Copy** and **Paste** also work across tabs with the usual keyboard
+shortcuts inside the application. **Delete** permanently removes a selection
+after confirmation, including nested contents. There is no trash or undo.
+Folders merge. For each file conflict compare sizes and modification times,
+then choose **Overwrite**, **Skip** or **Cancel batch**. Cancellation leaves
+completed changes in place. A skipped or failed move retains its original.
+Symbolic links and special files are excluded from recursive operations.
+
+Uncontested local file moves on one volume use a native move. Other
+transfers stage each file beside its destination and ask before replacing a
 regular file. Select a transfer row and use **Cancel batch** to cancel its batch.
 Closing Files cancels its pending directory listing and transfer batches.
 An overwrite prompt remains available when the Files pane moves to another
@@ -254,8 +271,7 @@ upload's publication is unconfirmed, refresh to check the destination before
 retrying. Remote replacement requires the server's atomic rename extension.
 On volumes without hard links, such as exFAT, the app copies the completed
 staging file into an exclusively opened new file. Local overwrites still
-require atomic replacement. Directory and symbolic-link transfers are outside
-the Files workflow.
+require atomic replacement. Remote-to-remote copies stream through this computer.
 
 ## Embedded SSH terminals
 

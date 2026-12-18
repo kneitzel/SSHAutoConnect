@@ -39,6 +39,8 @@ public class SSHAutoConnect extends Application {
     private static final DockableId CONNECTION_VIEW = new DockableId("connection");
     /** Application-wide limit shared between connections and local operations. */
     private final FileQueue fileQueue = new FileQueue(3);
+    /** File commands, shared selection and active batch lifetime. */
+    private final FileActions fileActions = new FileActions(fileQueue);
     /** Runs blocking configuration, connection and transfer work off the FX thread. */
     private final ExecutorService background = Executors.newVirtualThreadPerTaskExecutor();
     /** Checks established SSH sessions for loss of connectivity. */
@@ -680,7 +682,7 @@ public class SSHAutoConnect extends Application {
         long number = ++fileNumber;
         var id = new DockableId("files-" + number);
         var result = docking.open(id, () -> {
-            var view = new FilesView(fileQueue, filePlaces(), target, () -> openFiles(null),
+            var view = new FilesView(fileActions, filePlaces(), target, () -> openFiles(null),
                     name -> docking.findDockable(id).ifPresent(tab -> tab.setTitle(name + " — Files " + number)));
             var dockable = new Dockable(id, view);
             dockable.setTitle("Files " + number);
@@ -2025,6 +2027,7 @@ public class SSHAutoConnect extends Application {
         status.setText("Disconnecting and cleaning up…");
         if (tray != null) tray.close();
         List<CompletableFuture<Void>> tasks = new ArrayList<>(terminalCleanup);
+        tasks.add(fileActions.shutdown());
         tasks.addAll(desktopCleanup);
         tasks.addAll(disconnectingTargets.values());
         for (TargetCoordinator target : coordinators.values()) {
@@ -2055,6 +2058,8 @@ public class SSHAutoConnect extends Application {
         if (tray != null) tray.close();
         List.copyOf(openTerminals).forEach(this::releaseTerminal);
         List.copyOf(desktopViews.values()).forEach(DesktopSessionView::close);
+        List.copyOf(fileViews.values()).forEach(FilesView::close);
+        fileActions.shutdown();
         List.copyOf(kvmViews).forEach(KvmSessionView::close);
         KvmSessionView.shutdownBrowserRuntime();
         coordinators.values().forEach(TargetCoordinator::close);

@@ -17,6 +17,8 @@ import javafx.scene.control.*;
 import javafx.scene.image.*;
 import javafx.scene.input.ContextMenuEvent;
 import javafx.scene.input.PickResult;
+import javafx.scene.input.MouseEvent;
+import javafx.scene.input.MouseButton;
 import javafx.stage.*;
 
 import org.junit.jupiter.api.*;
@@ -574,6 +576,86 @@ class AppLifecycleTest {
         assertEquals(
                 "saved-host",
                 repo.load().getProfiles().getFirst().getTargets().getFirst().getHostname());
+    }
+
+    /**
+     * Fires a real JavaFX mouse event with screen coordinates at a captured node.
+     * @param node event recipient
+     * @param type mouse event type
+     * @param x screen x
+     * @param y screen y
+     * @param copy request the platform copy override
+     */
+    private static void pointer(javafx.scene.Node node, javafx.event.EventType<MouseEvent> type,
+                                double x, double y, boolean copy) {
+        Event.fireEvent(node, new MouseEvent(type, 1, 1, x, y, MouseButton.PRIMARY, 1,
+                false, copy, copy, false, type != MouseEvent.MOUSE_RELEASED,
+                false, false, false, false, false, new PickResult(node, 1, 1)));
+    }
+
+    /**
+     * Drags a file onto a folder and verifies the conflict details and response on a second drop.
+     * @throws Exception on fixture or transfer failure
+     */
+    @Test @Timeout(25)
+    void fileDragAndConflict() throws Exception {
+        var config = RepositoryTest.config();
+        config.setFileRoots(List.of(temp.toString()));
+        Files.createDirectory(temp.resolve("destination"));
+        var file = Files.writeString(temp.resolve("fixture.txt"), "hello");
+        var copy = temp.resolve("destination/fixture.txt");
+        start(config, (settings, credentials) -> fail());
+        Fx.call(() -> {
+            menuItem(stage, "New file window").fire();
+            return null;
+        });
+        waitUntil(() -> Fx.call(() -> browsers().size() == 1
+                && ((ListView<?>) browsers().getFirst().lookup("#entries")).getItems().size() >= 3));
+        var view = Fx.call(() -> browsers().getFirst());
+        for (int attempt = 0; attempt < 2; attempt++) {
+            Fx.call(() -> {
+                view.applyCss();
+                view.layout();
+                var list = (ListView<?>) view.lookup("#entries");
+                var cells = list.lookupAll(".list-cell").stream().filter(ListCell.class::isInstance)
+                        .map(ListCell.class::cast).filter(c -> c.getItem() instanceof FileEntry).toList();
+                var source = cells.stream().filter(c -> ((FileEntry) c.getItem()).name().equals("fixture.txt"))
+                        .findFirst().orElseThrow();
+                var target = cells.stream().filter(c -> ((FileEntry) c.getItem()).name().equals("destination"))
+                        .findFirst().orElseThrow();
+                list.getSelectionModel().clearAndSelect(source.getIndex());
+                var area = target.localToScreen(target.getLayoutBounds());
+                pointer(source, MouseEvent.DRAG_DETECTED, area.getCenterX(), area.getCenterY(), true);
+                assertTrue(Window.getWindows().stream().filter(Popup.class::isInstance)
+                        .anyMatch(w -> w.getScene().getRoot().lookupAll(".label").stream()
+                                .anyMatch(n -> n instanceof Label l && l.getText().startsWith("Copy "))));
+                pointer(source, MouseEvent.MOUSE_RELEASED, area.getCenterX(), area.getCenterY(), true);
+                return null;
+            });
+            if (attempt == 0) {
+                waitUntil(() -> Files.exists(copy) && Fx.call(() -> view.lookup("#transfers") != null
+                        && ((Label) view.lookup("#message")).getText().endsWith("items")));
+                assertEquals("hello", Files.readString(file));
+                Files.writeString(file, "changed");
+            } else {
+                waitUntil(() -> Fx.call(() -> Window.getWindows().stream().anyMatch(w -> w instanceof Stage s
+                        && "File conflict".equals(s.getTitle()))));
+                Fx.call(() -> {
+                    var dialog = Window.getWindows().stream().filter(w -> w instanceof Stage s
+                            && "File conflict".equals(s.getTitle())).findFirst().orElseThrow();
+                    var pane = (DialogPane) dialog.getScene().getRoot();
+                    assertTrue(pane.getContentText().contains("7 bytes"));
+                    assertTrue(pane.getContentText().contains("5 bytes"));
+                    assertTrue(pane.getContentText().contains("Modified"));
+                    var overwrite = pane.getButtonTypes().stream().filter(b -> b.getText().equals("Overwrite"))
+                            .findFirst().orElseThrow();
+                    ((Button) pane.lookupButton(overwrite)).fire();
+                    return null;
+                });
+                waitUntil(() -> copy.toFile().length() == 7);
+                assertEquals("changed", Files.readString(copy));
+            }
+        }
     }
 
     /**
