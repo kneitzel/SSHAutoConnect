@@ -631,6 +631,16 @@ final class SftpFiles {
     }
 
     /**
+     * Recognizes two authenticated routes to the same server and account.
+     * @param other destination session
+     * @return whether absolute paths should be checked as aliases
+     */
+    boolean sameAccount(SftpFiles other) {
+        return other != null && (other == this || session.getUserName().equals(other.session.getUserName())
+                && session.getHostKey().getKey().equals(other.session.getHostKey().getKey()));
+    }
+
+    /**
      * Opens a cancellable channel for one recursive operation step.
      * @param token batch cancellation identity
      * @return connected channel to release with releaseChannel

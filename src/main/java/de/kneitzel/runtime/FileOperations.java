@@ -64,6 +64,8 @@ public final class FileOperations {
     private final AtomicBoolean token = new AtomicBoolean();
     /** Captured transports prevent reconnect from redirecting queued work. */
     private final Map<TargetCoordinator, SftpFiles> servers = new ConcurrentHashMap<>();
+    /** Scanned ancestors used to reject substituted directory links. */
+    private final Map<FileLocation, Info> directories = new ConcurrentHashMap<>();
     /** Batch handle returned to the view. */
     private final TransferBatch batch = new TransferBatch(token, this::cancel);
 
@@ -142,8 +144,16 @@ public final class FileOperations {
      */
     private FileAccess access(FileLocation file) throws Exception {
         if (token.get()) throw new CancellationException();
-        return file == null ? null : new FileAccess(file,
+        if (file == null) return null;
+        var access = new FileAccess(file,
                 file.target() == null ? null : Objects.requireNonNull(servers.get(file.target())), token);
+        try {
+            access.verifyParents(directories);
+            return access;
+        } catch (Exception failure) {
+            access.close();
+            throw failure;
+        }
     }
 
     /**
@@ -165,17 +175,25 @@ public final class FileOperations {
             try (var from = access(source); var to = access(destination)) {
                 Info info = from.info();
                 if (info == null) throw new IOException("Missing source " + source.path());
-                if (to != null) from.checkDestination(destination);
+                if (to != null) from.checkDestination(to);
                 if (info.directory()) {
                     var names = from.children();
                     if (token.get()) throw new CancellationException();
-                    if (to != null) to.ensureDirectory();
+                    directories.put(source, info);
+                    if (to != null) {
+                        to.ensureDirectory();
+                        directories.put(destination, to.info());
+                    }
                     branch.set(new Branch(info, names));
                     return "Scanned";
                 }
                 if (!info.regular()) throw new IOException("Link or special file skipped: " + source.path());
+                if (action == Action.MOVE && from.moveLocal(to)) return "Complete";
                 if (to != null && !copy(source, info, from, destination, to, progress)) return "Skipped";
-                if (action != Action.COPY) from.remove(info);
+                if (action != Action.COPY) {
+                    from.verifyParents(directories);
+                    from.remove(info);
+                }
                 return "Complete";
             }
         }).thenCompose(status -> {

@@ -61,11 +61,12 @@ final class FileAccess implements AutoCloseable {
 
     /**
      * Detects self and recursive destinations using canonical directories.
-     * @param destination proposed child
+     * @param to destination access
      * @throws Exception on an unsafe or inaccessible path
      */
-    void checkDestination(FileLocation destination) throws Exception {
-        if (location.target() != destination.target()) return;
+    void checkDestination(FileAccess to) throws Exception {
+        var destination = to.location;
+        if (server == null ? to.server != null : !server.sameAccount(to.server)) return;
         if (local != null) {
             Path target = Path.of(destination.path());
             Path source = local.toRealPath();
@@ -74,9 +75,48 @@ final class FileAccess implements AutoCloseable {
             if (Files.exists(target) && Files.isSameFile(source, target)) throw new IOException("Same file");
         } else {
             String source = channel.realpath(location.path());
-            String target = RemoteDirectory.child(channel.realpath(destination.parent().path()), destination.name());
+            String target = RemoteDirectory.child(to.channel.realpath(destination.parent().path()), destination.name());
             if (target.equals(source) || target.startsWith(source + "/"))
                 throw new IOException("Destination is the source or inside it");
+        }
+    }
+
+    /**
+     * Retains local metadata when moving to an unused name on the same volume.
+     * @param to destination access
+     * @return whether the native move completed
+     * @throws IOException on an unexpected filesystem error
+     */
+    boolean moveLocal(FileAccess to) throws IOException {
+        if (local == null || to.local == null || Files.exists(to.local, LinkOption.NOFOLLOW_LINKS)
+                || !Files.getFileStore(local).equals(Files.getFileStore(to.local.getParent()))) return false;
+        if (token.get()) throw new CancellationException();
+        try {
+            Files.move(local, to.local);
+            return true;
+        } catch (FileAlreadyExistsException race) {
+            return false;
+        }
+    }
+
+    /**
+     * Checks previously scanned ancestors before using a queued child address.
+     * @param directories scanned directory snapshots
+     * @throws Exception if a directory was replaced, removed or changed to a link
+     */
+    void verifyParents(Map<FileLocation, FileOperations.Info> directories) throws Exception {
+        FileLocation parent = location.parent();
+        while (directories.containsKey(parent)) {
+            var known = directories.get(parent);
+            if (local != null) {
+                var attrs = localAttributes(Path.of(parent.path()));
+                if (attrs == null || !attrs.isDirectory() || !Objects.equals(known.identity(), attrs.fileKey()))
+                    throw new IOException("Directory changed: " + parent.path());
+            } else if (!channel.lstat(literal(parent.path())).isDir()) {
+                throw new IOException("Directory changed: " + parent.path());
+            }
+            if (parent.equals(parent.parent())) break;
+            parent = parent.parent();
         }
     }
 
@@ -113,7 +153,7 @@ final class FileAccess implements AutoCloseable {
         if (existing != null) {
             if (!existing.directory()) throw new IOException("Expected directory at " + location.path());
         } else if (local != null) Files.createDirectory(local);
-        else channel.mkdir(remote);
+        else channel.mkdir(location.path());
     }
 
     /**

@@ -596,6 +596,8 @@ class SshIntegrationTest {
         var queue = new FileQueue(2);
         var root = Files.createDirectories(temp.resolve("tree/nested"));
         Files.writeString(root.resolve("one"), "first");
+        if (!System.getProperty("os.name").startsWith("Windows"))
+            Files.createDirectory(root.resolve("empty?"));
         Files.writeString(root.resolve("two"), "second");
         Files.createDirectory(remote.resolve("archive"));
         FileOperations.Conflict skip = (a, b, c, d, token) -> FileOperations.Decision.SKIP;
@@ -607,6 +609,14 @@ class SshIntegrationTest {
             FileOperations.start(queue, FileOperations.Action.COPY, List.of(source), uploaded.parent(), skip)
                     .getCompletion().get(6, TimeUnit.SECONDS);
             assertEquals("first", Files.readString(remote.resolve("tree/nested/one")));
+            if (!System.getProperty("os.name").startsWith("Windows"))
+                assertTrue(Files.isDirectory(remote.resolve("tree/nested/empty?")));
+            try (var alias = new TargetCoordinator(target, factory, snapshot -> {})) {
+                alias.connect(new Credentials("fixture-password", "")).get(5, TimeUnit.SECONDS);
+                var unsafe = FileOperations.start(queue, FileOperations.Action.MOVE, List.of(uploaded),
+                        new FileLocation(alias, "/tree/nested"), skip);
+                assertThrows(CompletionException.class, () -> unsafe.getCompletion().join());
+            }
             FileOperations.start(queue, FileOperations.Action.MOVE, List.of(uploaded), archive, skip)
                     .getCompletion().get(6, TimeUnit.SECONDS);
             assertFalse(Files.exists(remote.resolve("tree")));

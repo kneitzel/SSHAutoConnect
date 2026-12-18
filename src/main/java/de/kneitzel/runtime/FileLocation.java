@@ -8,7 +8,10 @@ import java.nio.file.Path;
  * @param path native local or slash-separated remote address
  */
 public record FileLocation(TargetCoordinator target, String path) {
-    /** Rejects relative addresses before any filesystem operations. */
+    /**
+     * Normalizes local paths to absolute addresses.
+     * @throws IllegalArgumentException for relative remote paths or malformed local paths
+     */
     public FileLocation {
         if (target == null) path = Path.of(path).toAbsolutePath().normalize().toString();
         else if (!path.startsWith("/")) throw new IllegalArgumentException("Expected absolute SFTP path");
