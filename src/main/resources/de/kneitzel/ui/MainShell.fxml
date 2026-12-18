@@ -14,7 +14,7 @@
                     <initialLayout>
                         <DockLayout>
                             <center>
-                                <DockGroupDefinition destinationId="sessions"/>
+                                <DockGroupDefinition destinationId="sessions" splitDirections="ALL"/>
                             </center>
                         </DockLayout>
                     </initialLayout>

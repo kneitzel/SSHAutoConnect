@@ -220,6 +220,19 @@ for manual Run and cleanup. The Component's presentation model stays fixed; edit
 instances are reused to bound NeitzelLib's model-cache retention by peak editor
 count. Runtime state and plaintext credentials are not part of that draft model.
 
+## Arranging the workspace
+
+Drag a **tab header** into the centre of another group to join its tabs,
+or to the left, right, top or bottom of its content to split the group.
+The blue frame previews the placement. Grey means no change. Move into
+the tab strip to reorder tabs. Press Escape before releasing to cancel.
+Drag dividers to resize, and split a group again to nest layouts.
+
+**View → Split Right** and **Split Down** move the active tab out of a
+multi-tab group. Right-click a tab for the other directions, floating
+and return actions. The Connection tab stays in the main window.
+Sessions keep running when their layout changes.
+
 ## SFTP file transfers
 
 Use **View → New file window** to start locally, even without a profile.

@@ -13,6 +13,7 @@ import javafx.beans.binding.Bindings;
 import javafx.collections.*;
 import javafx.fxml.FXMLLoader;
 import javafx.geometry.Insets;
+import javafx.geometry.Side;
 import javafx.scene.Node;
 import javafx.scene.Scene;
 import javafx.scene.image.Image;
@@ -299,6 +300,13 @@ public class SSHAutoConnect extends Application {
         queue.selectedProperty().addListener((o, old, show) ->
                 root.setRight(show ? new QueuePane(fileQueue, () -> queue.setSelected(false)) : null));
         view.getItems().addAll(menuItem("New file window", () -> openFiles(null)), queue);
+        var rightSplit = menuItem("Split Right", () -> splitActive(Side.RIGHT));
+        var downSplit = menuItem("Split Down", () -> splitActive(Side.BOTTOM));
+        view.getItems().addAll(new SeparatorMenuItem(), rightSplit, downSplit);
+        view.setOnShowing(e -> {
+            rightSplit.setDisable(splitTarget(Side.RIGHT).isEmpty());
+            downSplit.setDisable(splitTarget(Side.BOTTOM).isEmpty());
+        });
         var menuBar = new MenuBar(application, profile, view);
         menuBar.setId("mainMenu");
         root.setTop(menuBar);
@@ -442,6 +450,33 @@ public class SSHAutoConnect extends Application {
      */
     ActionResult openSessionView(DockableId id, Supplier<? extends Dockable> factory) {
         return docking.open(id, factory, SESSION_AREA);
+    }
+
+    /**
+     * Resolves the selected group at invocation time, including nested groups.
+     * @param side requested edge
+     * @return checked destination when splitting would change the layout
+     */
+    private Optional<DockTarget> splitTarget(Side side) {
+        var active = docking.activeDockable();
+        if (active == null) return Optional.empty();
+        return docking.layout().windows().stream().flatMap(window -> window.areas().stream())
+                .flatMap(area -> area.groups().stream())
+                .filter(group -> group.dockableIds().contains(active.getId()))
+                .map(group -> DockTarget.split(group.id(), side))
+                .filter(target -> docking.checkMove(active.getId(), target) instanceof MoveCheck.Allowed)
+                .findFirst();
+    }
+
+    /**
+     * Moves the active tab without creating a second session.
+     * @param side receiving edge
+     */
+    private void splitActive(Side side) {
+        splitTarget(side).ifPresent(target -> {
+            if (docking.move(docking.activeDockable().getId(), target) instanceof ActionResult.Rejected rejection)
+                status.setText(docking.describeFailure(rejection.failure()));
+        });
     }
 
     /** Opens another interactive terminal on the selected authenticated target. */

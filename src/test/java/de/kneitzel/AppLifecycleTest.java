@@ -579,6 +579,61 @@ class AppLifecycleTest {
     }
 
     /**
+     * Checks each edge marker and centre, Escape, nested splits and actual content identity.
+     * @throws Exception on fixture failure
+     */
+    @Test void splitWorkspaceAndPreview() throws Exception {
+        start(false);
+        Fx.call(() -> {
+            var right = new TextArea("live session");
+            var rightId = new DockableId("right");
+            app.openSessionView(rightId, () -> new Dockable(rightId, right));
+            var root = stage.getScene().getRoot();
+            root.applyCss();
+            root.layout();
+            var tabs = (TabPane) root.lookup(".tab-pane");
+            var header = tabs.lookup("#" + tabs.getSelectionModel().getSelectedItem().getId());
+            var start = header.localToScreen(header.getLayoutBounds());
+            var bounds = tabs.localToScreen(tabs.getLayoutBounds());
+            var strip = tabs.lookup(".tab-header-area");
+            double top = strip.localToScreen(strip.getLayoutBounds()).getMaxY();
+            pointer(header, MouseEvent.MOUSE_PRESSED, start.getCenterX(), start.getCenterY(), false);
+            for (var point : List.of(
+                    new double[]{bounds.getMinX() + 5, bounds.getCenterY(), .5, 1},
+                    new double[]{bounds.getMaxX() - 5, bounds.getCenterY(), .5, 1},
+                    new double[]{bounds.getCenterX(), top + 5, 1, .5},
+                    new double[]{bounds.getCenterX(), bounds.getMaxY() - 5, 1, .5},
+                    new double[]{bounds.getCenterX(), bounds.getCenterY(), 1, 1})) {
+                pointer(header, MouseEvent.MOUSE_DRAGGED, point[0], point[1], false);
+                var frame = (javafx.scene.shape.Rectangle) root.lookup(".dock-drop-indicator");
+                assertTrue(frame.isVisible());
+                assertEquals(point[2], frame.getWidth() / bounds.getWidth(), .08);
+                assertEquals(point[3], frame.getHeight() / bounds.getHeight(), .08);
+            }
+            Event.fireEvent(header, new javafx.scene.input.KeyEvent(javafx.scene.input.KeyEvent.KEY_PRESSED,
+                    "", "", javafx.scene.input.KeyCode.ESCAPE, false, false, false, false));
+            assertFalse(root.lookup(".dock-drop-indicator").isVisible());
+            assertEquals(1, root.lookupAll(".tab-pane").size());
+            menuItem(stage, "Split Right").fire();
+            root.applyCss();
+            root.layout();
+            assertEquals(2, root.lookupAll(".tab-pane").size());
+            var downId = new DockableId("down");
+            var down = new TextArea("bottom");
+            app.openSessionView(downId, () -> new Dockable(downId, down));
+            menuItem(stage, "Split Down").fire();
+            root.applyCss();
+            root.layout();
+            assertEquals(3, root.lookupAll(".tab-pane").size());
+            assertEquals(2, root.lookupAll(".dock-divider").size());
+            assertSame(stage.getScene(), right.getScene());
+            assertEquals("live session", right.getText());
+            assertTrue(down.localToScreen(down.getLayoutBounds()).getMinY() > bounds.getCenterY() - 10);
+            return null;
+        });
+    }
+
+    /**
      * Fires a real JavaFX mouse event with screen coordinates at a captured node.
      * @param node event recipient
      * @param type mouse event type
