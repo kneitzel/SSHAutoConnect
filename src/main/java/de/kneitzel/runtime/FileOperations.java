@@ -111,9 +111,24 @@ public final class FileOperations {
                 String name = source.name();
                 if (directory != null) directory.child(name);
             }
-            var roots = sources.stream().distinct().map(source ->
-                    schedule(source, directory == null ? null : directory.child(source.name()))).toList();
-            all(roots).whenComplete((ok, error) ->
+            var parents = new LinkedHashSet<FileLocation>();
+            sources.forEach(source -> parents.add(source.parent()));
+            if (directory != null) parents.add(directory);
+            var checks = parents.stream().map(parent -> queue.submit(false, "Check " + parent.path(),
+                    batch::cancel, token, progress -> {
+                        try (var access = access(parent)) {
+                            var snapshot = access.info();
+                            if (snapshot == null || !snapshot.directory())
+                                throw new IOException("Missing or unsafe folder " + parent.path());
+                            directories.put(parent, snapshot);
+                            return "Checked";
+                        }
+                    })).toList();
+            CompletableFuture.allOf(checks.toArray(CompletableFuture[]::new)).thenCompose(ignored -> {
+                if (token.get()) throw new CancellationException();
+                return all(sources.stream().distinct().map(source ->
+                        schedule(source, directory == null ? null : directory.child(source.name()))).toList());
+            }).whenComplete((ok, error) ->
                     batch.finish(error == null ? null : new CompletionException(error)));
         } catch (RuntimeException error) {
             batch.finish(error);

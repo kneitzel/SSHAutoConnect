@@ -45,6 +45,8 @@ public final class FilesView extends BorderPane implements AutoCloseable {
     private final javafx.beans.property.BooleanProperty ready = new javafx.beans.property.SimpleBooleanProperty();
     /** Activation order within the shared workspace. */
     @lombok.Getter(lombok.AccessLevel.PACKAGE) private long activated;
+    /** Reconcile an operation that completed while a navigation was in flight. */
+    private boolean refreshAfterRead;
     /** Current canonical address or null for Computer or an initial request. */
     private FileLocation directory;
     /** Selected location, retained across a transient connection loss. */
@@ -264,6 +266,7 @@ public final class FilesView extends BorderPane implements AutoCloseable {
     /** Cancels all address and branch reads without changing the last good display. */
     private void invalidate() {
         pending = null;
+        refreshAfterRead = false;
         for (var request : List.copyOf(requests)) request.cancel();
         requests.clear();
     }
@@ -317,6 +320,8 @@ public final class FilesView extends BorderPane implements AutoCloseable {
         request.completion().whenComplete((listing, error) -> Platform.runLater(() -> {
             if (!requests.remove(request) || pending != request) return;
             pending = null;
+            boolean again = refreshAfterRead;
+            refreshAfterRead = false;
             if (error != null) {
                 message.setText(Fx.message(error));
                 return;
@@ -336,6 +341,7 @@ public final class FilesView extends BorderPane implements AutoCloseable {
             changeView();
             updateTree(listing);
             message.setText(entries.getItems().size() + " items");
+            if (again) refresh();
         }));
     }
 
@@ -714,17 +720,42 @@ public final class FilesView extends BorderPane implements AutoCloseable {
      * @param destination selected destination, null for deletion
      */
     void refreshAffected(List<FileLocation> sources, FileLocation destination) {
-        if (directory == null || pending != null || closed || offline.isVisible()) return;
+        if (closed || offline.isVisible()) return;
         var changed = new HashSet<FileLocation>();
+        var trees = new HashSet<FileLocation>();
         if (destination != null) changed.add(destination);
-        sources.forEach(file -> changed.add(file.parent()));
-        if (changed.contains(directory)) refresh();
-        for (var folder : changed) {
-            if (folder.target() != directory.target() || folder.equals(directory)) continue;
-            var node = known.get(folder.path());
-            if (node == null) continue;
+        for (var file : sources) {
+            changed.add(file.parent());
+            trees.add(file);
+            if (destination != null) {
+                try {
+                    trees.add(destination.child(file.name()));
+                } catch (IllegalArgumentException invalid) {
+                    // A rejected filename has no destination branch.
+                }
+            }
+        }
+        if (pending != null) refreshAfterRead = true;
+        else if (directory != null && affected(directory, changed, trees)) refresh();
+        for (var node : List.copyOf(known.values())) {
+            if (node.path.equals(directory) || !affected(node.path, changed, trees)) continue;
             node.loaded = false;
             if (node.isExpanded() || node.getChildren().isEmpty()) node.load();
+        }
+    }
+
+    /**
+     * Includes already expanded descendants of merged folders on the same connection.
+     * @param folder visible or cached directory
+     * @param changed direct parents
+     * @param trees roots of changed subtrees
+     * @return whether the cached directory is stale
+     */
+    private static boolean affected(FileLocation folder, Set<FileLocation> changed, Set<FileLocation> trees) {
+        if (changed.contains(folder)) return true;
+        for (var current = folder; ; current = current.parent()) {
+            if (trees.contains(current)) return true;
+            if (current.equals(current.parent())) return false;
         }
     }
 
