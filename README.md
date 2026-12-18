@@ -1,10 +1,14 @@
 # SSH Auto Connect
 
 JavaFX desktop manager for independent SSH profiles, local forwarding, named remote
-commands, a dockable SFTP file browser, embedded terminals, X11 forwarding, RDP and VNC desktops,
+commands, dockable local and SFTP file windows, embedded terminals, X11 forwarding, RDP and VNC desktops,
 and browser-based IP-KVM consoles.
 NeitzelLib supplies docking, FXML Component bindings, native configuration paths
 and Open/Quit tray lifecycle.
+
+Start with the [user guide](docs/user-guide.md) for daily workflows and the
+[developer guide](docs/developer-guide.md) for architecture, implementation
+and verification.
 
 Use JDK 25 to verify and package the app.
 
@@ -86,7 +90,10 @@ actions to the code that owns their behavior and the tests that exercise it.
   [SSHAutoConnect.java](src/main/java/de/kneitzel/SSHAutoConnect.java) opens the
   dockable file browser. [FilesView.java](src/main/java/de/kneitzel/ui/FilesView.java)
   owns the location selector, directory tree and selection. Its `places`
-  method reconciles live sessions by stable target ID. DirectoryListing handles
+  method reconciles live sessions by stable target ID.
+  [FileActions](src/main/java/de/kneitzel/ui/FileActions.java) coordinates
+  the internal clipboard, conflict prompts and batch lifetime.
+  [DirectoryListing](src/main/java/de/kneitzel/runtime/DirectoryListing.java) handles
   queued local reads. Remote requests are bound to their original transport.
 - **Runtime.** `transferFiles` in
   [TargetCoordinator.java](src/main/java/de/kneitzel/runtime/TargetCoordinator.java)

@@ -1,5 +1,13 @@
 # Changes
 
+## Unreleased
+
+- Open multiple local and SSH file windows with configurable locations, lazy trees, type icons and list or icon views.
+- Copy, move and delete folders recursively with per-file decisions and a shared priority queue.
+- Split the workspace from the View menu or drag a tab between main and floating groups.
+- Recover file views after connection loss and close dependent tabs on deliberate disconnect.
+- Added English [user](docs/user-guide.md) and [developer](docs/developer-guide.md) guides.
+
 ## 1.1.1
 
 ### Connection view
