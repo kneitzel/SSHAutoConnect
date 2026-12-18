@@ -36,8 +36,13 @@ public final class QueuePane extends VBox {
                 setTooltip(empty ? null : new Tooltip(row.toString()));
             }
         });
-        setPrefWidth(285);
-        setMinWidth(130);
+        setPrefWidth(260);
+        setMinWidth(120);
+        parentProperty().addListener((o, previous, parent) -> {
+            prefWidthProperty().unbind();
+            if (parent instanceof Region region)
+                prefWidthProperty().bind(javafx.beans.binding.Bindings.min(280, region.widthProperty().multiply(.32)));
+        });
         setPadding(new Insets(8));
         setSpacing(8);
         getChildren().addAll(new HBox(8, new Label("File queue"), close), jobs, stop);
@@ -61,7 +66,14 @@ public final class QueuePane extends VBox {
         var rows = queue.rows();
         if (rows.equals(jobs.getItems())) return;
         var selected = jobs.getSelectionModel().getSelectedItem();
-        jobs.getItems().setAll(rows);
+        var items = jobs.getItems();
+        boolean progressOnly = rows.size() == items.size();
+        for (int i = 0; progressOnly && i < rows.size(); i++)
+            progressOnly = rows.get(i).id() == items.get(i).id();
+        if (progressOnly) {
+            for (int i = 0; i < rows.size(); i++)
+                if (!rows.get(i).equals(items.get(i))) items.set(i, rows.get(i));
+        } else items.setAll(rows);
         jobs.getSelectionModel().clearSelection();
         if (selected != null) rows.stream().filter(row -> row.id() == selected.id())
                 .findFirst().ifPresent(jobs.getSelectionModel()::select);

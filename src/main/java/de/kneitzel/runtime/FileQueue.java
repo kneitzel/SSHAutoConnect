@@ -103,8 +103,8 @@ public final class FileQueue {
     public synchronized List<Row> rows() {
         var rows = new ArrayList<Row>();
         running.forEach(job -> rows.add(job.row(job.status)));
-        reads.forEach(job -> rows.add(job.row("Waiting")));
-        writes.forEach(job -> rows.add(job.row("Waiting")));
+        reads.forEach(job -> rows.add(job.waiting));
+        writes.forEach(job -> rows.add(job.waiting));
         rows.addAll(history);
         return rows;
     }
@@ -139,7 +139,6 @@ public final class FileQueue {
     }
 
     /** A live job owns callbacks only until its work finishes. */
-    @lombok.RequiredArgsConstructor
     private final class Job {
         /** Row identity. */
         private final long id;
@@ -153,6 +152,28 @@ public final class FileQueue {
         private final AtomicBoolean token;
         /** Blocking step. */
         private final Work work;
+        /** Reused snapshot while waiting behind active jobs. */
+        private final Row waiting;
+
+        /**
+         * Captures a job and allocates its stable pending row.
+         * @param id queue identity
+         * @param display display priority
+         * @param name operation label
+         * @param cancel cancellation callback
+         * @param token shared batch signal
+         * @param work admitted I/O
+         */
+        private Job(long id, boolean display, String name, Runnable cancel, AtomicBoolean token, Work work) {
+            this.id = id;
+            this.display = display;
+            this.name = name;
+            this.cancel = cancel;
+            this.token = token;
+            this.work = work;
+            waiting = row("Waiting");
+        }
+
         /** Future completed outside the scheduler lock. */
         private final CompletableFuture<String> result = new CompletableFuture<>();
         /** Progress sampled by the UI. */

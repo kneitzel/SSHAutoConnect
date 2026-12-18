@@ -136,6 +136,10 @@ public final class FilesView extends BorderPane implements AutoCloseable {
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
+        SplitPane.setResizableWithParent(browser.getItems().getFirst(), false);
+        Platform.runLater(() -> {
+            if (!closed) browser.setDividerPositions(.26);
+        });
         offline.managedProperty().bind(offline.visibleProperty());
         viewport.setFixedCellSize(102);
         viewport.setAccessibleText("File icons");
@@ -428,6 +432,8 @@ public final class FilesView extends BorderPane implements AutoCloseable {
                 } else if (!selection.isSelected(index)) selection.clearAndSelect(index);
             });
             tile.setOnMouseClicked(e -> {
+                if (e.isStillSincePress() && !e.isShortcutDown() && !e.isShiftDown())
+                    entries.getSelectionModel().clearAndSelect(index);
                 if (e.getClickCount() == 2 && e.getButton() == MouseButton.PRIMARY) open(item);
             });
             tile.getProperties().put("fileIndex", index);
@@ -506,22 +512,32 @@ public final class FilesView extends BorderPane implements AutoCloseable {
             super(path.path(), FileIcons.create(new FileEntry(shortName(path), true, false, 0), home(path), false));
             this.path = path;
             expandedProperty().addListener((o, old, expanded) -> {
-                if (!expanded || updating || loaded || loading != null) return;
-                var request = read(path.path());
-                loading = request;
-                request.completion().whenComplete((listing, error) -> Platform.runLater(() -> {
-                    if (!requests.remove(request) || loading != request) return;
-                    loading = null;
-                    if (error == null) {
-                        volumes.putAll(request.volumes());
-                        fill(listing);
-                    }
-                    else {
-                        setExpanded(false);
-                        message.setText(Fx.message(error));
-                    }
-                }));
+                if (expanded && !updating && !loaded && loading == null) load();
             });
+        }
+
+        /** Loads only this branch and ignores results replaced by a newer listing. */
+        private void load() {
+            if (loading != null) loading.cancel();
+            var request = read(path.path());
+            loading = request;
+            request.completion().whenComplete((listing, error) -> Platform.runLater(() -> {
+                if (!requests.remove(request) || loading != request) return;
+                loading = null;
+                if (error == null) {
+                    volumes.putAll(request.volumes());
+                    updating = true;
+                    try {
+                        fill(listing);
+                    } finally {
+                        updating = false;
+                    }
+                } else {
+                    loaded = false;
+                    setExpanded(false);
+                    message.setText(Fx.message(error));
+                }
+            }));
         }
 
         /** Expands already known paths without extra reads. */
@@ -574,9 +590,14 @@ public final class FilesView extends BorderPane implements AutoCloseable {
             var name = new Label(item.name(), FileIcons.create(item, home(resolve(item)), false));
             name.setTooltip(new Tooltip(item.name()));
             name.setMaxWidth(Double.MAX_VALUE);
+            name.setMinWidth(64);
             HBox.setHgrow(name, Priority.ALWAYS);
             var size = new Label(item.regular() ? String.format("%,d B", item.size()) : "");
             var date = new Label(item.modified() == null ? "" : DATE.format(item.modified()));
+            for (var label : List.of(date, size)) {
+                label.visibleProperty().bind(entries.widthProperty().greaterThan(label == date ? 420 : 225));
+                label.managedProperty().bind(label.visibleProperty());
+            }
             var row = new HBox(12, name, size, date);
             row.setAlignment(Pos.CENTER_LEFT);
             row.prefWidthProperty().bind(entries.widthProperty().subtract(45));
@@ -694,8 +715,17 @@ public final class FilesView extends BorderPane implements AutoCloseable {
      */
     void refreshAffected(List<FileLocation> sources, FileLocation destination) {
         if (directory == null || pending != null || closed || offline.isVisible()) return;
-        if (directory.equals(destination) || sources.stream().anyMatch(file -> file.parent().equals(directory)))
-            refresh();
+        var changed = new HashSet<FileLocation>();
+        if (destination != null) changed.add(destination);
+        sources.forEach(file -> changed.add(file.parent()));
+        if (changed.contains(directory)) refresh();
+        for (var folder : changed) {
+            if (folder.target() != directory.target() || folder.equals(directory)) continue;
+            var node = known.get(folder.path());
+            if (node == null) continue;
+            node.loaded = false;
+            if (node.isExpanded() || node.getChildren().isEmpty()) node.load();
+        }
     }
 
     /**

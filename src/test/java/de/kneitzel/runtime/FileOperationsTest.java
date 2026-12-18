@@ -76,6 +76,33 @@ class FileOperationsTest {
     }
 
     /**
+     * Substitutes a source directory while the worker is awaiting overwrite approval.
+     * @throws Exception on fixture failure
+     */
+    @Test void changedParentCannotRedirectSourceRemoval() throws Exception {
+        Assumptions.assumeFalse(System.getProperty("os.name").startsWith("Windows"));
+        var source = Files.createDirectory(temp.resolve("data"));
+        var other = Files.createDirectory(temp.resolve("other"));
+        var published = Files.createDirectories(temp.resolve("out/data"));
+        Files.writeString(source.resolve("item"), "first");
+        Files.writeString(other.resolve("item"), "preserve");
+        Files.writeString(published.resolve("item"), "old");
+        var batch = start(queue, Action.MOVE, List.of(local("data")), local("out"), (a, b, c, d, token) -> {
+            try {
+                Files.move(source, temp.resolve("saved"));
+                Files.createSymbolicLink(source, other);
+            } catch (java.io.IOException error) {
+                throw new java.io.UncheckedIOException(error);
+            }
+            return Decision.OVERWRITE;
+        });
+        var error = assertThrows(CompletionException.class, () -> batch.getCompletion().join());
+        assertTrue(error.getCause().getMessage().contains("Directory changed"));
+        assertEquals("preserve", Files.readString(other.resolve("item")));
+        assertEquals("first", Files.readString(temp.resolve("saved/item")));
+    }
+
+    /**
      * A recursive delete must never descend through a symbolic link.
      * @throws Exception on fixture failure
      */

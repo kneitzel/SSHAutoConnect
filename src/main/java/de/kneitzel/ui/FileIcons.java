@@ -44,7 +44,7 @@ final class FileIcons {
             String name = entry.name().toLowerCase(Locale.ROOT);
             String suffix = name.substring(name.lastIndexOf('.') + 1);
             String badge = switch (suffix) {
-                case "java" -> "JV";
+                case "java" -> "JAVA";
                 case "c", "h" -> "C";
                 case "cc", "cpp", "cxx", "hpp" -> "C++";
                 case "cs" -> "C#";
@@ -63,7 +63,7 @@ final class FileIcons {
                 default -> entry.regular() ? "—" : "↗";
             };
             String color = switch (badge) {
-                case "PDF", "JV", "P" -> "#b84432";
+                case "PDF", "JAVA", "P" -> "#b84432";
                 case "W", "C", "C++", "MD" -> "#2464b1";
                 case "C#", "IMG" -> "#7445ae";
                 case "X", "{ }", "CFG" -> "#14775d";
@@ -75,7 +75,7 @@ final class FileIcons {
             fold.setTranslateX(6 * scale);
             fold.setTranslateY(-8 * scale);
             Label label = new Label(badge);
-            label.setFont(Font.font("System", FontWeight.BOLD, 8 * scale));
+            label.setFont(Font.font("System", FontWeight.BOLD, (badge.length() > 3 ? 6.5 : 8) * scale));
             label.setTextFill(Color.WHITE);
             label.setTranslateY(3 * scale);
             graphic.getChildren().addAll(fold, label);
