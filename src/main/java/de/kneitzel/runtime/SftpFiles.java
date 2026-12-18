@@ -68,7 +68,8 @@ final class SftpFiles {
                         if (!name.equals(".") && !name.equals(".."))
                             entries.add(
                                     new FileEntry(
-                                            name, attrs.isDir(), attrs.isReg(), attrs.getSize()));
+                                            name, attrs.isDir(), attrs.isReg(), attrs.getSize(),
+                                            java.time.Instant.ofEpochSecond(Integer.toUnsignedLong(attrs.getMTime()))));
                         return cancel.get() ? ChannelSftp.LsEntrySelector.BREAK
                                 : ChannelSftp.LsEntrySelector.CONTINUE;
                     });

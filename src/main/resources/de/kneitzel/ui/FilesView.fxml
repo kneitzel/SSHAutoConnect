@@ -1,55 +1,37 @@
 <?xml version="1.0" encoding="UTF-8"?>
-
-<?import javafx.geometry.Insets?>
-<?import javafx.scene.control.Button?>
-<?import javafx.scene.control.Label?>
-<?import javafx.scene.control.ListView?>
-<?import javafx.scene.control.SplitPane?>
-<?import javafx.scene.control.TextField?>
-<?import javafx.scene.layout.BorderPane?>
-<?import javafx.scene.layout.HBox?>
-<?import javafx.scene.layout.VBox?>
-
-<fx:root type="BorderPane" xmlns="http://javafx.com/javafx" xmlns:fx="http://javafx.com/fxml/1">
-    <padding><Insets top="12" right="12" bottom="12" left="12"/></padding>
+<?import javafx.scene.control.*?>
+<?import javafx.scene.layout.*?>
+<fx:root type="BorderPane" xmlns:fx="http://javafx.com/fxml/1" styleClass="file-browser" stylesheets="@files.css">
+    <top>
+        <Label fx:id="offline" text="disconnected" styleClass="offline" visible="false"/>
+    </top>
     <center>
-        <SplitPane fx:id="browsers" dividerPositions="0.5">
-            <VBox spacing="6" minWidth="170">
-                <padding><Insets top="8" right="8" bottom="8" left="8"/></padding>
-                <Label text="Local files"/>
-                <HBox spacing="6">
-                    <Button fx:id="localUp" text="Up" onAction="#upLocal" accessibleText="Local parent directory"/>
-                    <TextField fx:id="localAddress" onAction="#openLocal" accessibleText="Local directory" HBox.hgrow="ALWAYS"/>
-                    <Button text="Refresh" onAction="#refreshLocal" accessibleText="Refresh local files"/>
-                </HBox>
-                <ListView fx:id="localFiles" accessibleText="Local files" VBox.vgrow="ALWAYS"/>
-                <Label fx:id="localStatus" wrapText="true"/>
-                <Button fx:id="upload" text="Upload selected" onAction="#uploadSelected"
-                        disable="${!filesState.uploadAvailable}"/>
+        <SplitPane fx:id="browser" dividerPositions="0.28">
+            <VBox spacing="7" minWidth="105" styleClass="file-sidebar">
+                <ComboBox fx:id="locations" accessibleText="File location" maxWidth="Infinity" minWidth="0"/>
+                <TreeView fx:id="folders" accessibleText="Folders" VBox.vgrow="ALWAYS" minWidth="0"/>
             </VBox>
-            <VBox spacing="6" minWidth="170">
-                <padding><Insets top="8" right="8" bottom="8" left="8"/></padding>
-                <Label text="Remote files"/>
-                <HBox spacing="6">
-                    <Button fx:id="remoteUp" text="Up" onAction="#upRemote" accessibleText="Remote parent directory"/>
-                    <TextField fx:id="remoteAddress" onAction="#openRemote" accessibleText="Remote directory" HBox.hgrow="ALWAYS"/>
-                    <Button text="Refresh" onAction="#refreshRemote" accessibleText="Refresh remote files"/>
-                </HBox>
-                <ListView fx:id="remoteFiles" accessibleText="Remote files" VBox.vgrow="ALWAYS"/>
-                <Label fx:id="remoteStatus" wrapText="true"/>
-                <Button fx:id="download" text="Download selected" onAction="#downloadSelected"
-                        disable="${!filesState.downloadAvailable}"/>
-            </VBox>
+            <BorderPane fx:id="content" minWidth="160" styleClass="file-content">
+                <top>
+                    <VBox spacing="6">
+                        <HBox spacing="6">
+                            <Button text="Up" onAction="#up"/>
+                            <TextField fx:id="address" onAction="#go" accessibleText="Directory" minWidth="20" HBox.hgrow="ALWAYS"/>
+                            <Button text="Refresh" onAction="#refresh"/>
+                        </HBox>
+                        <ToolBar fx:id="actions">
+                            <ToggleButton fx:id="icons" text="Icons" onAction="#changeView"/>
+                            <ToggleButton fx:id="showQueue" text="Queue" onAction="#toggleQueue"/>
+                        </ToolBar>
+                    </VBox>
+                </top>
+                <center>
+                    <ListView fx:id="entries" accessibleText="Files and folders" minWidth="0"/>
+                </center>
+                <bottom>
+                    <Label fx:id="message" wrapText="true" styleClass="file-status"/>
+                </bottom>
+            </BorderPane>
         </SplitPane>
     </center>
-    <bottom>
-        <VBox spacing="6">
-            <padding><Insets top="10"/></padding>
-            <HBox spacing="10" alignment="CENTER_LEFT">
-                <Label text="Transfers"/>
-                <Button text="Cancel batch" onAction="#cancelBatch" disable="${!filesState.cancelAvailable}"/>
-            </HBox>
-            <ListView fx:id="transfers" accessibleText="Transfers" prefHeight="112" minHeight="70"/>
-        </VBox>
-    </bottom>
 </fx:root>

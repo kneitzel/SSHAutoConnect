@@ -65,6 +65,11 @@ public final class Configurations {
         require(
                 config.getCleanupTimeoutSeconds() > 0 && config.getCleanupTimeoutSeconds() <= 3600,
                 "Cleanup timeout must be 1–3600 seconds");
+        require(config.getFileRoots() != null && !config.getFileRoots().isEmpty(),
+                "Choose at least one local file location");
+        for (String root : config.getFileRoots())
+            require(root != null && (Set.of("Home", "Computer", "Drives").contains(root)
+                    || java.nio.file.Path.of(root).isAbsolute()), "Use Home, Computer, Drives or an absolute path");
         require(config.getMaxTransfers() >= 1 && config.getMaxTransfers() <= AppConfig.MAX_TRANSFERS,
                 "Maximum transfers must be 1–16");
         require(config.getKeyboardSource() != null, "Unknown local keyboard source");

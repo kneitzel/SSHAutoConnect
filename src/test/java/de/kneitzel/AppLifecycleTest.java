@@ -577,58 +577,85 @@ class AppLifecycleTest {
     }
 
     /**
-     * Opens the production Files Dockable and exercises its bound actions and lifetime.
-     * @throws Exception if a fixture operation misses its deadline
+     * Finds live file views across all hosts.
+     * @return visible and background file tabs
      */
-    @Test
-    @Timeout(25)
-    void filesDockableFloatsAndSupportsOverwriteCancellationAndReopening() throws Exception {
-        Path source = Files.writeString(temp.resolve("fixture.txt"), "file");
-        List<FileTransfer> requested = new CopyOnWriteArrayList<>();
-        var blockTransfer = new AtomicBoolean();
-        var entered = new CompletableFuture<Void>();
-        var delayedListing = new CompletableFuture<Void>();
-        var releaseListing = new CountDownLatch(1);
-        var listingReleased = new CompletableFuture<Void>();
-        var listingSignal = new java.util.concurrent.atomic.AtomicReference<AtomicBoolean>();
-        var fake = new CoordinatorTest.Fake() {
-            @Override
-            public RemoteDirectory listFiles(String path, AtomicBoolean cancel) {
-                if ("/slow".equals(path)) {
-                    listingSignal.set(cancel);
-                    delayedListing.complete(null);
-                    try {
-                        releaseListing.await(8, TimeUnit.SECONDS);
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
+    private static List<FilesView> browsers() {
+        return Window.getWindows().stream().filter(w -> w instanceof Stage)
+                .flatMap(w -> w.getScene().getRoot().lookupAll(".tab-pane").stream())
+                .map(TabPane.class::cast).flatMap(pane -> pane.getTabs().stream())
+                .map(Tab::getContent).filter(FilesView.class::isInstance).map(FilesView.class::cast).toList();
+    }
+
+    /**
+     * Checks local startup, multiple views, lazy branches, stale results and reconnect by target ID.
+     * @throws Exception on fixture or navigation failure
+     */
+    @Test @Timeout(30)
+    void independentBrowsersSurviveLossAndCloseOnDisconnect() throws Exception {
+        var config = RepositoryTest.config();
+        var ssh = config.getProfiles().getFirst().sshTarget();
+        ssh.setPrivateKeyPath(temp.toString());
+        ssh.setAutoConnect(true);
+        config.setFileRoots(List.of(temp.toString(), "Home", "Computer"));
+        var first = new CoordinatorTest.Fake();
+        var connections = new java.util.concurrent.atomic.AtomicInteger();
+        var reads = new CopyOnWriteArrayList<String>();
+        var cancelled = new CountDownLatch(1);
+        start(config, (settings, credentials) -> {
+            int generation = connections.incrementAndGet();
+            return new CoordinatorTest.Fake() {
+                @Override public boolean connected() { return super.connected() && (generation > 1 || first.connected()); }
+                @Override public RemoteDirectory listFiles(String path, AtomicBoolean token) {
+                    reads.add(generation + ":" + path);
+                    if ("/slow".equals(path)) {
+                        try {
+                            cancelled.await(5, TimeUnit.SECONDS);
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                        }
                     }
-                    listingReleased.complete(null);
-                    return new RemoteDirectory(path, List.of(new FileEntry("stale", false, true, 0)));
+                    return new RemoteDirectory(path == null ? "/" : path, List.of(
+                            new FileEntry("folder", true, false, 0), new FileEntry("file", false, true, 4)));
                 }
-                return new RemoteDirectory(path == null ? "/" : path, List.of(
-                        new FileEntry("folder", true, false, 0), new FileEntry("remote.txt", false, true, 4)));
-            }
-
-            @Override
-            public void cancelListing(AtomicBoolean cancel) {
-                if (cancel == listingSignal.get() && cancel.get()) releaseListing.countDown();
-            }
-
-            @Override
-            public boolean transferFile(FileTransfer file, AtomicBoolean cancel, DoubleConsumer progress,
-                                        BooleanSupplier overwrite) throws Exception {
-                requested.add(file);
-                if (blockTransfer.get()) {
-                    entered.complete(null);
-                    while (!cancel.get()) Thread.sleep(5);
-                    throw new CancellationException("Transfer cancelled");
-                }
-                if (file.remote().equals("/folder") || (!file.local().equals(source) && file.upload()))
-                    throw new IllegalArgumentException("Only regular files can be transferred");
-                return overwrite.getAsBoolean();
-            }
-        };
-        start(false, (target, credentials) -> fake);
+                @Override public void cancelListing(AtomicBoolean token) { cancelled.countDown(); }
+            };
+        });
+        waitUntil(() -> Fx.call(() -> !button(stage, "Files").isDisabled()));
+        Fx.call(() -> {
+            menuItem(stage, "New file window").fire();
+            button(stage, "Files").fire();
+            button(stage, "Files").fire();
+            return null;
+        });
+        waitUntil(() -> Fx.call(() -> browsers().size() == 3 && browsers().stream()
+                .allMatch(view -> ((TreeView<?>) view.lookup("#folders")).getRoot() != null)));
+        var remote = Fx.call(() -> browsers().stream().filter(v -> v.targetId() != null).toList());
+        assertEquals(2, remote.size());
+        var view = remote.getFirst();
+        Fx.call(() -> {
+            assertNotSame(stage, view.getScene().getWindow());
+            assertEquals(4, ((ComboBox<?>) view.lookup("#locations")).getItems().size());
+            assertFalse(reads.contains("1:/folder"));
+            ((TreeView<?>) view.lookup("#folders")).getRoot().getChildren().getFirst().setExpanded(true);
+            ((ToggleButton) view.lookup("#icons")).fire();
+            view.applyCss();
+            view.layout();
+            assertEquals(2, view.lookupAll(".file-tile").size());
+            return null;
+        });
+        waitUntil(() -> reads.contains("1:/folder"));
+        Fx.call(() -> {
+            var address = (TextField) view.lookup("#address");
+            address.setText("/slow");
+            address.fireEvent(new ActionEvent());
+            return null;
+        });
+        waitUntil(() -> reads.contains("1:/slow"));
+        first.close();
+        waitUntil(() -> Fx.call(() -> remote.stream().allMatch(v -> v.lookup("#offline").isVisible()
+                && v.lookup("#browser").isDisabled())));
+        assertTrue(cancelled.await(2, TimeUnit.SECONDS));
         Fx.call(() -> {
             Platform.runLater(() -> {
                 var dialog = Window.getWindows().stream().filter(w -> w instanceof Stage s
@@ -637,164 +664,16 @@ class AppLifecycleTest {
                 var pane = (DialogPane) dialog.getScene().getRoot();
                 ((Button) pane.lookupButton(ButtonType.OK)).fire();
             });
-            button(stage, "Connect").fire();
+            connectionAction(stage).fire();
             return null;
         });
-        waitUntil(() -> Fx.call(() -> !button(stage, "Files").isDisabled()));
-        Tab tab = Fx.call(() -> {
-            button(stage, "Files").fire();
-            var tabs = (TabPane) stage.getScene().lookup(".tab-pane");
-            Tab files = tabs.getTabs().stream().filter(item -> item.getContent() instanceof FilesView)
-                    .findFirst().orElseThrow();
-            var view = (FilesView) files.getContent();
-            var address = (TextField) view.lookup("#localAddress");
-            address.setText(temp.toString());
-            address.fireEvent(new ActionEvent());
-            return files;
-        });
-        var view = (FilesView) tab.getContent();
-        ListView<?> local = Fx.call(() -> (ListView<?>) view.lookup("#localFiles"));
-        ListView<?> remote = Fx.call(() -> (ListView<?>) view.lookup("#remoteFiles"));
-        waitUntil(() -> Fx.call(() -> local.getItems().stream().anyMatch(
-                item -> ((FileEntry) item).name().equals("fixture.txt")) && remote.getItems().size() == 2));
-        Stage floating = Fx.call(() -> {
-            ContextMenu menu = tab.getContextMenu();
-            menu.getOnShowing().handle(null);
-            menu.getItems().get(3).fire();
-            assertNotSame(stage, view.getScene().getWindow());
-            return (Stage) view.getScene().getWindow();
-        });
-
+        waitUntil(() -> Fx.call(() -> remote.stream().noneMatch(v -> v.lookup("#offline").isVisible())
+                && Collections.frequency(reads, "2:/") == 2));
         Fx.call(() -> {
-            local.getSelectionModel().select(local.getItems().indexOf(
-                    new FileEntry("fixture.txt", false, true, 4)));
-            assertFalse(button(floating, "Upload selected").isDisabled());
-            button(floating, "Upload selected").fire();
+            connectionAction(stage).fire();
             return null;
         });
-        answerOverwrite(ButtonType.NO);
-        ListView<?> transfers = Fx.call(() -> (ListView<?>) view.lookup("#transfers"));
-        waitUntil(() -> Fx.call(() -> transfers.getItems().getFirst().toString().contains("Skipped")));
-        assertEquals(new FileTransfer(true, source, "/fixture.txt"), requested.getFirst());
-
-        Fx.call(() -> {
-            remote.getSelectionModel().select(1);
-            assertFalse(button(floating, "Download selected").isDisabled());
-            button(floating, "Download selected").fire();
-            return null;
-        });
-        waitUntil(() -> Fx.call(() -> overwriteDialog().isPresent()));
-        Fx.call(() -> {
-            ContextMenu menu = tab.getContextMenu();
-            menu.getOnShowing().handle(null);
-            menu.getItems().get(4).fire();
-            assertSame(stage, view.getScene().getWindow());
-            assertFalse(floating.isShowing());
-            return null;
-        });
-        answerOverwrite(ButtonType.YES);
-        waitUntil(() -> Fx.call(() -> transfers.getItems().get(1).toString().contains("Complete")));
-        assertEquals(new FileTransfer(false, temp.resolve("remote.txt"), "/remote.txt"), requested.get(1));
-
-        Stage activeWindow = Fx.call(() -> {
-            ContextMenu menu = tab.getContextMenu();
-            menu.getOnShowing().handle(null);
-            menu.getItems().get(3).fire();
-            return (Stage) view.getScene().getWindow();
-        });
-        Fx.call(() -> {
-            remote.getSelectionModel().clearAndSelect(0);
-            button(activeWindow, "Download selected").fire();
-            return null;
-        });
-        waitUntil(() -> Fx.call(() -> transfers.getItems().getLast().toString()
-                .contains("Only regular files can be transferred")));
-
-        blockTransfer.set(true);
-        Fx.call(() -> {
-            remote.getSelectionModel().clearAndSelect(1);
-            button(activeWindow, "Download selected").fire();
-            return null;
-        });
-        entered.get(5, TimeUnit.SECONDS);
-        Fx.call(() -> {
-            assertFalse(button(activeWindow, "Cancel batch").isDisabled());
-            button(activeWindow, "Cancel batch").fire();
-            return null;
-        });
-        waitUntil(() -> Fx.call(() -> transfers.getItems().getLast().toString().contains("Cancelled")));
-        Fx.call(() -> {
-            var address = (TextField) view.lookup("#remoteAddress");
-            address.setText("/slow");
-            address.fireEvent(new ActionEvent());
-            return null;
-        });
-        delayedListing.get(5, TimeUnit.SECONDS);
-        ListView<?> replacement;
-        try {
-            Fx.call(() -> {
-                tab.getContextMenu().getItems().get(2).fire();
-                return null;
-            });
-            waitUntil(() -> Fx.call(() -> !activeWindow.isShowing()));
-            listingReleased.get(3, TimeUnit.SECONDS);
-            assertTrue(listingSignal.get().get());
-            replacement = Fx.call(() -> {
-                button(stage, "Files").fire();
-                return (ListView<?>) stage.getScene().lookup("#remoteFiles");
-            });
-            assertNotSame(remote, replacement);
-            waitUntil(() -> Fx.call(() -> replacement.getItems().size() == 2));
-        } finally {
-            releaseListing.countDown();
-        }
-        assertEquals(2, Fx.call(() -> replacement.getItems().size()));
-
-        int previousRequests = requested.size();
-        Fx.call(() -> {
-            var address = (TextField) stage.getScene().lookup("#localAddress");
-            address.setText(temp.toString());
-            address.fireEvent(new ActionEvent());
-            replacement.getSelectionModel().clearAndSelect(1);
-            return null;
-        });
-        waitUntil(() -> Fx.call(() -> !button(stage, "Download selected").isDisabled()));
-        Fx.call(() -> {
-            button(stage, "Download selected").fire();
-            return null;
-        });
-        waitUntil(() -> requested.size() > previousRequests);
-        fake.close();
-        waitUntil(() -> Fx.call(() -> {
-            var remoteStatus = (Label) stage.getScene().lookup("#remoteStatus");
-            var replacementTransfers = (ListView<?>) stage.getScene().lookup("#transfers");
-            return remoteStatus.getText().equals("SSH disconnected")
-                    && replacementTransfers.getItems().getLast().toString().contains("Cancelled");
-        }));
-    }
-
-    /**
-     * Answers the next overwrite prompt regardless of the Files view's current docking host.
-     *
-     * @param answer replacement decision
-     * @throws Exception if the prompt did not appear
-     */
-    private static void answerOverwrite(ButtonType answer) throws Exception {
-        waitUntil(() -> Fx.call(() -> overwriteDialog().isPresent()));
-        Fx.call(() -> {
-            Stage dialog = overwriteDialog().orElseThrow();
-            ((Button) ((DialogPane) dialog.getScene().getRoot()).lookupButton(answer)).fire();
-            return null;
-        });
-    }
-
-    /**
-     * Locates the transfer confirmation among the currently visible stages.
-     * @return the active overwrite prompt, if any
-     */
-    private static Optional<Stage> overwriteDialog() {
-        return Window.getWindows().stream().filter(window -> window instanceof Stage candidate
-                && "Overwrite file?".equals(candidate.getTitle())).map(Stage.class::cast).findFirst();
+        waitUntil(() -> Fx.call(() -> browsers().size() == 1 && browsers().getFirst().targetId() == null));
     }
 
     /**
@@ -832,7 +711,8 @@ class AppLifecycleTest {
             openDevice(stage, direct.id()).fire();
             menuItem(stage, "Connection").fire();
             var tabs = (TabPane) stage.getScene().lookup(".tab-pane");
-            assertEquals(6, tabs.getTabs().size());
+            assertEquals(5, tabs.getTabs().size());
+            assertEquals(1, browsers().size());
             assertEquals("Disconnect", connectionAction(stage).getText());
             connectionAction(stage).fire();
             assertTrue(connectionAction(stage).isDisabled());

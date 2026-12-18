@@ -1,0 +1,14 @@
+.file-browser { -fx-background-color: -fx-control-inner-background; }
+.file-browser .split-pane { -fx-padding: 0; }
+.file-sidebar, .file-content { -fx-padding: 9; }
+.file-sidebar { -fx-background-color: derive(-fx-base, 16%); }
+.file-content { -fx-background-color: -fx-control-inner-background; }
+.file-content .tool-bar { -fx-padding: 2 0 7 0; -fx-background-color: transparent; }
+.file-content .list-cell { -fx-padding: 5 7; }
+.file-content .list-cell:filled:selected .label { -fx-text-fill: -fx-selection-bar-text; }
+.file-status { -fx-padding: 6 0 0 0; }
+.file-browser .offline { -fx-font-weight: bold; -fx-text-fill: #b51c30; -fx-background-color: #ffe4e7;
+    -fx-padding: 7 12; -fx-max-width: infinity; }
+.file-tile { -fx-padding: 8 3; -fx-background-radius: 6; -fx-alignment: top-center; }
+.file-tile:selected { -fx-background-color: -fx-selection-bar; -fx-text-fill: -fx-selection-bar-text; }
+.file-tile:hover { -fx-border-color: -fx-focus-color; -fx-border-radius: 6; }

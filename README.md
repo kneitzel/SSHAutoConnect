@@ -85,8 +85,9 @@ actions to the code that owns their behavior and the tests that exercise it.
 - **Entry point.** `openSelectedFiles` in
   [SSHAutoConnect.java](src/main/java/de/kneitzel/SSHAutoConnect.java) opens the
   dockable file browser. [FilesView.java](src/main/java/de/kneitzel/ui/FilesView.java)
-  captures paths, asks for overwrite approval, shows progress and cancels its
-  pending listing and batches on close.
+  owns the location selector, directory tree and selection. Its `places`
+  method reconciles live sessions by stable target ID. DirectoryListing handles
+  queued local reads. Remote requests are bound to their original transport.
 - **Runtime.** `transferFiles` in
   [TargetCoordinator.java](src/main/java/de/kneitzel/runtime/TargetCoordinator.java)
   submits individual items to the application-wide [FileQueue](src/main/java/de/kneitzel/runtime/FileQueue.java). The single-file Upload and
@@ -221,17 +222,22 @@ count. Runtime state and plaintext credentials are not part of that draft model.
 
 ## SFTP file transfers
 
-Connect a profile and open **Files** on the Connection tab. Browse local and
-remote directories with **Up**, **Refresh**, the address fields or a double-click
-on a folder. Drag the Files tab out to float it, or use its context menu to
-return it to the main window.
+Use **View → New file window** to start locally, even without a profile.
+**Connection → SSH tools → Files** starts at the selected SSH login directory.
+Each action opens a separate window. Choose a local shortcut or any connected
+SSH profile above the tree. Opening a branch loads only its immediate folders.
+Double-click a folder, type a path and press Enter, or use **Up** and **Refresh**.
+**Icons** and **List** switch the presentation without losing selection.
 
-Select one or more files and drag them between the panes. Local files can also
-be dragged in from the operating system's file manager. Drop on a directory row
-to transfer into that directory, or into the list to use the current directory.
-**Upload selected** and **Download selected** use the current directory in the
-opposite pane. The existing **Upload** and **Download** dialogs use the same
-application queue.
+**Application settings → Local file locations** accepts one absolute path
+or shortcut per line. Home and / are the Unix defaults. Windows defaults
+to Home, Drives (one entry per drive) and Computer (a drive overview).
+These shortcuts set starting points and do not restrict access.
+
+Disconnect closes every tab currently browsing that profile. If SSH drops,
+the view is disabled with a red **disconnected** banner. Connect again to
+reload the last directory in every affected tab. Transfers are never retried
+automatically. Local tabs and unrelated connections remain available.
 
 **Application settings → Maximum parallel transfers** sets the shared limit
 (1–16, default 3). **View → File queue** opens the right panel. Select a live
