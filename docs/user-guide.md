@@ -10,8 +10,8 @@ before setting up any connection.
    `SSHAutoConnect.app`, on Windows run `SSHAutoConnect.exe`, and on Linux
    run `bin/SSHAutoConnect`. The app includes Java. Keep its runtime and
    libraries with the launcher.
-2. Choose **Profile → New profile**, give it a recognizable name and enable
-   **SSH target** for SSH, transfers, tunnels or VNC. For a direct RDP or
+2. Choose **Profile → New profile**, give it a recognizable name and select
+   **Enable SSH target** for SSH, transfers, tunnels or VNC. For a direct RDP or
    IP-KVM profile you can leave SSH disabled.
 3. On **Connection**, enter the server name, port (normally 22) and username.
    Enter a private key path for key authentication. A login password authenticates
@@ -64,7 +64,7 @@ restart. See [migration and credentials](../README.md#configuration-and-first-ru
 
 ## Work with connections
 
-**Connect** runs the configured setup. **Auto-connect** attempts it at startup,
+**Connect** runs the configured setup. **Connect automatically at startup** attempts it at startup,
 without continuous retries. A connection can be partly connected when SSH is
 available but setup is incomplete. **Retry failed setup** retries missing
 required steps without repeating successful work. A full reconnect reruns setup.
@@ -133,18 +133,20 @@ browser to another open SSH connection or a local directory.
 Unknown local volume identity defaults to copy. Different SSH logins count as
 separate connections. Dragging in from Finder or Explorer imports a copy.
 **Copy**, **Cut**, **Paste** and their usual Command/Ctrl shortcuts operate
-inside the application. Paste waits until the destination has loaded. **Delete**
+inside the application. Paste is disabled until the destination loads. **Delete**
 asks for confirmation and permanently removes the selection, including nested
 folders. There is no recycle bin. A narrow toolbar may put actions in its
 overflow menu.
 
 The **More → Upload** and **Download** dialogs remain available for individual
 files. Choose the local path and specify the remote file path. The profile's
-default upload directory supplies the initial suggestion.
+default upload directory supplies the initial suggestion. In these single-file
+dialogs answer **Yes** or **No** to replacement. **Cancel transfer** or
+closing the active progress window cancels that transfer.
 
 ### Conflicts, progress and interruptions
 
-The browser merges directories. For an existing regular file, compare source
+The browser merges directories. In the file browser, for an existing regular file compare source
 and destination paths, byte counts and modification times. **Overwrite**
 replaces that file, **Skip** keeps both versions in place, and **Cancel batch**
 stops the remaining selection. Already completed changes remain. Type mismatches,
@@ -175,8 +177,8 @@ one additional worker. Lowering the limit allows active jobs to finish.
 | --- | --- |
 | Interactive shell | Choose **New terminal** on a connected profile. Every tab owns a shell. Closing it ends the shell. **More → External terminal** opens a separately authenticated OS terminal. |
 | Graphical SSH program | Set the **X11** options and reconnect for forwarding in ordinary terminals, or choose **X11 Terminal** for an independent login. Prefer untrusted forwarding. Only grant trusted access to accounts you trust. |
-| RDP | Add an endpoint under **Desktop endpoints**, choose direct or SSH routing, host, port and Windows layout. Choose **Open**, verify the certificate and enter credentials. A tunnel can have a separate certificate name. |
-| VNC | Configure a VNC endpoint, connect SSH, choose **Open** and enter its password. The loopback tunnel closes with the session. |
+| RDP | Add an endpoint under **Desktop endpoints**, choose direct or SSH routing, host, port and Windows layout. Choose **Open**, enter the account and password, then choose **Connect to Windows**. Verify the certificate if prompted. Credentials are sent only after verification. A tunnel can have a separate certificate name. |
+| VNC | Configure a VNC endpoint, connect SSH, choose **Open**, enter its password and choose **Connect to VNC**. The loopback tunnel closes with the session. |
 | IP-KVM | Add the device name and HTTP(S) URL under **KVM endpoints**. Choose **Open** and sign in on the device page. Use trusted devices because the embedded Chromium runtime runs without the Chromium sandbox. |
 | Full screen | Use **Full Screen** on a supported session, then **Exit Full Screen**. macOS uses native Spaces. Redock the tab to return it to the workspace. |
 

@@ -750,7 +750,10 @@ public class SSHAutoConnect extends Application {
                 screen.getMinY() + (screen.getHeight() - height) * (.15 + step * .16), width, height);
     }
 
-    /** Builds the responsive Connection tab and wires actions to their existing handlers. */
+    /**
+     * Builds the responsive Connection tab and wires actions to their existing handlers.
+     * @return scrollable controls for the selected profile
+     */
     private ScrollPane connectionView() {
         connectionProfile.getStyleClass().add("connection-title");
         connectionProfile.setWrapText(true);
@@ -911,7 +914,10 @@ public class SSHAutoConnect extends Application {
         return b;
     }
 
-    /** Builds a profile list with shortcuts and a context menu for the selected row. */
+    /**
+     * Builds a profile list with shortcuts and a context menu for the selected row.
+     * @return sidebar with profile commands and the shared selection list
+     */
     private VBox profileSidebar() {
         profiles.setId("profiles");
         var context = new ContextMenu(profileMenuItems());
@@ -947,7 +953,10 @@ public class SSHAutoConnect extends Application {
         return sidebar;
     }
 
-    /** Creates independent menu items for the menu bar and the profile context menu. */
+    /**
+     * Creates independent menu items for the menu bar and the profile context menu.
+     * @return new profile actions with selection-dependent availability
+     */
     private MenuItem[] profileMenuItems() {
         var add = menuItem("New profile", this::addProfile);
         var edit = menuItem("Edit", this::editSelected);
