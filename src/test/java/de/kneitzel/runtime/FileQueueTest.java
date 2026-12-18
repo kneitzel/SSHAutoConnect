@@ -7,6 +7,35 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** Exercises admission independently of disk and network speed. */
 class FileQueueTest {
+    /** Creates the scheduling fixture. */
+    FileQueueTest() {}
+
+    /**
+     * A blocked transfer cannot strand a cancelled request or poison later jobs.
+     * @throws Exception on timeout or unexpected failure
+     */
+    @Test @Timeout(10)
+    void withdrawAndRecover() throws Exception {
+        var queue = new FileQueue(1);
+        var release = new CountDownLatch(1);
+        var token = new java.util.concurrent.atomic.AtomicBoolean();
+        queue.submit(false, "blocked", () -> {}, p -> {
+            release.await();
+            throw new java.io.IOException("expected");
+        });
+        try {
+            var removed = queue.submit(false, "cancel", () -> {}, token, p -> fail());
+            var survivor = queue.submit(false, "other", () -> {}, p -> "Done");
+            token.set(true);
+            queue.withdraw(token);
+            assertEquals("Withdrawn", removed.get(1, TimeUnit.SECONDS));
+            release.countDown();
+            assertEquals("Done", survivor.get(2, TimeUnit.SECONDS));
+        } finally {
+            release.countDown();
+        }
+    }
+
     /**
      * Verifies two ordinary slots and a single priority escape slot.
      * @throws Exception on timeout or worker failure

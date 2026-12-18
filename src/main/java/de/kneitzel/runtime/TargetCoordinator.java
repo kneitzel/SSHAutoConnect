@@ -555,12 +555,15 @@ public final class TargetCoordinator implements AutoCloseable {
         SshTransport current = transport;
         AtomicBoolean cancelled = new AtomicBoolean();
         DirectoryListing listing = new DirectoryListing(cancelled,
-                () -> Thread.startVirtualThread(() -> current.cancelListing(cancelled)));
+                () -> Thread.startVirtualThread(() -> {
+                    fileQueue.withdraw(cancelled);
+                    current.cancelListing(cancelled);
+                }));
         if (!fileSessionAvailable(current)) {
             listing.finish(null, new IllegalStateException("Connect this target first"));
             return listing;
         }
-        fileQueue.submit(true, "List " + Objects.toString(path, "Home"), listing::cancel, progress -> {
+        fileQueue.submit(true, "List " + Objects.toString(path, "Home"), listing::cancel, cancelled, progress -> {
             try {
                 if (cancelled.get()) throw new CancellationException();
                 RemoteDirectory directory = current.listFiles(path, cancelled);
@@ -578,6 +581,7 @@ public final class TargetCoordinator implements AutoCloseable {
 
     /**
      * Queues an immutable set of files to copy independently on the current SSH connection.
+     * Callbacks can run concurrently and finish in any order. Use the update index for identity.
      *
      * @param files captured source and destination addresses
      * @param updates observer of progress and a terminal outcome for each file
@@ -590,7 +594,10 @@ public final class TargetCoordinator implements AutoCloseable {
         SshTransport current = transport;
         AtomicBoolean cancelled = new AtomicBoolean();
         TransferBatch batch = new TransferBatch(cancelled,
-                () -> Thread.startVirtualThread(() -> current.cancelTransfer(cancelled)));
+                () -> Thread.startVirtualThread(() -> {
+                    fileQueue.withdraw(cancelled);
+                    current.cancelTransfer(cancelled);
+                }));
         if (!fileSessionAvailable(current)) {
             batch.finish(new IllegalStateException("Connect this target first"));
             return batch;
@@ -602,10 +609,14 @@ public final class TargetCoordinator implements AutoCloseable {
             int position = index;
             FileTransfer file = captured.get(index);
             jobs.add(fileQueue.submit(false, (file.upload() ? "Upload " : "Download ") + file.remote(),
-                    batch::cancel, progress -> copyItem(current, file, position, cancelled, update -> {
+                    batch::cancel, cancelled, progress -> copyItem(current, file, position, cancelled, update -> {
                         progress.accept(update.progress());
                         updates.accept(update);
-                    }, overwrite)));
+                    }, overwrite)).thenApply(status -> {
+                        if ("Withdrawn".equals(status)) updates.accept(new TransferUpdate(position,
+                                TransferUpdate.State.CANCELLED, 0, "Transfer cancelled"));
+                        return status;
+                    }));
         }
         CompletableFuture.allOf(jobs.toArray(CompletableFuture[]::new)).whenComplete((ignored, error) -> {
             transfers.remove(batch);

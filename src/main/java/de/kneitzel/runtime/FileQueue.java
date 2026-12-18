@@ -1,6 +1,8 @@
 package de.kneitzel.runtime;
 
+import de.kneitzel.model.AppConfig;
 import java.util.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.*;
 import java.util.function.DoubleConsumer;
 
@@ -16,12 +18,15 @@ public final class FileQueue {
     private final Deque<Row> history = new ArrayDeque<>();
     /** Ordinary concurrency limit. */
     private int limit;
+    /** Display job temporarily admitted beyond the ordinary limit. */
+    private Job extra;
     /** Stable row identity across progress updates. */
     private long sequence;
 
     /**
      * Starts an idle queue.
      * @param limit maximum concurrent mutations
+     * @throws IllegalArgumentException outside the supported range
      */
     public FileQueue(int limit) {
         setLimit(limit);
@@ -33,7 +38,7 @@ public final class FileQueue {
      * @throws IllegalArgumentException outside the supported range
      */
     public synchronized void setLimit(int value) {
-        if (value < 1 || value > 16) throw new IllegalArgumentException("Expected 1–16 transfers");
+        if (value < 1 || value > AppConfig.MAX_TRANSFERS) throw new IllegalArgumentException("Expected 1–16 transfers");
         limit = value;
         dispatch();
     }
@@ -70,7 +75,22 @@ public final class FileQueue {
      * @return completion after releasing the slot
      */
     public synchronized CompletableFuture<String> submit(boolean display, String name, Runnable cancel, Work work) {
-        var job = new Job(++sequence, display, name, cancel, work);
+        return submit(display, name, cancel, new AtomicBoolean(), work);
+    }
+
+    /**
+     * Registers work under a cancellation identity.
+     * @param display whether the result feeds an interactive display
+     * @param name description including the affected path
+     * @param cancel cancellation command
+     * @param token shared batch signal
+     * @param work self-contained step
+     * @return completion with a distinct status when withdrawn before admission
+     */
+    synchronized CompletableFuture<String> submit(boolean display, String name, Runnable cancel,
+                                                   AtomicBoolean token, Work work) {
+        if (token.get()) return CompletableFuture.completedFuture("Withdrawn");
+        var job = new Job(++sequence, display, name, cancel, token, work);
         (display ? reads : writes).add(job);
         dispatch();
         return job.result.copy();
@@ -89,11 +109,29 @@ public final class FileQueue {
         return rows;
     }
 
+    /**
+     * Removes waiting jobs immediately, without running callbacks under the queue lock.
+     * @param token cancelled batch or listing
+     */
+    void withdraw(AtomicBoolean token) {
+        List<Job> removed = new ArrayList<>();
+        synchronized (this) {
+            for (var pending : List.of(reads, writes)) {
+                pending.removeIf(job -> job.token == token && removed.add(job));
+            }
+        }
+        removed.forEach(job -> job.result.complete("Withdrawn"));
+    }
+
     /** Admits display work first. Only reads may occupy the extra slot. */
     private void dispatch() {
-        while (running.size() < limit || running.size() == limit && !reads.isEmpty()
-                && running.stream().noneMatch(job -> job.display)) {
+        while (true) {
+            int ordinary = running.size() - (extra == null ? 0 : 1);
+            boolean overflow = ordinary == limit && extra == null && !reads.isEmpty()
+                    && running.stream().noneMatch(job -> job.display);
+            if (ordinary >= limit && !overflow) return;
             Job job = reads.isEmpty() ? writes.poll() : reads.poll();
+            if (overflow) extra = job;
             if (job == null) return;
             running.add(job);
             Thread.ofVirtual().name("file-operation-" + job.id).start(job::execute);
@@ -111,6 +149,8 @@ public final class FileQueue {
         private final String name;
         /** Owning batch cancellation. */
         private final Runnable cancel;
+        /** Cancellation identity. */
+        private final AtomicBoolean token;
         /** Blocking step. */
         private final Work work;
         /** Future completed outside the scheduler lock. */
@@ -138,6 +178,7 @@ public final class FileQueue {
             }
             synchronized (FileQueue.this) {
                 running.remove(this);
+                if (extra == this) extra = null;
                 if (!display || failure != null && !(failure instanceof CancellationException)) {
                     history.addFirst(new Row(id, name, outcome, null));
                     if (history.size() > 200) history.removeLast();

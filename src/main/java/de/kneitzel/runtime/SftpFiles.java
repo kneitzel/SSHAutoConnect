@@ -26,7 +26,7 @@ final class SftpFiles {
     /** Authenticated SSH session shared with commands and forwarding. */
     private final Session session;
 
-    /** Channel and cancellation identity for the active file operation. */
+    /** Channels associated with each concurrently active batch. */
     private final java.util.Set<ActiveCopy> active = ConcurrentHashMap.newKeySet();
     /** Separates listing cancellation from the transfer queue and other views. */
     private final Map<AtomicBoolean, ChannelSftp> listings = new ConcurrentHashMap<>();
@@ -130,7 +130,7 @@ final class SftpFiles {
     /**
      * Disconnects the SFTP channel for the specified batch.
      *
-     * @param token batch cancellation identity, or null for the active operation
+     * @param token batch cancellation identity, or null for all active operations
      */
     void cancel(AtomicBoolean token) {
         for (ActiveCopy copy : active)

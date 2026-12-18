@@ -19,6 +19,8 @@ public class AppConfig {
     private int schemaVersion = VERSION;
     /** Whether to hide the main window when a tray backend is available at startup. */
     private boolean startInTray;
+    /** Upper bound on simultaneous file changes across all sessions. */
+    public static final int MAX_TRANSFERS = 16;
     /** Global concurrency for file operations, shared across all windows. */
     private int maxTransfers = 3;
     /** Overall time budget in seconds for shutdown commands. */

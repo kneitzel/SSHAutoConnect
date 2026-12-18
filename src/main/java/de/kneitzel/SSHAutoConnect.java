@@ -1770,7 +1770,7 @@ public class SSHAutoConnect extends Application {
         CheckBox trayOnly = new CheckBox("Start in system tray only");
         trayOnly.setSelected(config.isStartInTray());
         TextField timeout = new TextField("" + config.getCleanupTimeoutSeconds());
-        var maximum = new Spinner<Integer>(1, 16, config.getMaxTransfers());
+        var maximum = new Spinner<Integer>(1, AppConfig.MAX_TRANSFERS, config.getMaxTransfers());
         maximum.setAccessibleText("Maximum parallel transfers");
         ComboBox<KeyboardSource> keyboardSource = new ComboBox<>();
         keyboardSource.getItems().setAll(KeyboardSource.values());
