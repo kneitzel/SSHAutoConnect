@@ -233,6 +233,12 @@ multi-tab group. Right-click a tab for the other directions, floating
 and return actions. The Connection tab stays in the main window.
 Sessions keep running when their layout changes.
 
+File windows open staggered on the main display. Drag the tab header, even
+when there is just one tab, to another file window or the main workspace.
+Drop in the centre for two tabs or near an edge for two visible browsers.
+The native title bar moves the whole window. **Return to main** moves one
+tab back. Empty split branches and empty floating windows disappear.
+
 ## SFTP file transfers
 
 Use **View → New file window** to start locally, even without a profile.

@@ -641,6 +641,107 @@ class AppLifecycleTest {
     }
 
     /**
+     * Exercises two separate window hosts, a cross-window file move, joining, splitting and return.
+     * @throws Exception on fixture, layout or transfer failure
+     */
+    @Test @Timeout(30)
+    void floatingFilesJoinSplitAndReturn() throws Exception {
+        var config = RepositoryTest.config();
+        var inbox = Files.createDirectory(temp.resolve("Inbox"));
+        var outbox = Files.createDirectory(temp.resolve("Archive"));
+        config.setFileRoots(List.of(inbox.toString(), outbox.toString()));
+        Files.writeString(inbox.resolve("Test.java"), "class Test {}");
+        for (String name : List.of("Notes.md", "Settings.properties", "Report.pdf", "Project.docx", "data.json"))
+            Files.writeString(inbox.resolve(name), "fixture");
+        Files.createDirectory(inbox.resolve("Documents"));
+        start(config, (settings, credentials) -> fail());
+        Fx.call(() -> {
+            menuItem(stage, "New file window").fire();
+            menuItem(stage, "New file window").fire();
+            return null;
+        });
+        waitUntil(() -> Fx.call(() -> browsers().size() == 2 && browsers().stream()
+                .allMatch(view -> ((ListView<?>) view.lookup("#entries")).getItems().size() == 7)));
+        var views = Fx.call(AppLifecycleTest::browsers);
+        var left = views.getFirst();
+        var right = views.getLast();
+        var first = Fx.call(() -> (Stage) left.getScene().getWindow());
+        var second = Fx.call(() -> (Stage) right.getScene().getWindow());
+        Fx.call(() -> {
+            assertNotSame(first, second);
+            assertNotEquals(first.getX(), second.getX());
+            snapshot(first, "file-list");
+            ((ToggleButton) left.lookup("#icons")).fire();
+            snapshot(first, "file-icons");
+            ((ToggleButton) left.lookup("#icons")).fire();
+            var screen = Screen.getPrimary().getVisualBounds();
+            for (var host : List.of(first, second)) {
+                host.setWidth(screen.getWidth() * .46);
+                host.setX(screen.getMinX() + (host == first ? 0 : screen.getWidth() * .51));
+                host.setY(screen.getMinY() + 10);
+            }
+            ((ComboBox<?>) right.lookup("#locations")).getSelectionModel().select(1);
+            return null;
+        });
+        waitUntil(() -> Fx.call(() -> ((Label) right.lookup("#message")).getText().equals("0 items")));
+        Fx.call(() -> {
+            var list = (ListView<?>) left.lookup("#entries");
+            var source = list.lookupAll(".list-cell").stream().filter(n -> n instanceof ListCell<?> c
+                    && c.getItem() instanceof FileEntry entry && entry.name().equals("Test.java"))
+                    .map(ListCell.class::cast).findFirst().orElseThrow();
+            list.getSelectionModel().clearAndSelect(source.getIndex());
+            var target = right.lookup("#entries");
+            var area = target.localToScreen(target.getLayoutBounds());
+            pointer(source, MouseEvent.DRAG_DETECTED, area.getCenterX(), area.getCenterY(), false);
+            pointer(source, MouseEvent.MOUSE_RELEASED, area.getCenterX(), area.getCenterY(), false);
+            return null;
+        });
+        waitUntil(() -> Files.exists(outbox.resolve("Test.java")) && !Files.exists(inbox.resolve("Test.java")));
+        Fx.call(() -> {
+            var source = (TabPane) first.getScene().lookup(".tab-pane");
+            var target = (TabPane) second.getScene().lookup(".tab-pane");
+            var header = source.lookup("#" + source.getTabs().getFirst().getId());
+            var start = header.localToScreen(header.getLayoutBounds());
+            var end = target.localToScreen(target.getLayoutBounds());
+            pointer(header, MouseEvent.MOUSE_PRESSED, start.getCenterX(), start.getCenterY(), false);
+            pointer(header, MouseEvent.MOUSE_DRAGGED, end.getCenterX(), end.getCenterY(), false);
+            assertTrue(second.getScene().lookup(".dock-drop-indicator").isVisible());
+            pointer(header, MouseEvent.MOUSE_RELEASED, end.getCenterX(), end.getCenterY(), false);
+            assertFalse(first.isShowing());
+            assertSame(second, left.getScene().getWindow());
+            var group = (TabPane) second.getScene().lookup(".tab-pane");
+            assertEquals(2, group.getTabs().size());
+            group.getSelectionModel().select(group.getTabs().stream().filter(t -> t.getContent() == left)
+                    .findFirst().orElseThrow());
+            var root = second.getScene().getRoot();
+            root.applyCss();
+            root.layout();
+            var selected = group.lookup("#" + group.getSelectionModel().getSelectedItem().getId());
+            var grip = selected.localToScreen(selected.getLayoutBounds());
+            var area = group.localToScreen(group.getLayoutBounds());
+            pointer(selected, MouseEvent.MOUSE_PRESSED, grip.getCenterX(), grip.getCenterY(), false);
+            pointer(selected, MouseEvent.MOUSE_DRAGGED, area.getMaxX() - 6, area.getCenterY(), false);
+            var marker = second.getScene().lookup(".dock-drop-indicator");
+            assertTrue(marker.isVisible());
+            assertEquals(area.getWidth() / 2, marker.getLayoutBounds().getWidth(), 5);
+            pointer(selected, MouseEvent.MOUSE_RELEASED, area.getMaxX() - 6, area.getCenterY(), false);
+            root.applyCss();
+            root.layout();
+            assertEquals(2, root.lookupAll(".tab-pane").size());
+            var moved = root.lookupAll(".tab-pane").stream().map(TabPane.class::cast)
+                    .flatMap(pane -> pane.getTabs().stream()).filter(tab -> tab.getContent() == left)
+                    .findFirst().orElseThrow();
+            var menu = moved.getContextMenu();
+            menu.getOnShowing().handle(null);
+            menu.getItems().get(4).fire();
+            assertSame(stage, left.getScene().getWindow());
+            assertSame(second, right.getScene().getWindow());
+            assertEquals(1, root.lookupAll(".tab-pane").size());
+            return null;
+        });
+    }
+
+    /**
      * Fires a real JavaFX mouse event with screen coordinates at a captured node.
      * @param node event recipient
      * @param type mouse event type

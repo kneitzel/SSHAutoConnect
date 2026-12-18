@@ -727,11 +727,27 @@ public class SSHAutoConnect extends Application {
                 view.close();
             });
             return dockable;
-        }, DockTarget.floating());
+        }, DockTarget.floating(fileWindowBounds(number)));
         if (result instanceof ActionResult.Applied)
             docking.findDockable(id).ifPresent(dockable -> fileViews.put(id, (FilesView) dockable.getContent()));
         else if (result instanceof ActionResult.Rejected rejected)
             status.setText(docking.describeFailure(rejected.failure()));
+    }
+
+    /**
+     * Cascades new browsers on the main window's display, leaving other tab headers exposed.
+     * @param number session sequence
+     * @return preferred outer bounds, further constrained by the docking manager
+     */
+    private javafx.geometry.Rectangle2D fileWindowBounds(long number) {
+        var screen = Screen.getScreensForRectangle(stage.getX(), stage.getY(), stage.getWidth(), stage.getHeight())
+                .stream().findFirst().orElse(Screen.getPrimary()).getVisualBounds();
+        double width = Math.min(960, screen.getWidth() * .84);
+        double height = Math.min(630, screen.getHeight() * .78);
+        double step = (number - 1) % 5;
+        return new javafx.geometry.Rectangle2D(
+                screen.getMinX() + (screen.getWidth() - width) * (.22 + step * .14),
+                screen.getMinY() + (screen.getHeight() - height) * (.15 + step * .16), width, height);
     }
 
     /** Builds the responsive Connection tab and wires actions to their existing handlers. */
