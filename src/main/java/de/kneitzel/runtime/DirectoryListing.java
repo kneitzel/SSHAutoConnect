@@ -24,11 +24,10 @@ public final class DirectoryListing {
     private final Map<String, FileStore> volumes = new HashMap<>();
 
     /**
-     * Looks up a preloaded volume without performing I/O during a drag.
-     * @param path local directory
-     * @return volume if known
+     * Exposes directory identities only after a listing completes.
+     * @return volume map for merging into the lazy tree
      */
-    public FileStore volume(String path) { return volumes.get(path); }
+    public Map<String, FileStore> volumes() { return Map.copyOf(volumes); }
 
     /**
      * Reads a local directory or virtual drive list through the display queue.
@@ -44,12 +43,15 @@ public final class DirectoryListing {
                 var entries = new ArrayList<FileEntry>();
                 String address = "";
                 if (path == null) {
-                    for (var drive : FileSystems.getDefault().getRootDirectories())
+                    for (var drive : FileSystems.getDefault().getRootDirectories()) {
                         entries.add(new FileEntry(drive.toString(), true, false, 0));
+                        request.rememberVolume(drive);
+                    }
                 } else {
                     Path folder = Path.of(path).toRealPath();
                     address = folder.toString();
-                    request.rememberVolume(folder);
+                    for (var ancestor = folder; ancestor != null; ancestor = ancestor.getParent())
+                        request.rememberVolume(ancestor);
                     try (var stream = Files.newDirectoryStream(folder)) {
                         for (var child : stream) {
                             if (token.get()) throw new CancellationException();

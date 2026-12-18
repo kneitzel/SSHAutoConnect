@@ -39,8 +39,12 @@ public final class FilesView extends BorderPane implements AutoCloseable {
     private final Map<String, Folder> known = new HashMap<>();
     /** Visible directory request, superseded when navigating. */
     private DirectoryListing pending;
-    /** Last successful listing, including local volume information. */
-    private DirectoryListing shown;
+    /** Local volume identities for displayed and expanded folders. */
+    private final Map<String, FileStore> volumes = new HashMap<>();
+    /** Guards commands until the address matches the displayed folder. */
+    private final javafx.beans.property.BooleanProperty ready = new javafx.beans.property.SimpleBooleanProperty();
+    /** Activation order within the shared workspace. */
+    @lombok.Getter(lombok.AccessLevel.PACKAGE) private long activated;
     /** Current canonical address or null for Computer or an initial request. */
     private FileLocation directory;
     /** Selected location, retained across a transient connection loss. */
@@ -165,6 +169,12 @@ public final class FilesView extends BorderPane implements AutoCloseable {
         another.setOnAction(e -> this.newWindow.run());
         actions.getItems().add(another);
         installActions();
+        sceneProperty().flatMap(javafx.scene.Scene::windowProperty)
+                .flatMap(javafx.stage.Window::focusedProperty).subscribe(focused -> {
+                    if (Boolean.TRUE.equals(focused)) activated = System.nanoTime();
+                });
+        address.textProperty().addListener((o, old, text) ->
+                ready.set(directory != null && pending == null && directory.path().equals(text)));
         commands.add(this);
         places(choices);
         locations.setOnAction(e -> {
@@ -230,7 +240,7 @@ public final class FilesView extends BorderPane implements AutoCloseable {
         locations.setValue(place);
         updating = false;
         directory = null;
-        shown = null;
+        volumes.clear();
         entries.getItems().clear();
         viewport.getItems().clear();
         clearTree();
@@ -297,6 +307,7 @@ public final class FilesView extends BorderPane implements AutoCloseable {
         if (pending != null) pending.cancel();
         message.setText("Loading…");
         var request = read(path);
+        ready.set(false);
         pending = request;
         request.completion().whenComplete((listing, error) -> Platform.runLater(() -> {
             if (!requests.remove(request) || pending != request) return;
@@ -305,10 +316,11 @@ public final class FilesView extends BorderPane implements AutoCloseable {
                 message.setText(Fx.message(error));
                 return;
             }
-            shown = request;
+            volumes.putAll(request.volumes());
             directory = listing.path().isEmpty() ? null : new FileLocation(place.target(), listing.path());
             lastAddress = directory == null ? null : directory.path();
             address.setText(directory == null ? "Computer" : listing.path());
+            ready.set(directory != null);
             title.accept(place.label() + (directory == null ? "" : " · " + shortName(directory)));
             entries.getSelectionModel().clearSelection();
             entries.getItems().setAll(listing.entries().stream().sorted(Comparator.comparing(FileEntry::directory)
@@ -497,7 +509,10 @@ public final class FilesView extends BorderPane implements AutoCloseable {
                 request.completion().whenComplete((listing, error) -> Platform.runLater(() -> {
                     if (!requests.remove(request) || loading != request) return;
                     loading = null;
-                    if (error == null) fill(listing);
+                    if (error == null) {
+                        volumes.putAll(request.volumes());
+                        fill(listing);
+                    }
                     else {
                         setExpanded(false);
                         message.setText(Fx.message(error));
@@ -574,12 +589,14 @@ public final class FilesView extends BorderPane implements AutoCloseable {
         var delete = new Button("Delete");
         copy.setOnAction(e -> commands.capture(selection(), false));
         cut.setOnAction(e -> commands.capture(selection(), true));
-        paste.setOnAction(e -> commands.paste(this, directory));
+        paste.setOnAction(e -> {
+            if (ready.get() && !offline.isVisible()) commands.paste(this, directory);
+        });
         delete.setOnAction(e -> commands.submit(this, FileOperations.Action.DELETE, selection(), null));
         for (var button : List.of(copy, cut, delete))
             button.disableProperty().bind(javafx.beans.binding.Bindings.isEmpty(entries.getSelectionModel()
                     .getSelectedItems()));
-        paste.disableProperty().bind(commands.empty);
+        paste.disableProperty().bind(commands.empty.or(ready.not()).or(offline.visibleProperty()));
         actions.getItems().addAll(new Separator(), copy, cut, paste, delete);
         for (var surface : List.of(entries, viewport)) {
             surface.addEventFilter(KeyEvent.KEY_PRESSED, event -> {
@@ -624,7 +641,7 @@ public final class FilesView extends BorderPane implements AutoCloseable {
      * @return transferable entries
      */
     List<FileLocation> selection() {
-        if (directory == null || pending != null || closed || offline.isVisible()) return List.of();
+        if (!ready.get() || closed || offline.isVisible()) return List.of();
         return entries.getSelectionModel().getSelectedItems().stream().map(this::resolve).toList();
     }
 
@@ -634,7 +651,7 @@ public final class FilesView extends BorderPane implements AutoCloseable {
      * @return known local file store or null
      */
     FileStore volume(FileLocation folder) {
-        return shown == null || folder.target() != null ? null : shown.volume(folder.path());
+        return folder.target() == null ? volumes.get(folder.path()) : null;
     }
 
     /**
@@ -644,7 +661,8 @@ public final class FilesView extends BorderPane implements AutoCloseable {
      * @return hovered folder, current folder or null outside a valid receiver
      */
     FileLocation dropAt(double x, double y) {
-        if (closed || pending != null || offline.isVisible() || !FileDrag.contains(browser, x, y)) return null;
+        if (closed || pending != null || directory != null && !ready.get() || offline.isVisible()
+                || !FileDrag.contains(browser, x, y)) return null;
         if (FileDrag.contains(folders, x, y)) {
             for (var node : folders.lookupAll(".tree-cell"))
                 if (node instanceof TreeCell<?> cell && cell.getTreeItem() instanceof Folder folder
@@ -677,7 +695,13 @@ public final class FilesView extends BorderPane implements AutoCloseable {
             refresh();
     }
 
-    /** Stops display requests on actual close, never on a docking move. */
+    /**
+     * Disambiguates identical paths in the drag preview.
+     * @return current location label
+     */
+    String locationLabel() { return place.label(); }
+
+    /** Cancels display requests and owned batches on actual close, never on a docking move. */
     @Override public void close() {
         closed = true;
         drag.stop();

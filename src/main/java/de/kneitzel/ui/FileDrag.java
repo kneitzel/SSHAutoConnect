@@ -143,7 +143,7 @@ final class FileDrag {
         boolean same = source.target() != null ? source.target() == target.target()
                 : target.target() == null && volume != null && volume.equals(drop.view().volume(target));
         action = effect(same, MAC, alt, meta, control, shift);
-        caption.setText((action == Action.MOVE ? "Move" : "Copy") + " " + files.size() + " → " + target.path());
+        caption.setText((action == Action.MOVE ? "Move" : "Copy") + " " + files.size() + " → " + drop.view().locationLabel() + " · " + target.path());
         if (!hint.isShowing()) hint.show(scene.getWindow(), x + 16, y + 18);
         hint.setX(x + 16);
         hint.setY(y + 18);
@@ -156,7 +156,11 @@ final class FileDrag {
     private Drop find() {
         var windows = new ArrayList<>(Window.getWindows());
         Collections.reverse(windows);
-        windows.sort(Comparator.comparing(Window::isFocused).reversed());
+        Map<Window, Long> activation = new HashMap<>();
+        for (var view : actions.views())
+            if (view.getScene() != null) activation.merge(view.getScene().getWindow(), view.getActivated(), Math::max);
+        windows.sort(Comparator.comparing(Window::isFocused)
+                .thenComparingLong(window -> activation.getOrDefault(window, Long.MIN_VALUE)).reversed());
         for (Window window : windows) {
             if (!(window instanceof Stage stage) || stage.isIconified() || !contains(stage.getScene().getRoot(), x, y))
                 continue;
