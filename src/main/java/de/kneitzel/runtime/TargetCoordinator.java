@@ -257,6 +257,26 @@ public final class TargetCoordinator implements AutoCloseable {
         return state;
     }
 
+    /**
+     * Captures this transport and registers a shared batch until completion.
+     * @param batch operation to cancel on disconnect
+     * @return access bound to the captured session
+     * @throws IllegalStateException if no live transport is available
+     */
+    SftpFiles register(TransferBatch batch) {
+        var current = transport;
+        if (!fileSessionAvailable(current)) throw new IllegalStateException("SSH disconnected");
+        var access = current.fileAccess();
+        transfers.add(batch);
+        batch.getCompletion().whenComplete((ignored, error) -> {
+            transfers.remove(batch);
+            publish();
+        });
+        if (!fileSessionAvailable(current)) batch.cancel();
+        publish();
+        return access;
+    }
+
     /** Signals cancellation to the running command. */
     public void cancelCommand() {
         cancel.set(true);
@@ -767,6 +787,7 @@ public final class TargetCoordinator implements AutoCloseable {
                 executor.execute(() -> {
                     try {
                         if (transport == current && !disconnectRequested.get()) {
+                            cancelTransfer();
                             message = "SSH connection lost; remote outcome unconfirmed";
                             forceClose();
                         }

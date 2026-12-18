@@ -95,6 +95,10 @@ actions to the code that owns their behavior and the tests that exercise it.
   delegates to [SftpFiles.java](src/main/java/de/kneitzel/runtime/SftpFiles.java),
   which stages and publishes files. The coordinator reports unconfirmed remote
   publication separately from a failed transfer.
+- **Recursive operations.** [FileOperations](src/main/java/de/kneitzel/runtime/FileOperations.java)
+  schedules one level at a time. [FileAccess](src/main/java/de/kneitzel/runtime/FileAccess.java)
+  opens independent channels and streams between endpoints. A skipped or failed
+  child prevents removal of its source directory.
 - **Checks.** [SshIntegrationTest.java](src/test/java/de/kneitzel/SshIntegrationTest.java)
   exercises overwrite, cancellation and publication outcomes against loopback
   SSH. [AppLifecycleTest.java](src/test/java/de/kneitzel/AppLifecycleTest.java)

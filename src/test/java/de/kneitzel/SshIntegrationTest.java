@@ -587,6 +587,42 @@ class SshIntegrationTest {
     }
 
     /**
+     * Exercises directory jobs and direct SFTP relay without holding a parent worker.
+     * @throws Exception on fixture or transfer failure
+     */
+    @Test @Timeout(25)
+    void recursiveOperations() throws Exception {
+        var factory = JschTransport.factory(temp.resolve("known_hosts"), (host, key) -> true);
+        var queue = new FileQueue(2);
+        var root = Files.createDirectories(temp.resolve("tree/nested"));
+        Files.writeString(root.resolve("one"), "first");
+        Files.writeString(root.resolve("two"), "second");
+        Files.createDirectory(remote.resolve("archive"));
+        FileOperations.Conflict skip = (a, b, c, d, token) -> FileOperations.Decision.SKIP;
+        try (var coordinator = new TargetCoordinator(target, factory, snapshot -> {})) {
+            coordinator.connect(new Credentials("fixture-password", "")).get(5, TimeUnit.SECONDS);
+            var source = new FileLocation(null, temp.resolve("tree").toString());
+            var uploaded = new FileLocation(coordinator, "/tree");
+            var archive = new FileLocation(coordinator, "/archive");
+            FileOperations.start(queue, FileOperations.Action.COPY, List.of(source), uploaded.parent(), skip)
+                    .getCompletion().get(6, TimeUnit.SECONDS);
+            assertEquals("first", Files.readString(remote.resolve("tree/nested/one")));
+            FileOperations.start(queue, FileOperations.Action.MOVE, List.of(uploaded), archive, skip)
+                    .getCompletion().get(6, TimeUnit.SECONDS);
+            assertFalse(Files.exists(remote.resolve("tree")));
+            Files.delete(root.resolve("two"));
+            FileOperations.start(queue, FileOperations.Action.MOVE, List.of(archive.child("tree")),
+                    source.parent(), skip).getCompletion().get(6, TimeUnit.SECONDS);
+            assertTrue(Files.exists(remote.resolve("archive/tree/nested/one")));
+            assertFalse(Files.exists(remote.resolve("archive/tree/nested/two")));
+            assertEquals("second", Files.readString(root.resolve("two")));
+            FileOperations.start(queue, FileOperations.Action.DELETE, List.of(archive), null, skip)
+                    .getCompletion().get(6, TimeUnit.SECONDS);
+            assertFalse(Files.exists(remote.resolve("archive")));
+        }
+    }
+
+    /**
      * Lists and transfers literal nested paths and resolves late destination conflicts.
      * @throws Exception if the test server or transfer cannot complete
      */

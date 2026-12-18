@@ -146,6 +146,15 @@ public interface SshTransport extends AutoCloseable {
         return true;
     }
 
+    /**
+     * Supplies the session-bound implementation for recursive file operations.
+     * @return SFTP access tied to this transport
+     * @throws UnsupportedOperationException when unavailable
+     */
+    default SftpFiles fileAccess() {
+        throw new UnsupportedOperationException("No SFTP filesystem");
+    }
+
     /** Closes a blocked transfer channel as well as signalling progress cancellation. */
     default void cancelTransfer() {}
 
