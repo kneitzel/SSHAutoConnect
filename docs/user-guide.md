@@ -4,6 +4,9 @@ SSH Auto Connect keeps several SSH connections running at once. Each profile can
 also hold remote desktops and web consoles. You can use the file manager locally
 before setting up any connection.
 
+See [the handbook](README.md) for per-task recovery procedures. For a first
+incident start with the [checklist](README.md#incident-checklist).
+
 ## Get started
 
 1. Unpack the whole application for your platform. On macOS open
@@ -198,7 +201,7 @@ one additional worker. Lowering the limit allows active jobs to finish.
 | Red **disconnected** banner and grey contents | Reconnect the same profile. Each affected view reloads its directory. If unavailable, retry Refresh or choose another path. Transfers are not replayed. |
 | Tab disappears on Disconnect | Expected for a deliberate disconnect. Other profiles and local browsers stay open. |
 | Unconfirmed publication | Refresh and compare the actual source and destination before retrying. Do not assume the server rolled back. |
-| Server cannot replace safely | Use a different filename or a server with atomic POSIX rename support. Preserve the existing file. |
+| Server cannot replace safely | Preserve the existing file. Check [safe publication](transfers/README.md#implementation) before retrying. Some servers also refuse new names. |
 | Temporary file remains | Check the reported path and confirm the operation has ended before removing any leftover stage. |
 | Permission or type error | Check access rights, directory names and conflicting file types. Regular files and ordinary folders are supported. |
 

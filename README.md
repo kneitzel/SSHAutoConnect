@@ -6,7 +6,9 @@ and browser-based IP-KVM consoles.
 NeitzelLib supplies docking, FXML Component bindings, native configuration paths
 and Open/Quit tray lifecycle.
 
-Start with the [user guide](docs/user-guide.md) for daily workflows and the
+The [product handbook](docs/README.md) connects procedures to the current
+rules, code paths, recovery actions and regression tests. Start with the
+[user guide](docs/user-guide.md) for daily workflows and the
 [developer guide](docs/developer-guide.md) for architecture, implementation
 and verification.
 
@@ -204,8 +206,8 @@ entry. Moving configuration to another machine requires re-entering credentials.
 Replacing credentials whose original key is missing requires confirmation.
 
 OS credential-store protection follows the platform's user/session and application
-identity rules. The developer app image is unsigned; signing/notarization and
-production distribution identity are not configured by these scripts.
+identity rules. The macOS package build uses ad hoc signing. Developer ID signing,
+notarization and a production distribution identity remain outside these scripts.
 
 ## Commands, partial connections and editing
 
@@ -314,6 +316,8 @@ An overwrite prompt remains available when the Files pane moves to another
 window. The result reports any temporary file that could not be removed. If an
 upload's publication is unconfirmed, refresh to check the destination before
 retrying. Remote replacement requires the server's atomic rename extension.
+A server advertising POSIX rename without hard links can also refuse safe
+publication at an unused remote name. See [file recovery](docs/transfers/README.md#operations).
 On volumes without hard links, such as exFAT, the app copies the completed
 staging file into an exclusively opened new file. Local overwrites still
 require atomic replacement. Remote-to-remote copies stream through this computer.

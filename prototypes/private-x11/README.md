@@ -3,8 +3,9 @@
 Run `./prototypes/private-x11/verify.sh` from the application checkout with
 JDK 25, Docker, Bash, ssh-keygen, openssl, nc and lsof. The script builds the
 sibling WeirdX checkout (override with `WEIRDX_CHECKOUT`), packages its standalone
-server and runs the test module against that executable. The prototype uses the
-WeirdX `2.0.0-SNAPSHOT` server. No credentials, DISPLAY,
+server and runs the test module against that executable. Record the revision of the
+checkout for each run. The [current integration](../../docs/private-display/README.md)
+uses the WeirdX 2.0.0 standalone server. No credentials, DISPLAY,
 sshd, xauth, X server or X11 libraries from the workstation are needed for
 the login or Xlib checks. The disposable container binds SSH to a dynamic
 loopback port, generates a host key and configures three key-based test
@@ -31,7 +32,8 @@ server-side isolation that also protects the credentials.
 The server accepts up to eight channels on one display. The harness compiles
 the production adapter from the application sources and points it at the
 separately built server executable. The packaged X11 Terminal uses this same
-adapter and starts the server on demand.
+adapter. Explicit integrated mode starts the server on demand. A
+WeirdX-first selection can probe the helper before opening a shell.
 
 The slow-reader check uses three persistent real X clients on two PTYs'
 forwarded displays. One client issues GetInputFocus with XCB and defers reading
@@ -42,8 +44,8 @@ property. A third checks the independent display. Both observers stay connected
 while the producer exits without XCloseDisplay. The tests also exercise the
 pending-setup and channel limits, startup EOF and helper termination.
 
-The existing packaged X11 Terminal
-uses OpenSSH. SSHJ here honors an explicit host, port, user, encrypted key
+The packaged X11 Terminal uses OpenSSH for the system display and SSHJ
+for the integrated display. SSHJ here honors an explicit host, port, user, encrypted key
 or keyboard-interactive response, and an independently pinned known_hosts.
 OpenSSH config aliases, ProxyJump, agent identities, forwarding and OpenSSH
 control sockets are outside this fixture. No fallback to trust-on-first-use or
