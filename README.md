@@ -1,10 +1,14 @@
 # SSH Auto Connect
 
 JavaFX desktop manager for independent SSH profiles, local forwarding, named remote
-commands, a dockable SFTP file browser, embedded terminals, X11 forwarding, RDP and VNC desktops,
+commands, dockable local and SFTP file windows, embedded terminals, X11 forwarding, RDP and VNC desktops,
 and browser-based IP-KVM consoles.
 NeitzelLib supplies docking, FXML Component bindings, native configuration paths
 and Open/Quit tray lifecycle.
+
+Start with the [user guide](docs/user-guide.md) for daily workflows and the
+[developer guide](docs/developer-guide.md) for architecture, implementation
+and verification.
 
 Use JDK 25 to verify and package the app.
 
@@ -85,16 +89,24 @@ actions to the code that owns their behavior and the tests that exercise it.
 - **Entry point.** `openSelectedFiles` in
   [SSHAutoConnect.java](src/main/java/de/kneitzel/SSHAutoConnect.java) opens the
   dockable file browser. [FilesView.java](src/main/java/de/kneitzel/ui/FilesView.java)
-  captures paths, asks for overwrite approval, shows progress and cancels its
-  pending listing and batches on close.
+  owns the location selector, directory tree and selection. Its `places`
+  method reconciles live sessions by stable target ID.
+  [FileActions](src/main/java/de/kneitzel/ui/FileActions.java) coordinates
+  the internal clipboard, conflict prompts and batch lifetime.
+  [DirectoryListing](src/main/java/de/kneitzel/runtime/DirectoryListing.java) handles
+  queued local reads. Remote requests are bound to their original transport.
 - **Runtime.** `transferFiles` in
   [TargetCoordinator.java](src/main/java/de/kneitzel/runtime/TargetCoordinator.java)
-  queues batches for the current SSH connection. The single-file Upload and
+  submits individual items to the application-wide [FileQueue](src/main/java/de/kneitzel/runtime/FileQueue.java). The single-file Upload and
   Download dialogs use the same queue. `transferFile` in
   [JschTransport.java](src/main/java/de/kneitzel/runtime/JschTransport.java)
   delegates to [SftpFiles.java](src/main/java/de/kneitzel/runtime/SftpFiles.java),
   which stages and publishes files. The coordinator reports unconfirmed remote
   publication separately from a failed transfer.
+- **Recursive operations.** [FileOperations](src/main/java/de/kneitzel/runtime/FileOperations.java)
+  schedules one level at a time. [FileAccess](src/main/java/de/kneitzel/runtime/FileAccess.java)
+  opens independent channels and streams between endpoints. A skipped or failed
+  child prevents removal of its source directory.
 - **Checks.** [SshIntegrationTest.java](src/test/java/de/kneitzel/SshIntegrationTest.java)
   exercises overwrite, cancellation and publication outcomes against loopback
   SSH. [AppLifecycleTest.java](src/test/java/de/kneitzel/AppLifecycleTest.java)
@@ -215,21 +227,74 @@ for manual Run and cleanup. The Component's presentation model stays fixed; edit
 instances are reused to bound NeitzelLib's model-cache retention by peak editor
 count. Runtime state and plaintext credentials are not part of that draft model.
 
+## Arranging the workspace
+
+Drag a **tab header** into the centre of another group to join its tabs,
+or to the left, right, top or bottom of its content to split the group.
+The blue frame previews the placement. Grey means no change. Move into
+the tab strip to reorder tabs. Press Escape before releasing to cancel.
+Drag dividers to resize, and split a group again to nest layouts.
+
+**View → Split Right** and **Split Down** move the active tab out of a
+multi-tab group. Right-click a tab for the other directions, floating
+and return actions. The Connection tab stays in the main window.
+Sessions keep running when their layout changes.
+
+File windows open staggered on the main display. Drag the tab header, even
+when there is just one tab, to another file window or the main workspace.
+Drop in the centre for two tabs or near an edge for two visible browsers.
+The native title bar moves the whole window. **Return to main** moves one
+tab back. Empty split branches and empty floating windows disappear.
+
 ## SFTP file transfers
 
-Connect a profile and open **Files** on the Connection tab. Browse local and
-remote directories with **Up**, **Refresh**, the address fields or a double-click
-on a folder. Drag the Files tab out to float it, or use its context menu to
-return it to the main window.
+Use **View → New file window** to start locally, even without a profile.
+**Connection → SSH tools → Files** starts at the selected SSH login directory.
+Each action opens a separate window. Choose a local shortcut or any connected
+SSH profile above the tree. Opening a branch loads only its immediate folders.
+Double-click a folder, type a path and press Enter, or use **Up** and **Refresh**.
+**Icons** and **List** switch the presentation without losing selection.
 
-Select one or more files and drag them between the panes. Local files can also
-be dragged in from the operating system's file manager. Drop on a directory row
-to transfer into that directory, or into the list to use the current directory.
-**Upload selected** and **Download selected** use the current directory in the
-opposite pane. The existing **Upload** and **Download** dialogs use the same
-per-connection queue.
+**Application settings → Local file locations** accepts one absolute path
+or shortcut per line. Home and / are the Unix defaults. Windows defaults
+to Home, Drives (one entry per drive) and Computer (a drive overview).
+These shortcuts set starting points and do not restrict access. Removing a shortcut leaves an open directory in place.
 
-Transfers stage each file beside its destination and ask before replacing a
+Disconnect closes every tab currently browsing that profile. If SSH drops,
+the view is disabled with a red **disconnected** banner. Connect again to
+reload the last directory in every affected tab. Transfers are never retried
+automatically. Local tabs and unrelated connections remain available.
+
+**Application settings → Maximum parallel transfers** sets the shared limit
+(1–16, default 3). **View → File queue** opens the right panel. Select a live
+row to cancel its batch. Navigation takes priority over waiting file changes
+and can use one extra worker when transfers occupy all ordinary slots.
+Lowering the limit lets running work finish.
+
+Select files and folders with Shift or the platform shortcut key. Drag to
+a folder in the tree or file area, or to the background of another browser.
+Hover over a Files tab to select it. The badge shows **Copy** or **Move** and
+the destination. On the same local volume or SSH connection the default is
+Move. Other destinations default to Copy. Hold Option to copy or Command to
+move on macOS, Ctrl to copy or Shift to move on Windows and Linux. Escape
+cancels the drag. Imports from the system file manager are copies.
+
+Drag local selections directly to Finder, Explorer or another app. Its
+cursor indicates how it will handle the files. For SFTP, select **Prepare
+export**, wait for the download and drag **Drag to other apps** to the
+destination. The server originals stay in place. See [external drag and
+drop](docs/user-guide.md#dragging-between-applications) for snapshot lifetime.
+
+**Cut**, **Copy** and **Paste** also work across tabs with the usual keyboard
+shortcuts inside the application. **Delete** permanently removes a selection
+after confirmation, including nested contents. There is no trash or undo.
+Folders merge. For each file conflict compare sizes and modification times,
+then choose **Overwrite**, **Skip** or **Cancel batch**. Cancellation leaves
+completed changes in place. A skipped or failed move retains its original.
+Symbolic links and special files are excluded from recursive operations.
+
+Uncontested local file moves on one volume use a native move. Other
+transfers stage each file beside its destination and ask before replacing a
 regular file. Select a transfer row and use **Cancel batch** to cancel its batch.
 Closing Files cancels its pending directory listing and transfer batches.
 An overwrite prompt remains available when the Files pane moves to another
@@ -238,8 +303,7 @@ upload's publication is unconfirmed, refresh to check the destination before
 retrying. Remote replacement requires the server's atomic rename extension.
 On volumes without hard links, such as exFAT, the app copies the completed
 staging file into an exclusively opened new file. Local overwrites still
-require atomic replacement. Directory and symbolic-link transfers are outside
-the Files workflow.
+require atomic replacement. Remote-to-remote copies stream through this computer.
 
 ## Embedded SSH terminals
 

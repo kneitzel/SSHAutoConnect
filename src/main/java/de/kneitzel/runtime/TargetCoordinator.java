@@ -68,9 +68,8 @@ public final class TargetCoordinator implements AutoCloseable {
     private final AtomicBoolean busy = new AtomicBoolean();
     /** Cancellation flag observed by the running command. */
     private final AtomicBoolean cancel = new AtomicBoolean();
-    /** Serializes file batches on this target without blocking command and shell operations. */
-    private final ExecutorService fileQueue =
-            Executors.newSingleThreadExecutor(Thread.ofVirtual().name("sftp-queue").factory());
+    /** Shared file admission policy, independent of shell and command workers. */
+    private final FileQueue fileQueue;
     /** Tracks queued and active batches for cancellation on disconnect. */
     private final Set<TransferBatch> transfers = ConcurrentHashMap.newKeySet();
     /** Forwardings for which setup has been attempted and cleanup may be needed. */
@@ -111,6 +110,20 @@ public final class TargetCoordinator implements AutoCloseable {
      */
     public TargetCoordinator(SshConfig settings, SshTransport.Factory factory, Consumer<Snapshot> observer,
                              X11Keyboard keyboard) {
+        this(settings, factory, observer, keyboard, new FileQueue(1));
+    }
+
+    /**
+     * Participates in the application's global file queue.
+     * @param settings session snapshot
+     * @param factory transport provider
+     * @param observer snapshot recipient
+     * @param keyboard private display input
+     * @param fileQueue shared admission controller
+     */
+    public TargetCoordinator(SshConfig settings, SshTransport.Factory factory, Consumer<Snapshot> observer,
+                             X11Keyboard keyboard, FileQueue fileQueue) {
+        this.fileQueue = fileQueue;
         this.settings = Configurations.copy(settings, SshConfig.class);
         this.keyboard = keyboard;
         this.factory = factory;
@@ -242,6 +255,26 @@ public final class TargetCoordinator implements AutoCloseable {
      */
     public State state() {
         return state;
+    }
+
+    /**
+     * Captures this transport and registers a shared batch until completion.
+     * @param batch operation to cancel on disconnect
+     * @return access bound to the captured session
+     * @throws IllegalStateException if no live transport is available
+     */
+    SftpFiles register(TransferBatch batch) {
+        var current = transport;
+        if (!fileSessionAvailable(current)) throw new IllegalStateException("SSH disconnected");
+        var access = current.fileAccess();
+        transfers.add(batch);
+        batch.getCompletion().whenComplete((ignored, error) -> {
+            transfers.remove(batch);
+            publish();
+        });
+        if (!fileSessionAvailable(current)) batch.cancel();
+        publish();
+        return access;
     }
 
     /** Signals cancellation to the running command. */
@@ -542,31 +575,33 @@ public final class TargetCoordinator implements AutoCloseable {
         SshTransport current = transport;
         AtomicBoolean cancelled = new AtomicBoolean();
         DirectoryListing listing = new DirectoryListing(cancelled,
-                () -> Thread.startVirtualThread(() -> current.cancelListing(cancelled)));
+                () -> Thread.startVirtualThread(() -> {
+                    fileQueue.withdraw(cancelled);
+                    current.cancelListing(cancelled);
+                }));
         if (!fileSessionAvailable(current)) {
             listing.finish(null, new IllegalStateException("Connect this target first"));
             return listing;
         }
-        try {
-            executor.execute(() -> {
-                try {
-                    if (cancelled.get()) return;
-                    RemoteDirectory directory = current.listFiles(path, cancelled);
-                    if (!fileSessionAvailable(current))
-                        throw new IllegalStateException("SSH connection closed");
-                    listing.finish(directory, null);
-                } catch (Exception e) {
-                    listing.finish(null, e);
-                }
-            });
-        } catch (RejectedExecutionException e) {
-            listing.finish(null, e);
-        }
+        fileQueue.submit(true, "List " + Objects.toString(path, "Home"), listing::cancel, cancelled, progress -> {
+            try {
+                if (cancelled.get()) throw new CancellationException();
+                RemoteDirectory directory = current.listFiles(path, cancelled);
+                if (!fileSessionAvailable(current)) throw new IllegalStateException("SSH connection closed");
+                listing.finish(directory, null);
+                return "Complete";
+            } catch (Exception e) {
+                listing.finish(null, e);
+                if (cancelled.get()) throw new CancellationException();
+                throw e;
+            }
+        });
         return listing;
     }
 
     /**
-     * Queues an immutable set of files to copy serially on the current SSH connection.
+     * Queues an immutable set of files to copy independently on the current SSH connection.
+     * Callbacks can run concurrently and finish in any order. Use the update index for identity.
      *
      * @param files captured source and destination addresses
      * @param updates observer of progress and a terminal outcome for each file
@@ -579,31 +614,35 @@ public final class TargetCoordinator implements AutoCloseable {
         SshTransport current = transport;
         AtomicBoolean cancelled = new AtomicBoolean();
         TransferBatch batch = new TransferBatch(cancelled,
-                () -> Thread.startVirtualThread(() -> current.cancelTransfer(cancelled)));
+                () -> Thread.startVirtualThread(() -> {
+                    fileQueue.withdraw(cancelled);
+                    current.cancelTransfer(cancelled);
+                }));
         if (!fileSessionAvailable(current)) {
             batch.finish(new IllegalStateException("Connect this target first"));
             return batch;
         }
         transfers.add(batch);
         if (!fileSessionAvailable(current)) batch.cancel();
-        try {
-            fileQueue.execute(() -> {
-                Exception failure = null;
-                try {
-                    for (int index = 0; index < captured.size(); index++)
-                        copyItem(current, captured.get(index), index, cancelled, updates, overwrite);
-                } catch (RuntimeException e) {
-                    failure = e;
-                } finally {
-                    transfers.remove(batch);
-                    publish();
-                    batch.finish(failure);
-                }
-            });
-        } catch (RejectedExecutionException e) {
-            transfers.remove(batch);
-            batch.finish(e);
+        var jobs = new ArrayList<CompletableFuture<String>>();
+        for (int index = 0; index < captured.size(); index++) {
+            int position = index;
+            FileTransfer file = captured.get(index);
+            jobs.add(fileQueue.submit(false, (file.upload() ? "Upload " : "Download ") + file.remote(),
+                    batch::cancel, cancelled, progress -> copyItem(current, file, position, cancelled, update -> {
+                        progress.accept(update.progress());
+                        updates.accept(update);
+                    }, overwrite)).thenApply(status -> {
+                        if ("Withdrawn".equals(status)) updates.accept(new TransferUpdate(position,
+                                TransferUpdate.State.CANCELLED, 0, "Transfer cancelled"));
+                        return status;
+                    }));
         }
+        CompletableFuture.allOf(jobs.toArray(CompletableFuture[]::new)).whenComplete((ignored, error) -> {
+            transfers.remove(batch);
+            publish();
+            batch.finish(error == null ? null : new CompletionException(error));
+        });
         publish();
         return batch;
     }
@@ -628,13 +667,14 @@ public final class TargetCoordinator implements AutoCloseable {
      * @param cancelled batch cancellation signal
      * @param updates progress and outcome observer
      * @param overwrite approval callback for this batch
+     * @return final status for the queue
      */
-    private void copyItem(SshTransport current, FileTransfer file, int index, AtomicBoolean cancelled,
+    private String copyItem(SshTransport current, FileTransfer file, int index, AtomicBoolean cancelled,
                           Consumer<TransferUpdate> updates, Predicate<FileTransfer> overwrite) {
         if (cancelled.get() || !fileSessionAvailable(current)) {
             updates.accept(new TransferUpdate(index, TransferUpdate.State.CANCELLED, 0,
                     cancelled.get() ? "Transfer cancelled" : "SSH connection closed"));
-            return;
+            return "Cancelled";
         }
         updates.accept(new TransferUpdate(index, TransferUpdate.State.COPYING, 0, ""));
         TransferUpdate outcome;
@@ -652,6 +692,7 @@ public final class TargetCoordinator implements AutoCloseable {
             outcome = new TransferUpdate(index, status, 0, safe(e));
         }
         updates.accept(outcome);
+        return outcome.state() + (outcome.detail().isEmpty() ? "" : " · " + outcome.detail());
     }
 
     /**
@@ -746,6 +787,7 @@ public final class TargetCoordinator implements AutoCloseable {
                 executor.execute(() -> {
                     try {
                         if (transport == current && !disconnectRequested.get()) {
+                            cancelTransfer();
                             message = "SSH connection lost; remote outcome unconfirmed";
                             forceClose();
                         }
@@ -794,7 +836,6 @@ public final class TargetCoordinator implements AutoCloseable {
         cancel.set(true);
         cancelTransfer();
         forceClose();
-        fileQueue.shutdown();
         executor.shutdownNow();
     }
 

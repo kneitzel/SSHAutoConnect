@@ -17,6 +17,8 @@ import javafx.scene.control.*;
 import javafx.scene.image.*;
 import javafx.scene.input.ContextMenuEvent;
 import javafx.scene.input.PickResult;
+import javafx.scene.input.MouseEvent;
+import javafx.scene.input.MouseButton;
 import javafx.stage.*;
 
 import org.junit.jupiter.api.*;
@@ -577,58 +579,411 @@ class AppLifecycleTest {
     }
 
     /**
-     * Opens the production Files Dockable and exercises its bound actions and lifetime.
-     * @throws Exception if a fixture operation misses its deadline
+     * Checks each edge marker and centre, Escape, nested splits and actual content identity.
+     * @throws Exception on fixture failure
      */
-    @Test
-    @Timeout(25)
-    void filesDockableFloatsAndSupportsOverwriteCancellationAndReopening() throws Exception {
-        Path source = Files.writeString(temp.resolve("fixture.txt"), "file");
-        List<FileTransfer> requested = new CopyOnWriteArrayList<>();
-        var blockTransfer = new AtomicBoolean();
-        var entered = new CompletableFuture<Void>();
-        var delayedListing = new CompletableFuture<Void>();
-        var releaseListing = new CountDownLatch(1);
-        var listingReleased = new CompletableFuture<Void>();
-        var listingSignal = new java.util.concurrent.atomic.AtomicReference<AtomicBoolean>();
-        var fake = new CoordinatorTest.Fake() {
-            @Override
-            public RemoteDirectory listFiles(String path, AtomicBoolean cancel) {
-                if ("/slow".equals(path)) {
-                    listingSignal.set(cancel);
-                    delayedListing.complete(null);
-                    try {
-                        releaseListing.await(8, TimeUnit.SECONDS);
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
+    @Test void splitWorkspaceAndPreview() throws Exception {
+        start(false);
+        Fx.call(() -> {
+            var right = new TextArea("live session");
+            var rightId = new DockableId("right");
+            app.openSessionView(rightId, () -> new Dockable(rightId, right));
+            var root = stage.getScene().getRoot();
+            root.applyCss();
+            root.layout();
+            var tabs = (TabPane) root.lookup(".tab-pane");
+            var header = tabs.lookup("#" + tabs.getSelectionModel().getSelectedItem().getId());
+            var start = header.localToScreen(header.getLayoutBounds());
+            var bounds = tabs.localToScreen(tabs.getLayoutBounds());
+            var strip = tabs.lookup(".tab-header-area");
+            double top = strip.localToScreen(strip.getLayoutBounds()).getMaxY();
+            pointer(header, MouseEvent.MOUSE_PRESSED, start.getCenterX(), start.getCenterY(), false);
+            record Preview(double x, double y, double width, double height) {}
+            for (var point : List.of(
+                    new Preview(bounds.getMinX() + 5, bounds.getCenterY(), .5, 1),
+                    new Preview(bounds.getMaxX() - 5, bounds.getCenterY(), .5, 1),
+                    new Preview(bounds.getCenterX(), top + 5, 1, .5),
+                    new Preview(bounds.getCenterX(), bounds.getMaxY() - 5, 1, .5),
+                    new Preview(bounds.getCenterX(), bounds.getCenterY(), 1, 1))) {
+                pointer(header, MouseEvent.MOUSE_DRAGGED, point.x(), point.y(), false);
+                var frame = (javafx.scene.shape.Rectangle) root.lookup(".dock-drop-indicator");
+                assertTrue(frame.isVisible());
+                assertTrue(frame.localToScreen(frame.getBoundsInLocal()).contains(point.x(), point.y()));
+                assertEquals(point.width(), frame.getWidth() / bounds.getWidth(), .08);
+                assertEquals(point.height(), frame.getHeight() / bounds.getHeight(), .08);
+            }
+            Event.fireEvent(header, new javafx.scene.input.KeyEvent(javafx.scene.input.KeyEvent.KEY_PRESSED,
+                    "", "", javafx.scene.input.KeyCode.ESCAPE, false, false, false, false));
+            assertFalse(root.lookup(".dock-drop-indicator").isVisible());
+            assertEquals(1, root.lookupAll(".tab-pane").size());
+            menuItem(stage, "Split Right").fire();
+            root.applyCss();
+            root.layout();
+            assertEquals(2, root.lookupAll(".tab-pane").size());
+            var split = (SplitPane) root.lookup("#sessionDock").lookup(".split-pane");
+            double before = right.getWidth();
+            split.setDividerPositions(.35);
+            root.layout();
+            assertTrue(right.getWidth() > before + 20);
+            var downId = new DockableId("down");
+            var down = new TextArea("bottom");
+            app.openSessionView(downId, () -> new Dockable(downId, down));
+            menuItem(stage, "Split Down").fire();
+            root.applyCss();
+            root.layout();
+            assertEquals(3, root.lookupAll(".tab-pane").size());
+            assertEquals(2, root.lookupAll(".dock-divider").size());
+            assertSame(stage.getScene(), right.getScene());
+            assertEquals("live session", right.getText());
+            assertTrue(down.localToScreen(down.getLayoutBounds()).getMinY() > bounds.getCenterY() - 10);
+            return null;
+        });
+    }
+
+    /**
+     * Exercises two separate window hosts, a cross-window file move, joining, splitting and return.
+     * @throws Exception on fixture, layout or transfer failure
+     */
+    @Test @Timeout(30)
+    void floatingFilesJoinSplitAndReturn() throws Exception {
+        var config = RepositoryTest.config();
+        var inbox = Files.createDirectory(temp.resolve("Inbox")).toRealPath();
+        var outbox = Files.createDirectory(temp.resolve("Archive"));
+        config.setFileRoots(List.of(inbox.toString(), outbox.toString()));
+        Files.writeString(inbox.resolve("Test.java"), "class Test {}");
+        for (String name : List.of("Notes.md", "Settings.properties", "Report.pdf", "Project.docx", "data.json"))
+            Files.writeString(inbox.resolve(name), "fixture");
+        Files.createDirectory(inbox.resolve("Documents"));
+        Files.createDirectory(inbox.resolve("Documents/sub"));
+        Files.writeString(inbox.resolve("Documents/sub/nested.txt"), "nested");
+        start(config, (settings, credentials) -> fail());
+        Fx.call(() -> {
+            menuItem(stage, "New file window").fire();
+            menuItem(stage, "New file window").fire();
+            return null;
+        });
+        waitUntil(() -> Fx.call(() -> browsers().size() == 2 && browsers().stream()
+                .allMatch(view -> ((ListView<?>) view.lookup("#entries")).getItems().size() == 7)));
+        var views = Fx.call(AppLifecycleTest::browsers);
+        var left = views.getFirst();
+        var right = views.getLast();
+        var first = Fx.call(() -> (Stage) left.getScene().getWindow());
+        var second = Fx.call(() -> (Stage) right.getScene().getWindow());
+        Fx.call(() -> {
+            assertNotSame(first, second);
+            assertNotEquals(first.getX(), second.getX());
+            snapshot(first, "file-list");
+            ((ToggleButton) left.lookup("#icons")).fire();
+            snapshot(first, "file-icons");
+            ((ToggleButton) left.lookup("#icons")).fire();
+            var screen = Screen.getPrimary().getVisualBounds();
+            for (var host : List.of(first, second)) {
+                host.setWidth(screen.getWidth() * .46);
+                host.setX(screen.getMinX() + (host == first ? 0 : screen.getWidth() * .51));
+                host.setY(screen.getMinY() + 10);
+            }
+            ((ComboBox<?>) right.lookup("#locations")).getSelectionModel().select(1);
+            return null;
+        });
+        waitUntil(() -> Fx.call(() -> ((Label) right.lookup("#message")).getText().equals("0 items")));
+        var observer = Fx.call(() -> NativeDrop.observe(left, inbox.resolve("Documents/sub")));
+        waitUntil(() -> Fx.call(() -> ((Label) observer.lookup("#message")).getText().equals("1 items")));
+        Fx.call(() -> {
+            var list = (ListView<?>) left.lookup("#entries");
+            var source = list.lookupAll(".list-cell").stream().filter(n -> n instanceof ListCell<?> c
+                    && c.getItem() instanceof FileEntry entry && entry.name().equals("Test.java"))
+                    .map(ListCell.class::cast).findFirst().orElseThrow();
+            list.getSelectionModel().clearAndSelect(source.getIndex());
+            list.getSelectionModel().select(0);
+            NativeDrop.deliver(left, right.lookup("#entries"), true);
+            return null;
+        });
+        waitUntil(() -> Files.exists(outbox.resolve("Test.java")) && !Files.exists(inbox.resolve("Test.java"))
+                && Files.exists(outbox.resolve("Documents/sub/nested.txt")) && !Files.exists(inbox.resolve("Documents"))
+                && Fx.call(() -> ((Label) right.lookup("#message")).getText().equals("2 items")));
+        waitUntil(() -> Fx.call(() -> ((TextField) observer.lookup("#address")).getText().equals(inbox.toString())));
+        NativeDrop.assertNoScan(left, inbox.resolve("Documents"));
+        Fx.call(() -> {
+            observer.close();
+            return null;
+        });
+        Fx.call(() -> {
+            var source = (TabPane) first.getScene().lookup(".tab-pane");
+            var target = (TabPane) second.getScene().lookup(".tab-pane");
+            var header = source.lookup("#" + source.getTabs().getFirst().getId());
+            var start = header.localToScreen(header.getLayoutBounds());
+            var end = target.localToScreen(target.getLayoutBounds());
+            pointer(header, MouseEvent.MOUSE_PRESSED, start.getCenterX(), start.getCenterY(), false);
+            pointer(header, MouseEvent.MOUSE_DRAGGED, end.getCenterX(), end.getCenterY(), false);
+            assertTrue(second.getScene().lookup(".dock-drop-indicator").isVisible());
+            pointer(header, MouseEvent.MOUSE_RELEASED, end.getCenterX(), end.getCenterY(), false);
+            assertFalse(first.isShowing());
+            assertSame(second, left.getScene().getWindow());
+            var group = (TabPane) second.getScene().lookup(".tab-pane");
+            assertEquals(2, group.getTabs().size());
+            group.getSelectionModel().select(group.getTabs().stream().filter(t -> t.getContent() == right)
+                    .findFirst().orElseThrow());
+            var root = second.getScene().getRoot();
+            root.applyCss();
+            root.layout();
+            var peer = group.getTabs().stream().filter(t -> t.getContent() == left).findFirst().orElseThrow();
+            NativeDrop.hover(group.lookup("#" + peer.getId()));
+            assertSame(peer, group.getSelectionModel().getSelectedItem());
+            root.applyCss();
+            root.layout();
+            var selected = group.lookup("#" + group.getSelectionModel().getSelectedItem().getId());
+            var grip = selected.localToScreen(selected.getLayoutBounds());
+            var area = group.localToScreen(group.getLayoutBounds());
+            pointer(selected, MouseEvent.MOUSE_PRESSED, grip.getCenterX(), grip.getCenterY(), false);
+            pointer(selected, MouseEvent.MOUSE_DRAGGED, area.getMaxX() - 6, area.getCenterY(), false);
+            var marker = second.getScene().lookup(".dock-drop-indicator");
+            assertTrue(marker.isVisible());
+            assertEquals(area.getWidth() / 2, marker.getLayoutBounds().getWidth(), 5);
+            pointer(selected, MouseEvent.MOUSE_RELEASED, area.getMaxX() - 6, area.getCenterY(), false);
+            root.applyCss();
+            root.layout();
+            assertEquals(2, root.lookupAll(".tab-pane").size());
+            var moved = root.lookupAll(".tab-pane").stream().map(TabPane.class::cast)
+                    .flatMap(pane -> pane.getTabs().stream()).filter(tab -> tab.getContent() == left)
+                    .findFirst().orElseThrow();
+            var menu = moved.getContextMenu();
+            menu.getOnShowing().handle(null);
+            menu.getItems().stream().filter(item -> item.getText().equals("Return to main"))
+                    .findFirst().orElseThrow().fire();
+            assertSame(stage, left.getScene().getWindow());
+            assertSame(second, right.getScene().getWindow());
+            assertEquals(1, root.lookupAll(".tab-pane").size());
+            return null;
+        });
+    }
+
+    /**
+     * Directly drops a floating tab on a peer edge, then closes only that tab.
+     * @throws Exception on fixture or layout failure
+     */
+    @Test void floatingEdgeAndIndependentClose() throws Exception {
+        var config = RepositoryTest.config();
+        config.setFileRoots(List.of(temp.toString()));
+        start(config, (settings, credentials) -> fail());
+        Fx.call(() -> {
+            menuItem(stage, "New file window").fire();
+            menuItem(stage, "New file window").fire();
+            return null;
+        });
+        waitUntil(() -> Fx.call(() -> browsers().size() == 2 && browsers().stream()
+                .allMatch(view -> ((TreeView<?>) view.lookup("#folders")).getRoot() != null)));
+        var views = Fx.call(AppLifecycleTest::browsers);
+        var source = views.getFirst();
+        var peer = views.getLast();
+        Fx.call(() -> {
+            var host = (Stage) source.getScene().getWindow();
+            var other = (Stage) peer.getScene().getWindow();
+            var screen = Screen.getPrimary().getVisualBounds();
+            host.setWidth(.45 * screen.getWidth());
+            host.setX(screen.getMinX());
+            other.setWidth(.45 * screen.getWidth());
+            other.setX(screen.getMinX() + .5 * screen.getWidth());
+            return null;
+        });
+        waitUntil(() -> Fx.call(() -> source.getScene().getWidth() < Screen.getPrimary().getVisualBounds().getWidth() / 2));
+        Fx.call(() -> {
+            var host = (Stage) source.getScene().getWindow();
+            var tabs = (TabPane) host.getScene().lookup(".tab-pane");
+            var header = tabs.lookup("#" + tabs.getTabs().getFirst().getId());
+            var target = peer.getScene().lookup(".tab-pane");
+            var start = header.localToScreen(header.getLayoutBounds());
+            var area = target.localToScreen(target.getLayoutBounds());
+            pointer(header, MouseEvent.MOUSE_PRESSED, start.getCenterX(), start.getCenterY(), false);
+            pointer(header, MouseEvent.MOUSE_DRAGGED, area.getMaxX() - 6, area.getCenterY(), false);
+            var frame = peer.getScene().lookup(".dock-drop-indicator");
+            assertTrue(frame.isVisible());
+            assertEquals(area.getWidth() / 2, frame.getLayoutBounds().getWidth(), 5);
+            pointer(header, MouseEvent.MOUSE_RELEASED, area.getMaxX() - 6, area.getCenterY(), false);
+            assertFalse(host.isShowing());
+            assertSame(peer.getScene(), source.getScene());
+            var root = peer.getScene().getRoot();
+            root.applyCss();
+            root.layout();
+            assertEquals(2, root.lookupAll(".tab-pane").size());
+            return null;
+        });
+        var tab = Fx.call(() -> peer.getScene().getRoot().lookupAll(".tab-pane").stream()
+                .map(TabPane.class::cast).flatMap(pane -> pane.getTabs().stream())
+                .filter(item -> item.getContent() == source).findFirst().orElseThrow());
+        closeTab(tab);
+        waitUntil(() -> Fx.call(() -> browsers().equals(List.of(peer))));
+        Fx.call(() -> {
+            peer.refresh();
+            return null;
+        });
+        waitUntil(() -> Fx.call(() -> ((Label) peer.lookup("#message")).getText().endsWith("items")));
+    }
+
+    /**
+     * Fires a real JavaFX mouse event with screen coordinates at a captured node.
+     * @param node event recipient
+     * @param type mouse event type
+     * @param x screen x
+     * @param y screen y
+     * @param copy request the platform copy override
+     */
+    private static void pointer(javafx.scene.Node node, javafx.event.EventType<MouseEvent> type,
+                                double x, double y, boolean copy) {
+        Event.fireEvent(node, new MouseEvent(type, 1, 1, x, y, MouseButton.PRIMARY, 1,
+                false, copy, copy, false, type != MouseEvent.MOUSE_RELEASED,
+                false, false, false, false, false, new PickResult(node, 1, 1)));
+    }
+
+    /**
+     * Drags a file onto a folder and verifies the conflict details and response on a second drop.
+     * @throws Exception on fixture or transfer failure
+     */
+    @Test @Timeout(25)
+    void fileDragAndConflict() throws Exception {
+        var config = RepositoryTest.config();
+        config.setFileRoots(List.of(temp.toString()));
+        Files.createDirectory(temp.resolve("destination"));
+        var file = Files.writeString(temp.resolve("fixture.txt"), "hello");
+        var copy = temp.resolve("destination/fixture.txt");
+        start(config, (settings, credentials) -> fail());
+        Fx.call(() -> {
+            menuItem(stage, "New file window").fire();
+            return null;
+        });
+        waitUntil(() -> Fx.call(() -> browsers().size() == 1
+                && ((ListView<?>) browsers().getFirst().lookup("#entries")).getItems().size() >= 3));
+        var view = Fx.call(() -> browsers().getFirst());
+        for (int attempt = 0; attempt < 2; attempt++) {
+            Fx.call(() -> {
+                view.applyCss();
+                view.layout();
+                var list = (ListView<?>) view.lookup("#entries");
+                var cells = list.lookupAll(".list-cell").stream().filter(ListCell.class::isInstance)
+                        .map(ListCell.class::cast).filter(c -> c.getItem() instanceof FileEntry).toList();
+                var source = cells.stream().filter(c -> ((FileEntry) c.getItem()).name().equals("fixture.txt"))
+                        .findFirst().orElseThrow();
+                var target = cells.stream().filter(c -> ((FileEntry) c.getItem()).name().equals("destination"))
+                        .findFirst().orElseThrow();
+                list.getSelectionModel().clearAndSelect(source.getIndex());
+                NativeDrop.deliver(view, target, false);
+                return null;
+            });
+            if (attempt == 0) {
+                waitUntil(() -> Files.exists(copy) && Fx.call(() -> view.lookup("#transfers") != null
+                        && ((Label) view.lookup("#message")).getText().endsWith("items")));
+                assertEquals("hello", Files.readString(file));
+                Files.writeString(file, "changed");
+            } else {
+                waitUntil(() -> Fx.call(() -> Window.getWindows().stream().anyMatch(w -> w instanceof Stage s
+                        && "File conflict".equals(s.getTitle()))));
+                Fx.call(() -> {
+                    var dialog = Window.getWindows().stream().filter(w -> w instanceof Stage s
+                            && "File conflict".equals(s.getTitle())).findFirst().orElseThrow();
+                    var pane = (DialogPane) dialog.getScene().getRoot();
+                    assertTrue(pane.getContentText().contains("7 bytes"));
+                    assertTrue(pane.getContentText().contains("5 bytes"));
+                    assertTrue(pane.getContentText().contains("Modified"));
+                    var overwrite = pane.getButtonTypes().stream().filter(b -> b.getText().equals("Overwrite"))
+                            .findFirst().orElseThrow();
+                    ((Button) pane.lookupButton(overwrite)).fire();
+                    return null;
+                });
+                waitUntil(() -> copy.toFile().length() == 7);
+                assertEquals("changed", Files.readString(copy));
+            }
+        }
+    }
+
+    /**
+     * Finds live file views across all hosts.
+     * @return visible and background file tabs
+     */
+    private static List<FilesView> browsers() {
+        return Window.getWindows().stream().filter(w -> w instanceof Stage)
+                .flatMap(w -> w.getScene().getRoot().lookupAll(".tab-pane").stream())
+                .map(TabPane.class::cast).flatMap(pane -> pane.getTabs().stream())
+                .map(Tab::getContent).filter(FilesView.class::isInstance).map(FilesView.class::cast).toList();
+    }
+
+    /**
+     * Checks local startup, multiple views, lazy branches, stale results and reconnect by target ID.
+     * @throws Exception on fixture or navigation failure
+     */
+    @Test @Timeout(30)
+    void independentBrowsersSurviveLossAndCloseOnDisconnect() throws Exception {
+        var config = RepositoryTest.config();
+        var ssh = config.getProfiles().getFirst().sshTarget();
+        ssh.setPrivateKeyPath(temp.toString());
+        ssh.setAutoConnect(true);
+        config.setFileRoots(List.of(temp.toString(), "Home", "Computer"));
+        var first = new CoordinatorTest.Fake();
+        var connections = new java.util.concurrent.atomic.AtomicInteger();
+        var reads = new CopyOnWriteArrayList<String>();
+        var cancelled = new CountDownLatch(1);
+        start(config, (settings, credentials) -> {
+            int generation = connections.incrementAndGet();
+            return new CoordinatorTest.Fake() {
+                @Override public boolean connected() { return super.connected() && (generation > 1 || first.connected()); }
+                @Override public RemoteDirectory listFiles(String path, AtomicBoolean token) {
+                    reads.add(generation + ":" + path);
+                    if (generation == 2 && "/nested".equals(path) && Collections.frequency(reads, "2:/nested") == 1)
+                        throw new IllegalStateException("Retry listing");
+                    if ("/slow".equals(path)) {
+                        try {
+                            cancelled.await(5, TimeUnit.SECONDS);
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                        }
                     }
-                    listingReleased.complete(null);
-                    return new RemoteDirectory(path, List.of(new FileEntry("stale", false, true, 0)));
+                    return new RemoteDirectory(path == null ? "/" : path, List.of(
+                            new FileEntry("folder", true, false, 0), new FileEntry("file", false, true, 4)));
                 }
-                return new RemoteDirectory(path == null ? "/" : path, List.of(
-                        new FileEntry("folder", true, false, 0), new FileEntry("remote.txt", false, true, 4)));
-            }
-
-            @Override
-            public void cancelListing(AtomicBoolean cancel) {
-                if (cancel == listingSignal.get() && cancel.get()) releaseListing.countDown();
-            }
-
-            @Override
-            public boolean transferFile(FileTransfer file, AtomicBoolean cancel, DoubleConsumer progress,
-                                        BooleanSupplier overwrite) throws Exception {
-                requested.add(file);
-                if (blockTransfer.get()) {
-                    entered.complete(null);
-                    while (!cancel.get()) Thread.sleep(5);
-                    throw new CancellationException("Transfer cancelled");
-                }
-                if (file.remote().equals("/folder") || (!file.local().equals(source) && file.upload()))
-                    throw new IllegalArgumentException("Only regular files can be transferred");
-                return overwrite.getAsBoolean();
-            }
-        };
-        start(false, (target, credentials) -> fake);
+                @Override public void cancelListing(AtomicBoolean token) { cancelled.countDown(); }
+            };
+        });
+        waitUntil(() -> Fx.call(() -> !button(stage, "Files").isDisabled()));
+        Fx.call(() -> {
+            menuItem(stage, "New file window").fire();
+            button(stage, "Files").fire();
+            button(stage, "Files").fire();
+            return null;
+        });
+        waitUntil(() -> Fx.call(() -> browsers().size() == 3 && browsers().stream()
+                .allMatch(view -> ((TreeView<?>) view.lookup("#folders")).getRoot() != null)));
+        var remote = Fx.call(() -> browsers().stream().filter(v -> v.targetId() != null).toList());
+        assertEquals(2, remote.size());
+        var view = remote.getFirst();
+        Fx.call(() -> {
+            assertNotSame(stage, view.getScene().getWindow());
+            assertEquals(4, ((ComboBox<?>) view.lookup("#locations")).getItems().size());
+            assertFalse(reads.contains("1:/folder"));
+            ((TreeView<?>) view.lookup("#folders")).getRoot().getChildren().getFirst().setExpanded(true);
+            ((ToggleButton) view.lookup("#icons")).fire();
+            view.applyCss();
+            view.layout();
+            assertEquals(2, view.lookupAll(".file-tile").size());
+            return null;
+        });
+        waitUntil(() -> reads.contains("1:/folder"));
+        Fx.call(() -> {
+            var address = (TextField) view.lookup("#address");
+            address.setText("/nested");
+            address.fireEvent(new ActionEvent());
+            return null;
+        });
+        waitUntil(() -> Fx.call(() -> ((Label) view.lookup("#message")).getText().equals("2 items")
+                && reads.contains("1:/nested")));
+        Fx.call(() -> {
+            var address = (TextField) view.lookup("#address");
+            address.setText("/slow");
+            address.fireEvent(new ActionEvent());
+            return null;
+        });
+        waitUntil(() -> reads.contains("1:/slow"));
+        first.close();
+        waitUntil(() -> Fx.call(() -> remote.stream().allMatch(v -> v.lookup("#offline").isVisible()
+                && v.lookup("#browser").isDisabled())));
+        assertTrue(cancelled.await(2, TimeUnit.SECONDS));
         Fx.call(() -> {
             Platform.runLater(() -> {
                 var dialog = Window.getWindows().stream().filter(w -> w instanceof Stage s
@@ -637,164 +992,21 @@ class AppLifecycleTest {
                 var pane = (DialogPane) dialog.getScene().getRoot();
                 ((Button) pane.lookupButton(ButtonType.OK)).fire();
             });
-            button(stage, "Connect").fire();
+            connectionAction(stage).fire();
             return null;
         });
-        waitUntil(() -> Fx.call(() -> !button(stage, "Files").isDisabled()));
-        Tab tab = Fx.call(() -> {
-            button(stage, "Files").fire();
-            var tabs = (TabPane) stage.getScene().lookup(".tab-pane");
-            Tab files = tabs.getTabs().stream().filter(item -> item.getContent() instanceof FilesView)
-                    .findFirst().orElseThrow();
-            var view = (FilesView) files.getContent();
-            var address = (TextField) view.lookup("#localAddress");
-            address.setText(temp.toString());
-            address.fireEvent(new ActionEvent());
-            return files;
-        });
-        var view = (FilesView) tab.getContent();
-        ListView<?> local = Fx.call(() -> (ListView<?>) view.lookup("#localFiles"));
-        ListView<?> remote = Fx.call(() -> (ListView<?>) view.lookup("#remoteFiles"));
-        waitUntil(() -> Fx.call(() -> local.getItems().stream().anyMatch(
-                item -> ((FileEntry) item).name().equals("fixture.txt")) && remote.getItems().size() == 2));
-        Stage floating = Fx.call(() -> {
-            ContextMenu menu = tab.getContextMenu();
-            menu.getOnShowing().handle(null);
-            menu.getItems().get(3).fire();
-            assertNotSame(stage, view.getScene().getWindow());
-            return (Stage) view.getScene().getWindow();
-        });
-
+        waitUntil(() -> Fx.call(() -> remote.stream().noneMatch(v -> v.lookup("#offline").isVisible())
+                && reads.contains("2:/") && ((Label) view.lookup("#message")).getText().equals("Retry listing")));
         Fx.call(() -> {
-            local.getSelectionModel().select(local.getItems().indexOf(
-                    new FileEntry("fixture.txt", false, true, 4)));
-            assertFalse(button(floating, "Upload selected").isDisabled());
-            button(floating, "Upload selected").fire();
+            view.refresh();
             return null;
         });
-        answerOverwrite(ButtonType.NO);
-        ListView<?> transfers = Fx.call(() -> (ListView<?>) view.lookup("#transfers"));
-        waitUntil(() -> Fx.call(() -> transfers.getItems().getFirst().toString().contains("Skipped")));
-        assertEquals(new FileTransfer(true, source, "/fixture.txt"), requested.getFirst());
-
+        waitUntil(() -> Collections.frequency(reads, "2:/nested") == 2);
         Fx.call(() -> {
-            remote.getSelectionModel().select(1);
-            assertFalse(button(floating, "Download selected").isDisabled());
-            button(floating, "Download selected").fire();
+            connectionAction(stage).fire();
             return null;
         });
-        waitUntil(() -> Fx.call(() -> overwriteDialog().isPresent()));
-        Fx.call(() -> {
-            ContextMenu menu = tab.getContextMenu();
-            menu.getOnShowing().handle(null);
-            menu.getItems().get(4).fire();
-            assertSame(stage, view.getScene().getWindow());
-            assertFalse(floating.isShowing());
-            return null;
-        });
-        answerOverwrite(ButtonType.YES);
-        waitUntil(() -> Fx.call(() -> transfers.getItems().get(1).toString().contains("Complete")));
-        assertEquals(new FileTransfer(false, temp.resolve("remote.txt"), "/remote.txt"), requested.get(1));
-
-        Stage activeWindow = Fx.call(() -> {
-            ContextMenu menu = tab.getContextMenu();
-            menu.getOnShowing().handle(null);
-            menu.getItems().get(3).fire();
-            return (Stage) view.getScene().getWindow();
-        });
-        Fx.call(() -> {
-            remote.getSelectionModel().clearAndSelect(0);
-            button(activeWindow, "Download selected").fire();
-            return null;
-        });
-        waitUntil(() -> Fx.call(() -> transfers.getItems().getLast().toString()
-                .contains("Only regular files can be transferred")));
-
-        blockTransfer.set(true);
-        Fx.call(() -> {
-            remote.getSelectionModel().clearAndSelect(1);
-            button(activeWindow, "Download selected").fire();
-            return null;
-        });
-        entered.get(5, TimeUnit.SECONDS);
-        Fx.call(() -> {
-            assertFalse(button(activeWindow, "Cancel batch").isDisabled());
-            button(activeWindow, "Cancel batch").fire();
-            return null;
-        });
-        waitUntil(() -> Fx.call(() -> transfers.getItems().getLast().toString().contains("Cancelled")));
-        Fx.call(() -> {
-            var address = (TextField) view.lookup("#remoteAddress");
-            address.setText("/slow");
-            address.fireEvent(new ActionEvent());
-            return null;
-        });
-        delayedListing.get(5, TimeUnit.SECONDS);
-        ListView<?> replacement;
-        try {
-            Fx.call(() -> {
-                tab.getContextMenu().getItems().get(2).fire();
-                return null;
-            });
-            waitUntil(() -> Fx.call(() -> !activeWindow.isShowing()));
-            listingReleased.get(3, TimeUnit.SECONDS);
-            assertTrue(listingSignal.get().get());
-            replacement = Fx.call(() -> {
-                button(stage, "Files").fire();
-                return (ListView<?>) stage.getScene().lookup("#remoteFiles");
-            });
-            assertNotSame(remote, replacement);
-            waitUntil(() -> Fx.call(() -> replacement.getItems().size() == 2));
-        } finally {
-            releaseListing.countDown();
-        }
-        assertEquals(2, Fx.call(() -> replacement.getItems().size()));
-
-        int previousRequests = requested.size();
-        Fx.call(() -> {
-            var address = (TextField) stage.getScene().lookup("#localAddress");
-            address.setText(temp.toString());
-            address.fireEvent(new ActionEvent());
-            replacement.getSelectionModel().clearAndSelect(1);
-            return null;
-        });
-        waitUntil(() -> Fx.call(() -> !button(stage, "Download selected").isDisabled()));
-        Fx.call(() -> {
-            button(stage, "Download selected").fire();
-            return null;
-        });
-        waitUntil(() -> requested.size() > previousRequests);
-        fake.close();
-        waitUntil(() -> Fx.call(() -> {
-            var remoteStatus = (Label) stage.getScene().lookup("#remoteStatus");
-            var replacementTransfers = (ListView<?>) stage.getScene().lookup("#transfers");
-            return remoteStatus.getText().equals("SSH disconnected")
-                    && replacementTransfers.getItems().getLast().toString().contains("Cancelled");
-        }));
-    }
-
-    /**
-     * Answers the next overwrite prompt regardless of the Files view's current docking host.
-     *
-     * @param answer replacement decision
-     * @throws Exception if the prompt did not appear
-     */
-    private static void answerOverwrite(ButtonType answer) throws Exception {
-        waitUntil(() -> Fx.call(() -> overwriteDialog().isPresent()));
-        Fx.call(() -> {
-            Stage dialog = overwriteDialog().orElseThrow();
-            ((Button) ((DialogPane) dialog.getScene().getRoot()).lookupButton(answer)).fire();
-            return null;
-        });
-    }
-
-    /**
-     * Locates the transfer confirmation among the currently visible stages.
-     * @return the active overwrite prompt, if any
-     */
-    private static Optional<Stage> overwriteDialog() {
-        return Window.getWindows().stream().filter(window -> window instanceof Stage candidate
-                && "Overwrite file?".equals(candidate.getTitle())).map(Stage.class::cast).findFirst();
+        waitUntil(() -> Fx.call(() -> browsers().size() == 1 && browsers().getFirst().targetId() == null));
     }
 
     /**
@@ -832,7 +1044,8 @@ class AppLifecycleTest {
             openDevice(stage, direct.id()).fire();
             menuItem(stage, "Connection").fire();
             var tabs = (TabPane) stage.getScene().lookup(".tab-pane");
-            assertEquals(6, tabs.getTabs().size());
+            assertEquals(5, tabs.getTabs().size());
+            assertEquals(1, browsers().size());
             assertEquals("Disconnect", connectionAction(stage).getText());
             connectionAction(stage).fire();
             assertTrue(connectionAction(stage).isDisabled());

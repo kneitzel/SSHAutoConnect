@@ -39,6 +39,32 @@ class RepositoryTest {
     }
 
     /**
+     * Checks file preferences, omitted settings and validation without inspecting user files.
+     * @throws Exception on persistence failure
+     */
+    @Test void filePreferences() throws Exception {
+        var config = config();
+        var repository = new ConfigurationRepository(temp.resolve("files.json"));
+        var json = new com.google.gson.Gson().toJsonTree(config).getAsJsonObject();
+        json.remove("maxTransfers");
+        json.remove("fileRoots");
+        Files.writeString(repository.path(), json.toString());
+        var loaded = repository.load();
+        assertEquals(3, loaded.getMaxTransfers());
+        assertEquals(config.getFileRoots(), loaded.getFileRoots());
+        loaded.setMaxTransfers(7);
+        loaded.setFileRoots(java.util.List.of("Home", temp.toString(), "Computer"));
+        repository.save(loaded);
+        assertEquals(7, repository.load().getMaxTransfers());
+        assertEquals(loaded.getFileRoots(), repository.load().getFileRoots());
+        loaded.setMaxTransfers(17);
+        assertThrows(IllegalArgumentException.class, () -> Configurations.validate(loaded));
+        loaded.setMaxTransfers(3);
+        loaded.setFileRoots(java.util.List.of("relative"));
+        assertThrows(IllegalArgumentException.class, () -> Configurations.validate(loaded));
+    }
+
+    /**
      * Upgrades version 1 in memory before the next save, preserving all old identities and settings.
      *
      * @throws Exception if the fixture cannot be read or saved

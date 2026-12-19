@@ -26,8 +26,8 @@ final class SftpFiles {
     /** Authenticated SSH session shared with commands and forwarding. */
     private final Session session;
 
-    /** Channel and cancellation identity for the active file operation. */
-    private volatile ActiveCopy active;
+    /** Channels associated with each concurrently active batch. */
+    private final java.util.Set<ActiveCopy> active = ConcurrentHashMap.newKeySet();
     /** Separates listing cancellation from the transfer queue and other views. */
     private final Map<AtomicBoolean, ChannelSftp> listings = new ConcurrentHashMap<>();
 
@@ -68,7 +68,8 @@ final class SftpFiles {
                         if (!name.equals(".") && !name.equals(".."))
                             entries.add(
                                     new FileEntry(
-                                            name, attrs.isDir(), attrs.isReg(), attrs.getSize()));
+                                            name, attrs.isDir(), attrs.isReg(), attrs.getSize(),
+                                            java.time.Instant.ofEpochSecond(Integer.toUnsignedLong(attrs.getMTime()))));
                         return cancel.get() ? ChannelSftp.LsEntrySelector.BREAK
                                 : ChannelSftp.LsEntrySelector.CONTINUE;
                     });
@@ -108,7 +109,7 @@ final class SftpFiles {
         checkCancelled(cancel);
         ChannelSftp channel = (ChannelSftp) session.openChannel("sftp");
         ActiveCopy copy = new ActiveCopy(cancel, channel);
-        active = copy;
+        active.add(copy);
         try {
             checkCancelled(cancel);
             channel.connect(15000);
@@ -122,7 +123,7 @@ final class SftpFiles {
                     ? upload(channel, local, remote, cancel, progress, overwrite)
                     : download(channel, local, remote, cancel, progress, overwrite);
         } finally {
-            if (active == copy) active = null;
+            active.remove(copy);
             channel.disconnect();
         }
     }
@@ -130,11 +131,11 @@ final class SftpFiles {
     /**
      * Disconnects the SFTP channel for the specified batch.
      *
-     * @param token batch cancellation identity, or null for the active operation
+     * @param token batch cancellation identity, or null for all active operations
      */
     void cancel(AtomicBoolean token) {
-        ActiveCopy copy = active;
-        if (copy != null && (token == null || copy.token() == token)) copy.channel().disconnect();
+        for (ActiveCopy copy : active)
+            if (token == null || copy.token() == token) copy.channel().disconnect();
     }
 
     /**
@@ -160,6 +161,25 @@ final class SftpFiles {
         BasicFileAttributes source =
                 Files.readAttributes(local, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
         requireRegular(source.isRegularFile(), local.toString());
+        try (InputStream input = Files.newInputStream(local, LinkOption.NOFOLLOW_LINKS)) {
+            return publishStream(channel, input, source.size(), remote, cancel, progress, overwrite);
+        }
+    }
+
+    /**
+     * Stages a local or relayed stream before publishing it on this connection.
+     * @param channel destination channel
+     * @param input source owned by the caller
+     * @param size expected source length
+     * @param remote absolute destination
+     * @param cancel batch signal
+     * @param progress byte progress
+     * @param overwrite approval for an existing file
+     * @return whether the file was published
+     * @throws Exception on transfer, publication or cleanup failure
+     */
+    boolean publishStream(ChannelSftp channel, InputStream input, long size, String remote,
+                          AtomicBoolean cancel, DoubleConsumer progress, BooleanSupplier overwrite) throws Exception {
         String stage =
                 RemoteDirectory.child(
                         RemoteDirectory.parent(remote),
@@ -167,9 +187,8 @@ final class SftpFiles {
         Exception failure = null;
         Publication publication = null;
         try {
-            try (InputStream input = Files.newInputStream(local, LinkOption.NOFOLLOW_LINKS);
-                    OutputStream output = channel.put(literal(stage))) {
-                copy(input, output, source.size(), cancel, progress);
+            try (OutputStream output = channel.put(literal(stage))) {
+                copy(input, output, size, cancel, progress);
             }
             publication = publishRemote(channel, stage, remote, cancel, overwrite);
             return publication != Publication.SKIPPED;
@@ -309,7 +328,7 @@ final class SftpFiles {
      * @return true if published, false if skipped
      * @throws IOException if a local filesystem operation fails
      */
-    private static boolean publishLocal(
+    static boolean publishLocal(
             Path stage, Path destination, AtomicBoolean cancel, BooleanSupplier overwrite)
             throws IOException {
         while (true) {
@@ -486,7 +505,7 @@ final class SftpFiles {
      * @return destination attributes, or null if absent
      * @throws SftpException if remote attributes cannot be read
      */
-    private static SftpATTRS remoteAttributes(ChannelSftp channel, String path)
+    static SftpATTRS remoteAttributes(ChannelSftp channel, String path)
             throws SftpException {
         try {
             return channel.lstat(path);
@@ -503,7 +522,7 @@ final class SftpFiles {
      * @return destination attributes, or null if absent
      * @throws IOException if local attributes cannot be read
      */
-    private static BasicFileAttributes localAttributes(Path path) throws IOException {
+    static BasicFileAttributes localAttributes(Path path) throws IOException {
         try {
             return Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
         } catch (NoSuchFileException e) {
@@ -553,7 +572,7 @@ final class SftpFiles {
      * @param progress receives increasing fractions up to publication
      * @throws IOException if the copy failed or the source size changed
      */
-    private static void copy(
+    static void copy(
             InputStream input,
             OutputStream output,
             long size,
@@ -608,8 +627,45 @@ final class SftpFiles {
      * @param path raw SFTP path
      * @return path escaped for JSch glob-aware operations
      */
-    private static String literal(String path) {
+    static String literal(String path) {
         return path.replace("\\", "\\\\").replace("*", "\\*").replace("?", "\\?");
+    }
+
+    /**
+     * Recognizes two authenticated routes to the same server and account.
+     * @param other destination session
+     * @return whether absolute paths should be checked as aliases
+     */
+    boolean sameAccount(SftpFiles other) {
+        return other != null && (other == this || session.getUserName().equals(other.session.getUserName())
+                && session.getHostKey().getKey().equals(other.session.getHostKey().getKey()));
+    }
+
+    /**
+     * Opens a cancellable channel for one recursive operation step.
+     * @param token batch cancellation identity
+     * @return connected channel to release with releaseChannel
+     * @throws Exception on cancellation or connection failure
+     */
+    ChannelSftp acquireChannel(AtomicBoolean token) throws Exception {
+        checkCancelled(token);
+        var channel = open();
+        active.add(new ActiveCopy(token, channel));
+        if (token.get()) {
+            releaseChannel(token, channel);
+            throw new CancellationException();
+        }
+        return channel;
+    }
+
+    /**
+     * Releases a channel without affecting siblings.
+     * @param token batch cancellation identity
+     * @param channel owned channel
+     */
+    void releaseChannel(AtomicBoolean token, ChannelSftp channel) {
+        active.remove(new ActiveCopy(token, channel));
+        channel.disconnect();
     }
 
     /** Outcome of publishing a remote staging file. */

@@ -19,6 +19,13 @@ public class AppConfig {
     private int schemaVersion = VERSION;
     /** Whether to hide the main window when a tray backend is available at startup. */
     private boolean startInTray;
+    /** Upper bound on simultaneous file changes across all sessions. */
+    public static final int MAX_TRANSFERS = 16;
+    /** Local navigation shortcuts. Drives expands at runtime on Windows. */
+    private List<String> fileRoots = new ArrayList<>(System.getProperty("os.name").startsWith("Windows")
+            ? List.of("Home", "Drives", "Computer") : List.of("Home", "/"));
+    /** Global concurrency for file operations, shared across all windows. */
+    private int maxTransfers = 3;
     /** Overall time budget in seconds for shutdown commands. */
     private int cleanupTimeoutSeconds = 60;
     /** Configured local operating system keyboard input source. */

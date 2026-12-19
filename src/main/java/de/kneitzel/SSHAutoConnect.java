@@ -13,6 +13,7 @@ import javafx.beans.binding.Bindings;
 import javafx.collections.*;
 import javafx.fxml.FXMLLoader;
 import javafx.geometry.Insets;
+import javafx.geometry.Side;
 import javafx.scene.Node;
 import javafx.scene.Scene;
 import javafx.scene.image.Image;
@@ -37,6 +38,10 @@ public class SSHAutoConnect extends Application {
     private static final DockTarget SESSION_AREA = DockTarget.area("sessions");
     /** Identifies the reusable connection controls in the workspace. */
     private static final DockableId CONNECTION_VIEW = new DockableId("connection");
+    /** Application-wide limit shared between connections and local operations. */
+    private final FileQueue fileQueue = new FileQueue(3);
+    /** File commands, shared selection and active batch lifetime. */
+    private final FileActions fileActions = new FileActions(fileQueue);
     /** Runs blocking configuration, connection and transfer work off the FX thread. */
     private final ExecutorService background = Executors.newVirtualThreadPerTaskExecutor();
     /** Checks established SSH sessions for loss of connectivity. */
@@ -78,15 +83,10 @@ public class SSHAutoConnect extends Application {
     private final Set<CompletableFuture<Void>> desktopCleanup = new HashSet<>();
     /** Distinguishes multiple open desktop sessions for one profile. */
     private long desktopNumber;
-    /** Files views remain associated with the connection that opened them. */
-    private final Map<TargetCoordinator, OpenFiles> fileViews = new HashMap<>();
-    /**
-     * Identifies the Files Dockable owned by a connection.
-     *
-     * @param id identity in the docking workspace
-     * @param view browser and transfer history for the connection
-     */
-    private record OpenFiles(DockableId id, FilesView view) {}
+    /** Views indexed by tab identity, irrespective of the selected connection. */
+    private final Map<DockableId, FilesView> fileViews = new LinkedHashMap<>();
+    /** Distinguishes independent browsers showing the same directory. */
+    private long fileNumber;
     /** Gives each terminal session a distinct window identity. */
     private long terminalNumber;
     /** Most recent coordinator snapshots used to render connection details. */
@@ -296,6 +296,17 @@ public class SSHAutoConnect extends Application {
                 new SeparatorMenuItem(), menuItem("Quit", this::requestQuit));
         var profile = new Menu("Profile", null, profileMenuItems());
         var view = new Menu("View", null, menuItem("Connection", () -> showConnection(right)));
+        var queue = new CheckMenuItem("File queue");
+        queue.selectedProperty().addListener((o, old, show) ->
+                root.setRight(show ? new QueuePane(fileQueue, () -> queue.setSelected(false)) : null));
+        view.getItems().addAll(menuItem("New file window", () -> openFiles(null)), queue);
+        var rightSplit = menuItem("Split Right", () -> splitActive(Side.RIGHT));
+        var downSplit = menuItem("Split Down", () -> splitActive(Side.BOTTOM));
+        view.getItems().addAll(new SeparatorMenuItem(), rightSplit, downSplit);
+        view.setOnShowing(e -> {
+            rightSplit.setDisable(splitTarget(Side.RIGHT).isEmpty());
+            downSplit.setDisable(splitTarget(Side.BOTTOM).isEmpty());
+        });
         var menuBar = new MenuBar(application, profile, view);
         menuBar.setId("mainMenu");
         root.setTop(menuBar);
@@ -353,6 +364,7 @@ public class SSHAutoConnect extends Application {
                                                 Fx.error(Fx.message(error));
                                             } else {
                                                 config = review.config();
+                                                fileQueue.setLimit(config.getMaxTransfers());
                                                 credentials.putAll(review.credentials());
                                                 migration = !review.notices().isEmpty();
                                                 status.setText(
@@ -438,6 +450,33 @@ public class SSHAutoConnect extends Application {
      */
     ActionResult openSessionView(DockableId id, Supplier<? extends Dockable> factory) {
         return docking.open(id, factory, SESSION_AREA);
+    }
+
+    /**
+     * Resolves the selected group at invocation time, including nested groups.
+     * @param side requested edge
+     * @return checked destination when splitting would change the layout
+     */
+    private Optional<DockTarget> splitTarget(Side side) {
+        var active = docking.activeDockable();
+        if (active == null) return Optional.empty();
+        return docking.layout().windows().stream().flatMap(window -> window.areas().stream())
+                .flatMap(area -> area.groups().stream())
+                .filter(group -> group.dockableIds().contains(active.getId()))
+                .map(group -> DockTarget.split(group.id(), side))
+                .filter(target -> docking.checkMove(active.getId(), target) instanceof MoveCheck.Allowed)
+                .findFirst();
+    }
+
+    /**
+     * Moves the active tab without creating a second session.
+     * @param side receiving edge
+     */
+    private void splitActive(Side side) {
+        splitTarget(side).ifPresent(target -> {
+            if (docking.move(docking.activeDockable().getId(), target) instanceof ActionResult.Rejected rejection)
+                status.setText(docking.describeFailure(rejection.failure()));
+        });
     }
 
     /** Opens another interactive terminal on the selected authenticated target. */
@@ -647,41 +686,74 @@ public class SSHAutoConnect extends Application {
         }));
     }
 
-    /** Opens the Files browser on the selected SSH session. */
+    /**
+     * Includes only established, usable SSH transports in profile order.
+     * @return all local shortcuts and live SSH endpoints
+     */
+    private List<FilesView.Place> filePlaces() {
+        var remote = new ArrayList<FilesView.Place>();
+        for (Profile profile : config.getProfiles()) {
+            var settings = profile.sshTarget();
+            if (settings == null) continue;
+            var target = coordinators.get(settings.getId());
+            if (canOpenSshView(target))
+                remote.add(new FilesView.Place("SSH · " + profile.getName(), null, target));
+        }
+        return FilesView.choices(config.getFileRoots(), remote);
+    }
+
+    /** Opens another browser on the selected SSH session. */
     private void openSelectedFiles() {
         var target = selectedCoordinator();
-        var profile = selected();
-        if (profile == null || !canOpenSshView(target)) return;
-        var id = new DockableId("files-" + profile.sshTarget().getId());
-        var result = openSessionView(id, () -> {
-            var view = new FilesView(target);
+        if (canOpenSshView(target)) openFiles(target);
+    }
+
+    /**
+     * Opens a new floating tab within the shared workspace.
+     * @param target initial connection, null for local browsing
+     */
+    private void openFiles(TargetCoordinator target) {
+        if (closing) return;
+        long number = ++fileNumber;
+        var id = new DockableId("files-" + number);
+        var result = docking.open(id, () -> {
+            var view = new FilesView(fileActions, filePlaces(), target, () -> openFiles(null),
+                    name -> docking.findDockable(id).ifPresent(tab -> tab.setTitle(name + " — Files " + number)));
             var dockable = new Dockable(id, view);
-            dockable.setTitle(profile.getName() + " — Files");
+            dockable.setTitle("Files " + number);
             dockable.setOnDiscarded(view::close);
             dockable.setOnClosed(() -> {
-                fileViews.remove(target);
+                fileViews.remove(id);
                 view.close();
             });
             return dockable;
-        });
+        }, DockTarget.floating(fileWindowBounds(number)));
         if (result instanceof ActionResult.Applied)
-            docking.findDockable(id).ifPresent(dockable ->
-                    fileViews.put(target, new OpenFiles(id, (FilesView) dockable.getContent())));
+            docking.findDockable(id).ifPresent(dockable -> fileViews.put(id, (FilesView) dockable.getContent()));
         else if (result instanceof ActionResult.Rejected rejected)
             status.setText(docking.describeFailure(rejected.failure()));
     }
 
     /**
-     * Releases a Files view when its owning connection is retired.
-     *
-     * @param target owning connection
+     * Cascades new browsers on the main window's display, leaving other tab headers exposed.
+     * @param number session sequence
+     * @return preferred outer bounds, further constrained by the docking manager
      */
-    private void closeFilesView(TargetCoordinator target) {
-        OpenFiles open = fileViews.get(target);
-        if (open != null) docking.requestTabClose(open.id());
+    private javafx.geometry.Rectangle2D fileWindowBounds(long number) {
+        var screen = Screen.getScreensForRectangle(stage.getX(), stage.getY(), stage.getWidth(), stage.getHeight())
+                .stream().findFirst().orElse(Screen.getPrimary()).getVisualBounds();
+        double width = Math.min(960, screen.getWidth() * .84);
+        double height = Math.min(630, screen.getHeight() * .78);
+        double step = (number - 1) % 5;
+        return new javafx.geometry.Rectangle2D(
+                screen.getMinX() + (screen.getWidth() - width) * (.22 + step * .14),
+                screen.getMinY() + (screen.getHeight() - height) * (.15 + step * .16), width, height);
     }
 
-    /** Builds the responsive Connection tab and wires actions to their existing handlers. */
+    /**
+     * Builds the responsive Connection tab and wires actions to their existing handlers.
+     * @return scrollable controls for the selected profile
+     */
     private ScrollPane connectionView() {
         connectionProfile.getStyleClass().add("connection-title");
         connectionProfile.setWrapText(true);
@@ -842,7 +914,10 @@ public class SSHAutoConnect extends Application {
         return b;
     }
 
-    /** Builds a profile list with shortcuts and a context menu for the selected row. */
+    /**
+     * Builds a profile list with shortcuts and a context menu for the selected row.
+     * @return sidebar with profile commands and the shared selection list
+     */
     private VBox profileSidebar() {
         profiles.setId("profiles");
         var context = new ContextMenu(profileMenuItems());
@@ -878,7 +953,10 @@ public class SSHAutoConnect extends Application {
         return sidebar;
     }
 
-    /** Creates independent menu items for the menu bar and the profile context menu. */
+    /**
+     * Creates independent menu items for the menu bar and the profile context menu.
+     * @return new profile actions with selection-dependent availability
+     */
     private MenuItem[] profileMenuItems() {
         var add = menuItem("New profile", this::addProfile);
         var edit = menuItem("Edit", this::editSelected);
@@ -970,7 +1048,6 @@ public class SSHAutoConnect extends Application {
         TargetCoordinator old = coordinators.get(target.getId());
         if (old != null && (old.connected() || old.busy())) return;
         if (old != null) {
-            closeFilesView(old);
             old.close();
         }
         connectionFailures.remove(target.getId());
@@ -991,7 +1068,7 @@ public class SSHAutoConnect extends Application {
                                                 refresh();
                                             }
                                         }),
-                        x11Keyboard(target));
+                        x11Keyboard(target), fileQueue);
         owner.set(c);
         coordinators.put(target.getId(), c);
         refresh();
@@ -1122,11 +1199,9 @@ public class SSHAutoConnect extends Application {
                 .map(Map.Entry::getKey)
                 .toList();
         for (DockableId id : views) cleanup.add(docking.requestTabClose(id).toCompletableFuture());
-        OpenFiles open = fileViews.get(target);
-        if (open != null) {
-            open.view().disconnected();
-            cleanup.add(docking.requestTabClose(open.id()).toCompletableFuture());
-        }
+        var dependent = fileViews.entrySet().stream().filter(entry -> targetId.equals(entry.getValue().targetId()))
+                .map(Map.Entry::getKey).toList();
+        for (var id : dependent) cleanup.add(docking.requestTabClose(id).toCompletableFuture());
         var routedDesktops = desktopViews.entrySet().stream()
                 .filter(entry -> entry.getValue().usesSshTarget(targetId))
                 .map(Map.Entry::getKey)
@@ -1253,9 +1328,10 @@ public class SSHAutoConnect extends Application {
         cancel.setDisable(!busy || closing);
         refreshDevices(profile);
         desktopViews.values().forEach(DesktopSessionView::checkRoute);
-        fileViews.forEach((target, open) -> {
-            if (!target.connected()) open.view().disconnected();
-        });
+        if (!fileViews.isEmpty()) {
+            var places = filePlaces();
+            fileViews.values().forEach(view -> view.places(places));
+        }
         SshConfig effective = connected ? owner.settings() : configured;
         refreshCommands(effective);
         refreshConnectionSummary(profile, effective, disconnecting);
@@ -1763,6 +1839,14 @@ public class SSHAutoConnect extends Application {
         CheckBox trayOnly = new CheckBox("Start in system tray only");
         trayOnly.setSelected(config.isStartInTray());
         TextField timeout = new TextField("" + config.getCleanupTimeoutSeconds());
+        var maximum = new Spinner<Integer>(1, AppConfig.MAX_TRANSFERS, config.getMaxTransfers());
+        var roots = new TextArea(String.join("\n", config.getFileRoots()));
+        roots.setPrefRowCount(3);
+        roots.setAccessibleText("Local file locations");
+        var locations = new TitledPane("Local file locations", new VBox(4,
+                new Label("One per line · Home, Drives, Computer or an absolute path"), roots));
+        locations.setExpanded(false);
+        maximum.setAccessibleText("Maximum parallel transfers");
         ComboBox<KeyboardSource> keyboardSource = new ComboBox<>();
         keyboardSource.getItems().setAll(KeyboardSource.values());
         keyboardSource.setValue(config.getKeyboardSource());
@@ -1778,7 +1862,7 @@ public class SSHAutoConnect extends Application {
                                 8,
                                 trayOnly,
                                 new Label("Overall cleanup timeout seconds"),
-                                timeout,
+                                timeout, new HBox(8, new Label("Maximum parallel transfers"), maximum), locations,
                                 new Label("Local keyboard input source"),
                                 keyboardSource, terminalMeta, keyboardRules, error));
         dialog.getDialogPane().getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
@@ -1787,6 +1871,9 @@ public class SSHAutoConnect extends Application {
                 .addEventFilter(javafx.event.ActionEvent.ACTION, event -> {
             try {
                 AppConfig candidate = Configurations.copy(config, AppConfig.class);
+                candidate.setFileRoots(new ArrayList<>(roots.getText().lines().map(String::strip)
+                        .filter(line -> !line.isBlank()).distinct().toList()));
+                candidate.setMaxTransfers(maximum.getValue());
                 candidate.setStartInTray(trayOnly.isSelected());
                 try {
                     candidate.setCleanupTimeoutSeconds(Integer.parseInt(timeout.getText().strip()));
@@ -1809,8 +1896,10 @@ public class SSHAutoConnect extends Application {
             int selectedIndex = profiles.getSelectionModel().getSelectedIndex();
             Runnable applied = () -> {
                 config = candidate;
+                fileQueue.setLimit(config.getMaxTransfers());
                 profiles.getItems().setAll(candidate.getProfiles());
                 profiles.getSelectionModel().select(selectedIndex);
+                refresh();
             };
             if (migration) applied.run();
             else saveConfiguration(candidate, applied);
@@ -1998,6 +2087,7 @@ public class SSHAutoConnect extends Application {
         status.setText("Disconnecting and cleaning up…");
         if (tray != null) tray.close();
         List<CompletableFuture<Void>> tasks = new ArrayList<>(terminalCleanup);
+        tasks.add(fileActions.shutdown());
         tasks.addAll(desktopCleanup);
         tasks.addAll(disconnectingTargets.values());
         for (TargetCoordinator target : coordinators.values()) {
@@ -2028,6 +2118,8 @@ public class SSHAutoConnect extends Application {
         if (tray != null) tray.close();
         List.copyOf(openTerminals).forEach(this::releaseTerminal);
         List.copyOf(desktopViews.values()).forEach(DesktopSessionView::close);
+        List.copyOf(fileViews.values()).forEach(FilesView::close);
+        fileActions.shutdown();
         List.copyOf(kvmViews).forEach(KvmSessionView::close);
         KvmSessionView.shutdownBrowserRuntime();
         coordinators.values().forEach(TargetCoordinator::close);

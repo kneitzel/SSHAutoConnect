@@ -273,6 +273,9 @@ public final class JschTransport implements SshTransport {
     }
 
     @Override
+    public SftpFiles fileAccess() { return files; }
+
+    @Override
     public RemoteDirectory listFiles(String path, AtomicBoolean cancel) throws Exception {
         return files.list(path, cancel);
     }
