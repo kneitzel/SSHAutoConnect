@@ -611,6 +611,16 @@ class SshIntegrationTest {
             assertEquals("first", Files.readString(remote.resolve("tree/nested/one")));
             if (!System.getProperty("os.name").startsWith("Windows"))
                 assertTrue(Files.isDirectory(remote.resolve("tree/nested/empty?")));
+            var export = new FileExport(queue, List.of(uploaded));
+            var stagedTree = export.files().get(6, TimeUnit.SECONDS).getFirst().toPath();
+            assertEquals("first", Files.readString(stagedTree.resolve("nested/one")));
+            assertEquals("second", Files.readString(stagedTree.resolve("nested/two")));
+            export.dispose().get(3, TimeUnit.SECONDS);
+            assertFalse(Files.exists(stagedTree.getParent()));
+            assertTrue(Files.exists(remote.resolve("tree/nested/one")));
+            var incomplete = new FileExport(queue, List.of(uploaded, uploaded.parent().child("missing")));
+            assertThrows(CompletionException.class, () -> incomplete.files().join());
+            incomplete.dispose().get(3, TimeUnit.SECONDS);
             try (var alias = new TargetCoordinator(target, factory, snapshot -> {})) {
                 alias.connect(new Credentials("fixture-password", "")).get(5, TimeUnit.SECONDS);
                 var unsafe = FileOperations.start(queue, FileOperations.Action.MOVE, List.of(uploaded),

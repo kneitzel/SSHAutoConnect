@@ -24,9 +24,11 @@ public final class FilesView extends BorderPane implements AutoCloseable {
     static final DateTimeFormatter DATE = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT)
             .withZone(ZoneId.systemDefault());
     /** Commands shared across browser hosts. */
-    private final FileActions commands;
-    /** Internal drag controller for this tab. */
+    @lombok.Getter(lombok.AccessLevel.PACKAGE) private final FileActions commands;
+    /** Native drag controller for this tab. */
     private final FileDrag drag;
+    /** Temporary remote snapshot for other applications. */
+    private final ExportButton export;
     /** Shared scheduler. */
     private final FileQueue queue;
     /** Open another independent browser. */
@@ -43,8 +45,6 @@ public final class FilesView extends BorderPane implements AutoCloseable {
     private final Map<String, FileStore> volumes = new HashMap<>();
     /** Guards commands until the address matches the displayed folder. */
     private final javafx.beans.property.BooleanProperty ready = new javafx.beans.property.SimpleBooleanProperty();
-    /** Activation order within the shared workspace. */
-    @lombok.Getter(lombok.AccessLevel.PACKAGE) private long activated;
     /** Reconcile an operation that completed while a navigation was in flight. */
     private boolean refreshAfterRead;
     /** Current canonical address or null for Computer or an initial request. */
@@ -83,6 +83,8 @@ public final class FilesView extends BorderPane implements AutoCloseable {
     @FXML private ToolBar actions;
     /** Status or error for this view. */
     @FXML private Label message;
+    /** Export handle and current listing status. */
+    @FXML private HBox status;
 
     /**
      * A local shortcut or live session.
@@ -127,7 +129,6 @@ public final class FilesView extends BorderPane implements AutoCloseable {
                      Runnable newWindow, Consumer<String> title) {
         this.commands = commands;
         this.queue = commands.getQueue();
-        drag = new FileDrag(this, commands);
         this.newWindow = newWindow;
         this.title = title;
         var loader = new FXMLLoader(FilesView.class.getResource("FilesView.fxml"));
@@ -138,6 +139,7 @@ public final class FilesView extends BorderPane implements AutoCloseable {
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
+        drag = new FileDrag(this, browser);
         SplitPane.setResizableWithParent(browser.getItems().getFirst(), false);
         Platform.runLater(() -> {
             if (!closed) browser.setDividerPositions(.26);
@@ -174,11 +176,12 @@ public final class FilesView extends BorderPane implements AutoCloseable {
         var another = new Button("New window");
         another.setOnAction(e -> this.newWindow.run());
         actions.getItems().add(another);
+        export = new ExportButton(this, commands);
+        status.getChildren().addFirst(export);
+        entries.getSelectionModel().getSelectedItems().addListener(
+                (javafx.collections.ListChangeListener<FileEntry>) change -> export.reset());
+        ready.addListener((o, old, value) -> export.reset());
         installActions();
-        sceneProperty().flatMap(javafx.scene.Scene::windowProperty)
-                .flatMap(javafx.stage.Window::focusedProperty).subscribe(focused -> {
-                    if (Boolean.TRUE.equals(focused)) activated = System.nanoTime();
-                });
         address.textProperty().addListener((o, old, text) ->
                 ready.set(directory != null && pending == null && directory.path().equals(text)));
         commands.add(this);
@@ -210,6 +213,7 @@ public final class FilesView extends BorderPane implements AutoCloseable {
             if (current == null && !offline.isVisible()) {
                 invalidate();
                 drag.stop();
+                export.reset();
                 commands.invalidateClipboard();
                 offline.setVisible(true);
                 browser.setDisable(true);
@@ -242,6 +246,7 @@ public final class FilesView extends BorderPane implements AutoCloseable {
     private void choose(Place selected) {
         invalidate();
         place = selected;
+        export.reset();
         updating = true;
         locations.setValue(place);
         locations.setTooltip(new Tooltip(place.label()));
@@ -611,7 +616,7 @@ public final class FilesView extends BorderPane implements AutoCloseable {
         }
     }
 
-    /** Adds transfer commands and accepts native file-manager imports. */
+    /** Adds file commands and shortcuts. */
     private void installActions() {
         var copy = new Button("Copy");
         var cut = new Button("Cut");
@@ -643,27 +648,6 @@ public final class FilesView extends BorderPane implements AutoCloseable {
                 event.consume();
             });
         }
-        browser.setOnDragOver(event -> {
-            if (event.getDragboard().hasFiles()) {
-                var folder = dropAt(event.getScreenX(), event.getScreenY());
-                if (folder != null) {
-                    event.acceptTransferModes(TransferMode.COPY);
-                    message.setText("Copy → " + folder.path());
-                }
-                event.consume();
-            }
-        });
-        browser.setOnDragExited(e -> {
-            if (message.getText().startsWith("Copy →")) message.setText(entries.getItems().size() + " items");
-        });
-        browser.setOnDragDropped(event -> {
-            var folder = dropAt(event.getScreenX(), event.getScreenY());
-            boolean accepted = event.getDragboard().hasFiles() && folder != null;
-            if (accepted) commands.submit(this, FileOperations.Action.COPY, event.getDragboard().getFiles()
-                    .stream().map(file -> new FileLocation(null, file.getAbsolutePath())).toList(), folder);
-            event.setDropCompleted(accepted);
-            event.consume();
-        });
     }
 
     /**
@@ -686,28 +670,33 @@ public final class FilesView extends BorderPane implements AutoCloseable {
 
     /**
      * Resolves the hovered directory without performing disk or network I/O.
-     * @param x screen x
-     * @param y screen y
+     * @param picked JavaFX target within the OS-selected window
      * @return hovered folder, current folder or null outside a valid receiver
      */
-    FileLocation dropAt(double x, double y) {
+    FileLocation dropAt(javafx.event.EventTarget picked) {
         if (closed || pending != null || directory != null && !ready.get() || offline.isVisible()
-                || !FileDrag.contains(browser, x, y)) return null;
-        if (FileDrag.contains(folders, x, y)) {
-            for (var node : folders.lookupAll(".tree-cell"))
-                if (node instanceof TreeCell<?> cell && cell.getTreeItem() instanceof Folder folder
-                        && FileDrag.contains(cell, x, y)) return folder.path;
-            return null;
-        }
-        var surface = content.getCenter();
-        if (!FileDrag.contains(surface, x, y)) return null;
-        for (var node : surface.lookupAll(icons.isSelected() ? ".file-tile" : ".list-cell")) {
-            if (!FileDrag.contains(node, x, y)) continue;
+                || !(picked instanceof javafx.scene.Node node)) return null;
+        for (; node != null && node != browser; node = node.getParent()) {
+            if (node instanceof ScrollBar) return null;
+            if (node instanceof TreeCell<?> cell && cell.getTreeItem() instanceof Folder folder) return folder.path;
+            if (node == content.getCenter()) return directory;
             Object item = node instanceof EntryCell cell ? cell.getItem() : node.getUserData();
             if (item instanceof FileEntry entry && entry.directory()) return resolve(entry);
         }
-        return directory;
+        return null;
     }
+
+    /**
+     * Adds feedback without opening a native window over the real drop target.
+     * @param hint unmanaged label
+     */
+    void installHint(Label hint) { getChildren().add(hint); }
+
+    /**
+     * Supplies a representative graphic for the drag image.
+     * @return first selected entry
+     */
+    FileEntry selectedEntry() { return entries.getSelectionModel().getSelectedItems().getFirst(); }
 
     /** Opens the right-hand queue once when a batch is submitted. */
     void revealQueue() {
@@ -769,6 +758,7 @@ public final class FilesView extends BorderPane implements AutoCloseable {
     @Override public void close() {
         closed = true;
         drag.stop();
+        export.reset();
         commands.remove(this);
         invalidate();
         setRight(null);

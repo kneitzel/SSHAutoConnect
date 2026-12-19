@@ -4,6 +4,7 @@
 
 - Open multiple local and SSH file windows with configurable locations, lazy trees, type icons and list or icon views.
 - Copy, move and delete folders recursively with per-file decisions and a shared priority queue.
+- Use native file drags with a system cursor and destination feedback. Drag local selections directly to other apps or prepare a temporary SFTP export.
 - Split the workspace from the View menu or drag a tab between main and floating groups.
 - Recover file views after connection loss and close dependent tabs on deliberate disconnect.
 - Added English [user](docs/user-guide.md) and [developer](docs/developer-guide.md) guides.

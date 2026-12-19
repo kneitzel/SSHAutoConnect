@@ -148,14 +148,37 @@ backend. FileEntry has name, kind, size and optional modification instant.
   obsolete reads, disables the previous contents, and reloads the last address
   on a fresh coordinator. Deliberate disconnect uses the current target ID of
   each tab. A tab switched to local storage survives.
-- [FileDrag](../src/main/java/de/kneitzel/ui/FileDrag.java) tracks mouse capture
-  and modifier changes in screen coordinates. It uses cached volume identities
-  and focus order, displays the action and location, and supports hovering a
-  tab header. Internal drags keep typed addresses in memory. External drops
-  accept native file lists as copy imports. [FileActions](../src/main/java/de/kneitzel/ui/FileActions.java)
-  owns the internal clipboard, submits operations, displays conflict decisions
+- [FileActions](../src/main/java/de/kneitzel/ui/FileActions.java) owns the
+  application clipboard, submits operations, displays conflict decisions
   on the FX thread and reconciles affected views. A closed owner cancels its
   batches. Navigating away does not retarget an operation.
+
+### Native file drags
+
+[FileDrag](../src/main/java/de/kneitzel/ui/FileDrag.java) starts a JavaFX
+dragboard from a row or tile. A random identifier matches the current in-memory
+selection across scenes. Local selections also supply native files. An SFTP
+drag exposes no server address or session object. A foreign file list enters
+as a copy. An expired private identifier is rejected.
+
+Only the OS-selected scene receives drag events. Hovering over a picked tab
+header selects it. Walk up the picked node's parents to resolve a folder.
+Negotiate one mode on drag-over and show the destination in a mouse-transparent
+label. [DragModifiers](../src/main/java/de/kneitzel/ui/DragModifiers.java)
+reads the copy and move flags through JNA because JavaFX supplies a proposed
+transfer mode without the keys. It uses CoreGraphics, User32 or GTK 3 and
+falls back to the flags at drag detection if unavailable. Only a drop on the
+advertised folder submits a batch. Never delete sources on drag-done. An
+external receiver may handle the supplied paths itself.
+
+[ExportButton](../src/main/java/de/kneitzel/ui/ExportButton.java) starts
+[FileExport](../src/main/java/de/kneitzel/runtime/FileExport.java) explicitly
+because a native file list needs existing paths. A regular SFTP drag should
+never prefetch a directory. The shared queue copies into a fresh temporary
+directory. Only a successful batch enables a copy-only drag. Discard unused
+snapshots on selection changes, wait for writers before removing the tree and
+retain offered files until shutdown for asynchronous consumers. Cleanup
+does not follow symbolic links.
 
 ## Scheduling and file integrity
 
@@ -232,7 +255,9 @@ dismissible during disconnect and docking changes.
   Keep a one-worker recursive case.
 - [AppLifecycleTest](../src/test/java/de/kneitzel/AppLifecycleTest.java)
   loads production FXML, exercises actual JavaFX controls and dispatches
-  synthetic pointer events across stages. Inspect `target/qa` after the run.
+  synthetic pointer events across stages. [NativeDrop](../src/test/java/de/kneitzel/ui/NativeDrop.java)
+  supplies a test-only dragboard peer to exercise native drop handling without
+  using the desktop pasteboard. Inspect `target/qa` after the run.
   Also check native pointer capture, modifiers, external drops, HiDPI and
   multi-monitor placement manually on each target platform.
 - For optional credentials, WeirdX, X11 integration and packaged browser

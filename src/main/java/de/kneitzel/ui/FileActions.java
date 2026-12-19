@@ -22,6 +22,12 @@ public final class FileActions {
     private final Set<FilesView> views = new LinkedHashSet<>();
     /** Active batches, including local-only changes needing cleanup on exit. */
     private final Map<TransferBatch, FilesView> active = new HashMap<>();
+    /** Completed exports must remain available until external consumers have read them. */
+    private final List<FileExport> exports = new ArrayList<>();
+    /** Current native gesture, shared by every stage on the JavaFX thread. */
+    FileDrag.Source drag;
+    /** Unused snapshots being removed after a selection change. */
+    private final Set<CompletableFuture<Void>> discarded = new HashSet<>();
     /** Captured cut or copy, kept out of the system clipboard. */
     private List<FileLocation> clipboard = List.of();
     /** Whether paste would move the captured selection. */
@@ -42,10 +48,13 @@ public final class FileActions {
     void add(FilesView view) { views.add(view); }
 
     /**
-     * Returns a stable snapshot for hit testing.
-     * @return all open file tabs
+     * Reconciles visible files after internal transfers or an external move.
+     * @param sources captured paths
+     * @param destination internal target or null for removal
      */
-    List<FilesView> views() { return List.copyOf(views); }
+    void refresh(List<FileLocation> sources, FileLocation destination) {
+        for (var view : views) view.refreshAffected(sources, destination);
+    }
 
     /**
      * Cancels batches initiated by a closed tab.
@@ -104,9 +113,31 @@ public final class FileActions {
         owner.revealQueue();
         batch.getCompletion().whenComplete((ignored, failure) -> Platform.runLater(() -> {
             active.remove(batch);
-            for (var view : views) view.refreshAffected(sources, destination);
+            refresh(sources, destination);
             if (failure != null && !batch.isCancelled()) Fx.error(Fx.message(failure));
         }));
+    }
+
+    /**
+     * Stages temporary local copies for a native file export.
+     * @param files current remote selection
+     * @return cancellable preparation
+     */
+    FileExport prepare(List<FileLocation> files) {
+        var export = new FileExport(queue, files);
+        exports.add(export);
+        return export;
+    }
+
+    /**
+     * Releases a snapshot that was never offered to another application.
+     * @param export unused preparation
+     */
+    void discard(FileExport export) {
+        if (!exports.remove(export)) return;
+        var cleanup = export.dispose();
+        discarded.add(cleanup);
+        cleanup.whenComplete((ignored, failure) -> Platform.runLater(() -> discarded.remove(cleanup)));
     }
 
     /**
@@ -115,8 +146,11 @@ public final class FileActions {
      */
     public CompletableFuture<Void> shutdown() {
         active.keySet().forEach(TransferBatch::cancel);
-        return CompletableFuture.allOf(active.keySet().stream().map(TransferBatch::getCompletion)
-                .toArray(CompletableFuture[]::new)).handle((ignored, error) -> null);
+        List<CompletableFuture<Void>> cleanup = new ArrayList<>(discarded);
+        active.keySet().forEach(batch -> cleanup.add(batch.getCompletion()));
+        exports.forEach(export -> cleanup.add(export.dispose()));
+        exports.clear();
+        return CompletableFuture.allOf(cleanup.toArray(CompletableFuture[]::new)).handle((ignored, error) -> null);
     }
 
     /**

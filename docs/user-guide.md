@@ -144,6 +144,30 @@ default upload directory supplies the initial suggestion. In these single-file
 dialogs answer **Yes** or **No** to replacement. **Cancel transfer** or
 closing the active progress window cancels that transfer.
 
+### Dragging between applications
+
+- **From this computer** — Drag selected files or folders from either view
+  onto a visible Finder or Explorer folder, an editor, a mail draft or another
+  target that accepts files. The drag image shows the name or item count.
+  The receiving app controls the cursor and can copy, move, open, attach or
+  reject the files. A covered file browser cannot receive that drop.
+- **From an SSH connection** — For a transfer within SSHAutoConnect, drag
+  the rows or icons as usual. For an external app, select **Prepare export**
+  below the listing. Wait for the queue to finish, then drag the **Drag to
+  other apps** button onto the other app. This offers local copies of the
+  entire selection, including nested folders. Originals on the server stay
+  in place. Changing the selection cancels an unfinished preparation.
+- **Into SSHAutoConnect** — Drop a native file selection on a directory
+  or the file area. The queue imports a copy. Use the internal commands
+  for a move between SSH connections.
+
+An export needs enough temporary disk space. A prepared copy is a snapshot.
+Select the items again and prepare another export to pick up server changes.
+Let the receiving app finish reading the files before **Quit**. Save any edits
+to a permanent location. SSHAutoConnect removes the temporary copies during
+normal shutdown. A crash or interrupted cleanup can leave temporary files
+in a directory named `sshautoconnect-export-…` in the system temporary folder.
+
 ### Conflicts, progress and interruptions
 
 The browser merges directories. In the file browser, for an existing regular file compare source

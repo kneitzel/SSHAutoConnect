@@ -29,7 +29,9 @@
                     <ListView fx:id="entries" accessibleText="Files and folders" minWidth="0"/>
                 </center>
                 <bottom>
-                    <Label fx:id="message" wrapText="true" styleClass="file-status"/>
+                    <HBox fx:id="status" alignment="CENTER_LEFT" spacing="8">
+                        <Label fx:id="message" wrapText="true" styleClass="file-status" minWidth="0"/>
+                    </HBox>
                 </bottom>
             </BorderPane>
         </SplitPane>

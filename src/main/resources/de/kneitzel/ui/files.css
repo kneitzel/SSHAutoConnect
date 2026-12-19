@@ -14,3 +14,5 @@
 .file-tile:hover { -fx-border-color: -fx-focus-color; -fx-border-radius: 6; }
 .file-content .list-cell:filled:selected .file-tile { -fx-text-fill: -fx-text-background-color; }
 .file-content .list-cell:filled:selected .file-tile:selected { -fx-text-fill: -fx-selection-bar-text; }
+.file-drop-hint { -fx-background-color: #19486e; -fx-text-fill: white; -fx-padding: 7 11;
+    -fx-background-radius: 6; -fx-font-weight: bold; }

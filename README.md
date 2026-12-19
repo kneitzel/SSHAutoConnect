@@ -279,6 +279,12 @@ Move. Other destinations default to Copy. Hold Option to copy or Command to
 move on macOS, Ctrl to copy or Shift to move on Windows and Linux. Escape
 cancels the drag. Imports from the system file manager are copies.
 
+Drag local selections directly to Finder, Explorer or another app. Its
+cursor indicates how it will handle the files. For SFTP, select **Prepare
+export**, wait for the download and drag **Drag to other apps** to the
+destination. The server originals stay in place. See [external drag and
+drop](docs/user-guide.md#dragging-between-applications) for snapshot lifetime.
+
 **Cut**, **Copy** and **Paste** also work across tabs with the usual keyboard
 shortcuts inside the application. **Delete** permanently removes a selection
 after confirmation, including nested contents. There is no trash or undo.

@@ -4,211 +4,228 @@ import de.kneitzel.runtime.*;
 import javafx.event.EventHandler;
 import javafx.scene.*;
 import javafx.scene.control.*;
+import javafx.scene.image.Image;
 import javafx.scene.input.*;
-import javafx.stage.*;
+import javafx.scene.paint.Color;
 
+import java.io.File;
 import java.nio.file.FileStore;
 import java.util.*;
 
 import static de.kneitzel.runtime.FileOperations.Action;
 
-/** Internal screen-coordinate drag with live modifier and destination feedback. */
+/** Native file drag source and receiver. Only an OS-delivered drop can change files. */
 final class FileDrag {
-    /** Platform shortcut family. */
-    private static final boolean MAC = System.getProperty("os.name").startsWith("Mac");
-    /** Tab where the drag began. */
+    /** Only an opaque gesture identifier crosses process boundaries for internal transfers. */
+    private static final DataFormat SELECTION = new DataFormat("application/x-sshautoconnect-selection");
+    /** Receiving or originating browser. */
     private final FilesView owner;
     /** Shared application file actions. */
     private final FileActions actions;
-    /** Floating, mouse-transparent action label. */
-    private final Popup hint = new Popup();
-    /** Current drag effect. */
-    private final Label caption = new Label();
-    /** Event filters remain attached to the original scene through tab changes. */
-    private final EventHandler<MouseEvent> mouse = this::mouse;
-    /** Modifier changes update the preview even while stationary. */
-    private final EventHandler<KeyEvent> keys = this::keys;
-    /** Captured selection until release. */
-    private List<FileLocation> files;
-    /** Scene owning mouse capture. */
-    private Scene scene;
-    /** Last pointer x. */
-    private double x;
-    /** Last pointer y. */
-    private double y;
-    /** Last proposed target. */
-    private Drop drop;
-    /** Operation advertised to the user. */
-    private Action action;
-    /** Preloaded source volume. */
-    private FileStore volume;
+    /** In-scene operation badge, always transparent to picking. */
+    private final Label hint = new Label();
+    /** A header can be outside the receiving browser's subtree. */
+    private final EventHandler<DragEvent> hover = this::hover;
+    /** Destination advertised by the last accepted drag-over. */
+    private FileLocation advertised;
 
     /**
-     * Current receiver and destination folder.
-     * @param view receiving browser
-     * @param folder absolute destination
-     */
-    record Drop(FilesView view, FileLocation folder) {}
-
-    /**
-     * Attaches one controller per browser.
+     * A live internal gesture. No endpoint or credentials are serialized.
      * @param owner source browser
-     * @param actions shared file actions
+     * @param files original addresses
+     * @param volume cached local file store
+     * @param modifiers keyboard state at drag detection
+     * @param id token for matching the cross-window dragboard
      */
-    FileDrag(FilesView owner, FileActions actions) {
-        this.owner = owner;
-        this.actions = actions;
-        caption.setStyle("-fx-background-color: #19486e; -fx-text-fill: white; -fx-padding: 7 11;"
-                + "-fx-background-radius: 6; -fx-font-weight: bold;");
-        caption.setMaxWidth(430);
-        hint.getContent().add(caption);
-        hint.setHideOnEscape(false);
+    record Source(FilesView owner, List<FileLocation> files, FileStore volume, DragModifiers modifiers, String id) {
+        /**
+         * Advertises native file paths only for local selections.
+         * @return transferable data for the system dragboard
+         */
+        ClipboardContent content() {
+            var content = new ClipboardContent();
+            content.put(SELECTION, id);
+            if (files.getFirst().target() == null)
+                content.putFiles(files.stream().map(file -> new File(file.path())).toList());
+            return content;
+        }
+
+        /**
+         * Applies the current overrides to the volume or SSH connection default.
+         * @param view current receiver
+         * @param folder proposed destination
+         * @return selected transfer mode
+         */
+        TransferMode mode(FilesView view, FileLocation folder) {
+            var source = files.getFirst();
+            boolean same = source.target() != null ? source.target() == folder.target()
+                    : volume != null && volume.equals(view.volume(folder));
+            return modifiers.current(same) == Action.MOVE ? TransferMode.MOVE : TransferMode.COPY;
+        }
     }
 
     /**
-     * Captures the selection and installs cross-window tracking.
-     * @param event initial drag
+     * Installs one receiver on the browser and follows it through docking changes.
+     * @param owner associated file browser
+     * @param browser file surfaces
+     */
+    FileDrag(FilesView owner, SplitPane browser) {
+        this.owner = owner;
+        this.actions = owner.getCommands();
+        hint.setTextOverrun(OverrunStyle.CENTER_ELLIPSIS);
+        hint.setMouseTransparent(true);
+        hint.setManaged(false);
+        hint.setVisible(false);
+        hint.getStyleClass().add("file-drop-hint");
+        owner.installHint(hint);
+        owner.setOnDragDone(this::done);
+        browser.setOnDragOver(this::over);
+        browser.setOnDragExited(e -> clear());
+        browser.setOnDragDropped(this::drop);
+        owner.sceneProperty().addListener((o, old, scene) -> {
+            if (old != null) old.removeEventFilter(DragEvent.DRAG_OVER, hover);
+            if (scene != null) scene.addEventFilter(DragEvent.DRAG_OVER, hover);
+        });
+    }
+
+    /**
+     * Starts one native gesture from the selected rows or tiles.
+     * @param event initial pointer drag
      */
     void start(MouseEvent event) {
-        var selection = owner.selection();
-        if (selection.isEmpty() || !event.isPrimaryButtonDown()) return;
-        stop();
-        files = selection;
-        volume = owner.volume(files.getFirst().parent());
-        scene = owner.getScene();
-        scene.addEventFilter(MouseEvent.MOUSE_DRAGGED, mouse);
-        scene.addEventFilter(MouseEvent.MOUSE_RELEASED, mouse);
-        scene.addEventFilter(KeyEvent.ANY, keys);
-        mouse(event);
-    }
-
-    /**
-     * Applies platform overrides before the same-location default.
-     * @param same same connection or volume
-     * @param mac macOS shortcut family
-     * @param alt Option key
-     * @param meta Command key
-     * @param control Control key
-     * @param shift Shift key
-     * @return advertised operation
-     */
-    static Action effect(boolean same, boolean mac, boolean alt, boolean meta, boolean control, boolean shift) {
-        if (mac ? alt : control) return Action.COPY;
-        if (mac ? meta : shift) return Action.MOVE;
-        return same ? Action.MOVE : Action.COPY;
-    }
-
-    /**
-     * Updates the hint or cancels an active drag.
-     * @param event keyboard change
-     */
-    private void keys(KeyEvent event) {
-        if (event.getCode() == KeyCode.ESCAPE) stop();
-        else preview(event.isAltDown(), event.isMetaDown(), event.isControlDown(), event.isShiftDown());
+        var files = owner.selection();
+        if (files.isEmpty() || !event.isPrimaryButtonDown()) return;
+        var source = new Source(owner, files, owner.volume(files.getFirst().parent()),
+                DragModifiers.initial(event), UUID.randomUUID().toString());
+        var board = owner.startDragAndDrop(TransferMode.COPY_OR_MOVE);
+        String suffix = files.getFirst().target() == null ? "" : " · SSHAutoConnect";
+        board.setDragView(image(owner.selectedEntry(), files.size(), suffix), -12, -14);
+        if (board.setContent(source.content())) actions.drag = source;
         event.consume();
     }
 
     /**
-     * Commits exactly the proposal for the release location.
-     * @param event drag or release
+     * Creates a compact drag image. The system cursor indicates the receiving app's action.
+     * @param entry representative item
+     * @param count selection count
+     * @param suffix optional scope or snapshot hint
+     * @return transparent drag image
      */
-    private void mouse(MouseEvent event) {
-        x = event.getScreenX();
-        y = event.getScreenY();
-        preview(event.isAltDown(), event.isMetaDown(), event.isControlDown(), event.isShiftDown());
-        if (event.getEventType() == MouseEvent.MOUSE_RELEASED) {
-            var target = drop;
-            var selected = files;
-            stop();
-            if (target != null) actions.submit(owner, action, selected, target.folder());
+    static Image image(FileEntry entry, int count, String suffix) {
+        String title = count == 1 ? entry.name() : count + " items";
+        var label = new Label(title.replaceAll("\\p{Cntrl}", " ") + suffix, FileIcons.create(entry, false, false));
+        label.setMaxWidth(320);
+        label.setStyle("-fx-background-color: #edf4fa; -fx-text-fill: #16344b; -fx-padding: 4 9;"
+                + "-fx-background-radius: 6; -fx-font-weight: bold; -fx-graphic-text-gap: 7;");
+        var root = new Group(label);
+        new Scene(root, Color.TRANSPARENT);
+        root.applyCss();
+        root.layout();
+        var params = new SnapshotParameters();
+        params.setFill(Color.TRANSPARENT);
+        return root.snapshot(params, null);
+    }
+
+    /**
+     * Selects just the tab whose header the operating system actually picked.
+     * @param event native drag over the scene
+     */
+    private void hover(DragEvent event) {
+        if (!(event.getTarget() instanceof Node node)) return;
+        String id = null;
+        for (; node != null; node = node.getParent()) {
+            if (node.getStyleClass().contains("tab")) id = node.getId();
+            if (node instanceof TabPane tabs) {
+                if (id != null && (actions.drag != null || event.getDragboard().hasFiles()))
+                    for (var tab : tabs.getTabs())
+                        if (tab.getContent() == owner && id.equals(tab.getId())) tabs.getSelectionModel().select(tab);
+                return;
+            }
         }
-        event.consume();
     }
 
     /**
-     * Resolves the topmost visible receiver and updates the operation badge.
-     * @param alt Option key
-     * @param meta Command key
-     * @param control Control key
-     * @param shift Shift key
+     * Prevents expired private selections from being reinterpreted as imports.
+     * @param board operating-system dragboard
+     * @return whether the selection is live or an external file list
      */
-    private void preview(boolean alt, boolean meta, boolean control, boolean shift) {
-        drop = find();
-        if (drop == null) {
-            hint.hide();
+    private boolean supported(Dragboard board) {
+        var source = actions.drag;
+        return source == null ? !board.hasContent(SELECTION) && board.hasFiles()
+                : source.id().equals(board.getContent(SELECTION));
+    }
+
+    /**
+     * Negotiates exactly one mode, so JavaFX can show the corresponding native cursor.
+     * @param event drag over a file surface
+     */
+    private void over(DragEvent event) {
+        clear();
+        var folder = owner.dropAt(event.getTarget());
+        if (folder == null || !supported(event.getDragboard())) return;
+        var source = actions.drag;
+        if (source != null && (source.files().contains(folder) || source.files().getFirst().parent().equals(folder)))
             return;
+        var mode = source == null ? TransferMode.COPY : source.mode(owner, folder);
+        event.acceptTransferModes(mode);
+        if (event.isAccepted()) {
+            advertised = folder;
+            hint.setText((mode == TransferMode.MOVE ? "→  Move to " : "+  Copy to ")
+                    + owner.locationLabel() + " · " + folder.path());
+            hint.setMaxWidth(Math.max(100, owner.getWidth() - 12));
+            hint.setVisible(true);
+            hint.applyCss();
+            hint.autosize();
+            var point = owner.sceneToLocal(event.getSceneX(), event.getSceneY());
+            double y = point.getY() - hint.getHeight() - 10;
+            hint.relocate(Math.max(4, Math.min(point.getX() + 10, owner.getWidth() - hint.getWidth() - 4)),
+                    y < 0 ? point.getY() + 52 : y);
         }
-        var target = drop.folder();
-        var source = files.getFirst();
-        boolean same = source.target() != null ? source.target() == target.target()
-                : target.target() == null && volume != null && volume.equals(drop.view().volume(target));
-        action = effect(same, MAC, alt, meta, control, shift);
-        caption.setText((action == Action.MOVE ? "Move" : "Copy") + " " + files.size() + " → " + drop.view().locationLabel() + " · " + target.path());
-        if (!hint.isShowing()) hint.show(scene.getWindow(), x + 16, y + 18);
-        hint.setX(x + 16);
-        hint.setY(y + 18);
+        event.consume();
     }
 
     /**
-     * Searches visible client areas, including a peer tab header.
-     * @return receiving directory or null outside valid targets
+     * Uses the mode negotiated on drag-over, never the state of a later mouse release.
+     * @param event native drop at the chosen target
      */
-    private Drop find() {
-        var windows = new ArrayList<>(Window.getWindows());
-        Collections.reverse(windows);
-        Map<Window, Long> activation = new HashMap<>();
-        for (var view : actions.views())
-            if (view.getScene() != null) activation.merge(view.getScene().getWindow(), view.getActivated(), Math::max);
-        windows.sort(Comparator.comparing(Window::isFocused)
-                .thenComparingLong(window -> activation.getOrDefault(window, Long.MIN_VALUE)).reversed());
-        for (Window window : windows) {
-            if (!(window instanceof Stage stage) || stage.isIconified() || !contains(stage.getScene().getRoot(), x, y))
-                continue;
-            for (var view : actions.views()) {
-                if (view.getScene() != stage.getScene()) continue;
-                var target = view.dropAt(x, y);
-                if (target != null) return new Drop(view, target);
-            }
-            for (var pane : stage.getScene().getRoot().lookupAll(".tab-pane")) {
-                if (!(pane instanceof TabPane tabs)) continue;
-                for (var tab : tabs.getTabs()) {
-                    if (!(tab.getContent() instanceof FilesView view) || tab.getId() == null) continue;
-                    Node header = tabs.lookup("#" + tab.getId());
-                    if (header != null && contains(header, x, y)) {
-                        tabs.getSelectionModel().select(tab);
-                        return null;
-                    }
-                }
-            }
-            return null;
+    private void drop(DragEvent event) {
+        var folder = owner.dropAt(event.getTarget());
+        var source = actions.drag;
+        var mode = event.getTransferMode();
+        boolean accepted = folder != null && folder.equals(advertised) && supported(event.getDragboard())
+                && (mode == TransferMode.COPY || source != null && mode == TransferMode.MOVE);
+        clear();
+        if (accepted) {
+            var files = source != null ? source.files() : event.getDragboard().getFiles().stream()
+                    .map(file -> new FileLocation(null, file.getAbsolutePath())).toList();
+            accepted = !files.isEmpty();
+            if (accepted) actions.submit(source == null ? owner : source.owner(),
+                    mode == TransferMode.MOVE ? Action.MOVE : Action.COPY, files, folder);
         }
-        return null;
+        event.setDropCompleted(accepted);
+        event.consume();
     }
 
     /**
-     * Rejects hidden tabs and nodes outside the given pointer.
-     * @param node candidate node
-     * @param x screen x
-     * @param y screen y
-     * @return whether the node covers the pointer
+     * External recipients own their file handling. Refresh local paths without deleting sources.
+     * @param event end of the native drag
      */
-    static boolean contains(Node node, double x, double y) {
-        for (Node ancestor = node; ancestor != null; ancestor = ancestor.getParent())
-            if (!ancestor.isVisible()) return false;
-        var bounds = node.localToScreen(node.getLayoutBounds());
-        return bounds != null && bounds.contains(x, y);
+    private void done(DragEvent event) {
+        var source = actions.drag;
+        if (source != null && source.owner() == owner && event.getTransferMode() == TransferMode.MOVE
+                && source.files().getFirst().target() == null) actions.refresh(source.files(), null);
+        stop();
     }
 
-    /** Removes transient handlers and the feedback popup on every exit path. */
+    /** Clears feedback on exit, drop or cancellation. */
+    private void clear() {
+        advertised = null;
+        hint.setVisible(false);
+    }
+
+    /** Invalidates this browser's gesture on disconnect and close. */
     void stop() {
-        hint.hide();
-        if (scene != null) {
-            scene.removeEventFilter(MouseEvent.MOUSE_DRAGGED, mouse);
-            scene.removeEventFilter(MouseEvent.MOUSE_RELEASED, mouse);
-            scene.removeEventFilter(KeyEvent.ANY, keys);
-        }
-        scene = null;
-        files = null;
-        drop = null;
+        clear();
+        if (actions.drag != null && actions.drag.owner() == owner) actions.drag = null;
     }
 }

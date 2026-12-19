@@ -690,10 +690,7 @@ class AppLifecycleTest {
                     && c.getItem() instanceof FileEntry entry && entry.name().equals("Test.java"))
                     .map(ListCell.class::cast).findFirst().orElseThrow();
             list.getSelectionModel().clearAndSelect(source.getIndex());
-            var target = right.lookup("#entries");
-            var area = target.localToScreen(target.getLayoutBounds());
-            pointer(source, MouseEvent.DRAG_DETECTED, area.getCenterX(), area.getCenterY(), false);
-            pointer(source, MouseEvent.MOUSE_RELEASED, area.getCenterX(), area.getCenterY(), false);
+            NativeDrop.deliver(left, right.lookup("#entries"), true);
             return null;
         });
         waitUntil(() -> Files.exists(outbox.resolve("Test.java")) && !Files.exists(inbox.resolve("Test.java")));
@@ -850,12 +847,7 @@ class AppLifecycleTest {
                 var target = cells.stream().filter(c -> ((FileEntry) c.getItem()).name().equals("destination"))
                         .findFirst().orElseThrow();
                 list.getSelectionModel().clearAndSelect(source.getIndex());
-                var area = target.localToScreen(target.getLayoutBounds());
-                pointer(source, MouseEvent.DRAG_DETECTED, area.getCenterX(), area.getCenterY(), true);
-                assertTrue(Window.getWindows().stream().filter(Popup.class::isInstance)
-                        .anyMatch(w -> w.getScene().getRoot().lookupAll(".label").stream()
-                                .anyMatch(n -> n instanceof Label l && l.getText().startsWith("Copy "))));
-                pointer(source, MouseEvent.MOUSE_RELEASED, area.getCenterX(), area.getCenterY(), true);
+                NativeDrop.deliver(view, target, false);
                 return null;
             });
             if (attempt == 0) {

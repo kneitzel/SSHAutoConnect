@@ -11,11 +11,10 @@ class FileDragTest {
 
     /** Locality applies only without an explicit action. */
     @Test void platformOverrides() {
-        for (boolean mac : new boolean[]{true, false}) {
-            assertEquals(MOVE, FileDrag.effect(true, mac, false, false, false, false));
-            assertEquals(COPY, FileDrag.effect(false, mac, false, false, false, false));
-            assertEquals(COPY, FileDrag.effect(true, mac, mac, false, !mac, false));
-            assertEquals(MOVE, FileDrag.effect(false, mac, false, mac, false, !mac));
-        }
+        assertEquals(MOVE, new DragModifiers(false, false).effect(true));
+        assertEquals(COPY, new DragModifiers(false, false).effect(false));
+        assertEquals(COPY, new DragModifiers(true, false).effect(true));
+        assertEquals(MOVE, new DragModifiers(false, true).effect(false));
+        assertEquals(COPY, new DragModifiers(true, true).effect(true));
     }
 }
