@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## 1.1.2
 
 - Open multiple local and SSH file windows with configurable locations, lazy trees, type icons and list or icon views.
 - Copy, move and delete folders recursively with per-file decisions and a shared priority queue.
