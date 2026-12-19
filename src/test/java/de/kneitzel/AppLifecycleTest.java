@@ -647,14 +647,15 @@ class AppLifecycleTest {
     @Test @Timeout(30)
     void floatingFilesJoinSplitAndReturn() throws Exception {
         var config = RepositoryTest.config();
-        var inbox = Files.createDirectory(temp.resolve("Inbox"));
+        var inbox = Files.createDirectory(temp.resolve("Inbox")).toRealPath();
         var outbox = Files.createDirectory(temp.resolve("Archive"));
         config.setFileRoots(List.of(inbox.toString(), outbox.toString()));
         Files.writeString(inbox.resolve("Test.java"), "class Test {}");
         for (String name : List.of("Notes.md", "Settings.properties", "Report.pdf", "Project.docx", "data.json"))
             Files.writeString(inbox.resolve(name), "fixture");
         Files.createDirectory(inbox.resolve("Documents"));
-        Files.writeString(inbox.resolve("Documents/nested.txt"), "nested");
+        Files.createDirectory(inbox.resolve("Documents/sub"));
+        Files.writeString(inbox.resolve("Documents/sub/nested.txt"), "nested");
         start(config, (settings, credentials) -> fail());
         Fx.call(() -> {
             menuItem(stage, "New file window").fire();
@@ -685,6 +686,8 @@ class AppLifecycleTest {
             return null;
         });
         waitUntil(() -> Fx.call(() -> ((Label) right.lookup("#message")).getText().equals("0 items")));
+        var observer = Fx.call(() -> NativeDrop.observe(left, inbox.resolve("Documents/sub")));
+        waitUntil(() -> Fx.call(() -> ((Label) observer.lookup("#message")).getText().equals("1 items")));
         Fx.call(() -> {
             var list = (ListView<?>) left.lookup("#entries");
             var source = list.lookupAll(".list-cell").stream().filter(n -> n instanceof ListCell<?> c
@@ -696,9 +699,14 @@ class AppLifecycleTest {
             return null;
         });
         waitUntil(() -> Files.exists(outbox.resolve("Test.java")) && !Files.exists(inbox.resolve("Test.java"))
-                && Files.exists(outbox.resolve("Documents/nested.txt")) && !Files.exists(inbox.resolve("Documents"))
+                && Files.exists(outbox.resolve("Documents/sub/nested.txt")) && !Files.exists(inbox.resolve("Documents"))
                 && Fx.call(() -> ((Label) right.lookup("#message")).getText().equals("2 items")));
+        waitUntil(() -> Fx.call(() -> ((TextField) observer.lookup("#address")).getText().equals(inbox.toString())));
         NativeDrop.assertNoScan(left, inbox.resolve("Documents"));
+        Fx.call(() -> {
+            observer.close();
+            return null;
+        });
         Fx.call(() -> {
             var source = (TabPane) first.getScene().lookup(".tab-pane");
             var target = (TabPane) second.getScene().lookup(".tab-pane");

@@ -46,7 +46,7 @@ public final class FilesView extends BorderPane implements AutoCloseable {
     /** Guards commands until the address matches the displayed folder. */
     private final javafx.beans.property.BooleanProperty ready = new javafx.beans.property.SimpleBooleanProperty();
     /** Reconcile an operation that completed while a navigation was in flight. */
-    private boolean refreshAfterRead;
+    private final List<Runnable> afterRead = new ArrayList<>();
     /** Current canonical address or null for Computer or an initial request. */
     private FileLocation directory;
     /** Selected location, retained across a transient connection loss. */
@@ -271,7 +271,7 @@ public final class FilesView extends BorderPane implements AutoCloseable {
     /** Cancels all address and branch reads without changing the last good display. */
     private void invalidate() {
         pending = null;
-        refreshAfterRead = false;
+        afterRead.clear();
         for (var request : List.copyOf(requests)) request.cancel();
         requests.clear();
     }
@@ -316,6 +316,15 @@ public final class FilesView extends BorderPane implements AutoCloseable {
      * @param path directory to open
      */
     private void navigate(String path) {
+        navigate(path, new ArrayDeque<>());
+    }
+
+    /**
+     * Reopens a potentially removed branch only as far as the surviving folders.
+     * @param path known parent or directly requested directory
+     * @param remaining former descendant path, one component at a time
+     */
+    private void navigate(String path, Deque<FileLocation> remaining) {
         if (closed || offline.isVisible()) return;
         if (pending != null) pending.cancel();
         message.setText("Loading…");
@@ -325,13 +334,19 @@ public final class FilesView extends BorderPane implements AutoCloseable {
         request.completion().whenComplete((listing, error) -> Platform.runLater(() -> {
             if (!requests.remove(request) || pending != request) return;
             pending = null;
-            boolean again = refreshAfterRead;
-            refreshAfterRead = false;
             if (error != null) {
                 message.setText(Fx.message(error));
+                reconcile();
                 return;
             }
             volumes.putAll(request.volumes());
+            if (!remaining.isEmpty()) {
+                var next = remaining.removeFirst();
+                if (listing.entries().stream().anyMatch(entry -> entry.directory() && entry.name().equals(next.name()))) {
+                    navigate(next.path(), remaining);
+                    return;
+                }
+            }
             directory = listing.path().isEmpty() ? null : new FileLocation(place.target(), listing.path());
             lastAddress = directory == null ? null : directory.path();
             address.setText(directory == null ? "Computer" : listing.path());
@@ -346,8 +361,15 @@ public final class FilesView extends BorderPane implements AutoCloseable {
             changeView();
             updateTree(listing);
             message.setText(entries.getItems().size() + " items");
-            if (again) refresh();
+            reconcile();
         }));
+    }
+
+    /** Re-evaluates changes against the actual directory reached by a pending navigation. */
+    private void reconcile() {
+        var waiting = List.copyOf(afterRead);
+        afterRead.clear();
+        waiting.forEach(Runnable::run);
     }
 
     /**
@@ -711,6 +733,12 @@ public final class FilesView extends BorderPane implements AutoCloseable {
      */
     void refreshAffected(List<FileLocation> sources, FileLocation destination, boolean removal) {
         if (closed || offline.isVisible()) return;
+        if (pending != null) {
+            if (destination != null && destination.target() == place.target()
+                    || removal && sources.stream().anyMatch(file -> file.target() == place.target()))
+                afterRead.add(() -> refreshAffected(sources, destination, removal));
+            return;
+        }
         var changed = new HashSet<FileLocation>();
         var trees = new HashSet<FileLocation>();
         if (destination != null) changed.add(destination);
@@ -719,9 +747,16 @@ public final class FilesView extends BorderPane implements AutoCloseable {
                 changed.add(file.parent());
                 trees.add(file);
                 var branch = known.get(file.path());
-                if (branch != null && branch.path.equals(file)
-                        && (directory == null || !affected(directory, Set.of(), Set.of(file)))) {
-                    // The parent listing decides whether a moved or partially skipped branch survived.
+                if (directory != null && affected(directory, Set.of(), Set.of(file))) {
+                    var path = new ArrayDeque<FileLocation>();
+                    for (var current = directory; !current.equals(file.parent()); current = current.parent())
+                        path.push(current);
+                    invalidate();
+                    clearTree();
+                    navigate(file.parent().path(), path);
+                    return;
+                }
+                if (branch != null && branch.path.equals(file)) {
                     branch.setExpanded(false);
                     branch.evict();
                 }
@@ -734,8 +769,7 @@ public final class FilesView extends BorderPane implements AutoCloseable {
                 }
             }
         }
-        if (pending != null) refreshAfterRead = true;
-        else if (directory != null && affected(directory, changed, trees)) refresh();
+        if (directory != null && affected(directory, changed, trees)) refresh();
         for (var node : List.copyOf(known.values())) {
             if (node.path.equals(directory) || !affected(node.path, changed, trees)) continue;
             node.loaded = false;

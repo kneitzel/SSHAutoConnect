@@ -69,13 +69,28 @@ public final class NativeDrop {
     }
 
     /**
+     * Opens a passive browser inside a folder that another view will move.
+     * @param source browser sharing the queue
+     * @param directory current path
+     * @return independently registered browser
+     */
+    public static FilesView observe(FilesView source, java.nio.file.Path directory) {
+        var observer = new FilesView(source.getCommands(), List.of(new FilesView.Place("Observer", directory.toString(), null)),
+                null, () -> {}, title -> {});
+        new javafx.scene.Scene(observer, 660, 430);
+        observer.applyCss();
+        observer.layout();
+        return observer;
+    }
+
+    /**
      * Checks the queue for reads of a source branch after it was removed.
      * @param source browser that initiated the move
      * @param removed original directory
      */
     public static void assertNoScan(FilesView source, java.nio.file.Path removed) {
         var rows = source.getCommands().getQueue().rows();
-        assertFalse(rows.stream().anyMatch(row -> row.name().equals("List " + removed)), rows::toString);
+        assertFalse(rows.stream().anyMatch(row -> row.name().startsWith("List " + removed) && row.state().startsWith("Failed")), rows::toString);
     }
 
     /**

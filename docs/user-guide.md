@@ -135,7 +135,8 @@ separate connections. Dragging in from Finder or Explorer imports a copy.
 **Copy**, **Cut**, **Paste** and their usual Command/Ctrl shortcuts operate
 inside the application. Paste is disabled until the destination loads. **Delete**
 asks for confirmation and permanently removes the selection, including nested
-folders. There is no recycle bin. A narrow toolbar may put actions in its
+folders. If another file tab was inside a removed folder,
+it returns to the nearest surviving parent. There is no recycle bin. A narrow toolbar may put actions in its
 overflow menu.
 
 The **More → Upload** and **Download** dialogs remain available for individual

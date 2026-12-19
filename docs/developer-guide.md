@@ -172,7 +172,9 @@ advertised folder submits a batch. Never delete sources on drag-done. An
 external receiver may handle the supplied paths itself. Consume the internal
 gesture when the drop is accepted. Refresh after the batch settles, evict
 inactive source branches on moves and let the parent listing rediscover
-anything left behind by a skipped conflict.
+anything left behind by a skipped conflict. A browser inside the affected
+tree walks from its parent down the surviving components. Pending navigation
+finishes before deciding whether the new directory needs an update.
 
 [ExportButton](../src/main/java/de/kneitzel/ui/ExportButton.java) starts
 [FileExport](../src/main/java/de/kneitzel/runtime/FileExport.java) explicitly
