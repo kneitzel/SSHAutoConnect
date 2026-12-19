@@ -5,7 +5,11 @@ import javafx.scene.input.MouseEvent;
 
 import static de.kneitzel.runtime.FileOperations.Action;
 
-/** Reads only copy/move modifiers during native drags. JavaFX DragEvent omits key flags. */
+/**
+ * Reads only copy/move modifiers during native drags. JavaFX DragEvent omits key flags.
+ * @param copy explicit copy modifier
+ * @param move explicit move modifier
+ */
 record DragModifiers(boolean copy, boolean move) {
     /** OS-specific reader, initialized once on the FX thread. */
     private static final Reader READER = reader();
@@ -31,12 +35,11 @@ record DragModifiers(boolean copy, boolean move) {
     }
 
     /**
-     * Resolves the preferred action using current flags when available.
-     * @param same same connection or local volume
-     * @return requested action
+     * Samples the current gesture.
+     * @return live flags or the initial flags if native lookup is unavailable
      */
-    Action current(boolean same) {
-        return READER.read(this).effect(same);
+    DragModifiers current() {
+        return READER.read(this);
     }
 
     /**

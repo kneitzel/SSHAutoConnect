@@ -26,14 +26,22 @@ public final class NativeDrop {
         var files = view.selection();
         var actions = view.getCommands();
         var source = new FileDrag.Source(view, files, view.volume(files.getFirst().parent()),
-                new DragModifiers(false, false), UUID.randomUUID().toString());
+                () -> new DragModifiers(false, false), UUID.randomUUID().toString());
         var content = source.content();
         assertEquals(files.getFirst().path(), content.getFiles().getFirst().getAbsolutePath());
         assertTrue(FileDrag.image(view.selectedEntry(), files.size(), "").getWidth() > 25);
         var board = board(content);
         assertFalse(send(target, board, DragEvent.DRAG_OVER, MOVE).isAccepted());
-        if (internal) actions.drag = source;
-        else content.keySet().retainAll(Set.of(DataFormat.FILES));
+        if (internal) {
+            actions.drag = new FileDrag.Source(view, files, source.volume(),
+                    () -> new DragModifiers(true, false), source.id());
+            assertEquals(COPY, send(target, board, DragEvent.DRAG_OVER, MOVE).getAcceptedTransferMode());
+            assertFalse(send(target, board, DragEvent.DRAG_DROPPED, MOVE).isDropCompleted());
+            actions.drag = new FileDrag.Source(view, files, null,
+                    () -> new DragModifiers(false, true), source.id());
+            assertEquals(MOVE, send(target, board, DragEvent.DRAG_OVER, COPY).getAcceptedTransferMode());
+            actions.drag = source;
+        } else content.keySet().retainAll(Set.of(DataFormat.FILES));
         var mode = internal ? MOVE : COPY;
         var hint = target.getScene().lookup(".file-drop-hint");
         var over = send(target, board, DragEvent.DRAG_OVER, internal ? COPY : MOVE);
@@ -48,6 +56,16 @@ public final class NativeDrop {
         assertTrue(send(target, board, DragEvent.DRAG_DROPPED, mode).isDropCompleted());
         if (internal) send(view, board, DragEvent.DRAG_DONE, mode);
         assertNull(actions.drag);
+    }
+
+    /**
+     * Hovers over the picked header without accepting a drop on the tab strip.
+     * @param header inactive file tab
+     */
+    public static void hover(Node header) {
+        var files = new ClipboardContent();
+        files.putFiles(List.of(new java.io.File("test.txt")));
+        assertFalse(send(header, board(files), DragEvent.DRAG_OVER, COPY).isAccepted());
     }
 
     /**

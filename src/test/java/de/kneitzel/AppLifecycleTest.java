@@ -713,9 +713,14 @@ class AppLifecycleTest {
             assertSame(second, left.getScene().getWindow());
             var group = (TabPane) second.getScene().lookup(".tab-pane");
             assertEquals(2, group.getTabs().size());
-            group.getSelectionModel().select(group.getTabs().stream().filter(t -> t.getContent() == left)
+            group.getSelectionModel().select(group.getTabs().stream().filter(t -> t.getContent() == right)
                     .findFirst().orElseThrow());
             var root = second.getScene().getRoot();
+            root.applyCss();
+            root.layout();
+            var peer = group.getTabs().stream().filter(t -> t.getContent() == left).findFirst().orElseThrow();
+            NativeDrop.hover(group.lookup("#" + peer.getId()));
+            assertSame(peer, group.getSelectionModel().getSelectedItem());
             root.applyCss();
             root.layout();
             var selected = group.lookup("#" + group.getSelectionModel().getSelectedItem().getId());

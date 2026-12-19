@@ -11,12 +11,13 @@ import javafx.scene.paint.Color;
 import java.io.File;
 import java.nio.file.FileStore;
 import java.util.*;
+import java.util.function.Supplier;
 
 import static de.kneitzel.runtime.FileOperations.Action;
 
 /** Native file drag source and receiver. Only an OS-delivered drop can change files. */
 final class FileDrag {
-    /** Only an opaque gesture identifier crosses process boundaries for internal transfers. */
+    /** The private format holds only an opaque identifier. Local drags also expose native files. */
     private static final DataFormat SELECTION = new DataFormat("application/x-sshautoconnect-selection");
     /** Receiving or originating browser. */
     private final FilesView owner;
@@ -27,17 +28,24 @@ final class FileDrag {
     /** A header can be outside the receiving browser's subtree. */
     private final EventHandler<DragEvent> hover = this::hover;
     /** Destination advertised by the last accepted drag-over. */
-    private FileLocation advertised;
+    private Offer advertised;
+
+    /**
+     * The precise action and destination shown to the user.
+     * @param folder accepted location
+     * @param mode accepted operation
+     */
+    private record Offer(FileLocation folder, TransferMode mode) {}
 
     /**
      * A live internal gesture. No endpoint or credentials are serialized.
      * @param owner source browser
      * @param files original addresses
      * @param volume cached local file store
-     * @param modifiers keyboard state at drag detection
+     * @param modifiers current keyboard state with drag-start fallback
      * @param id token for matching the cross-window dragboard
      */
-    record Source(FilesView owner, List<FileLocation> files, FileStore volume, DragModifiers modifiers, String id) {
+    record Source(FilesView owner, List<FileLocation> files, FileStore volume, Supplier<DragModifiers> modifiers, String id) {
         /**
          * Advertises native file paths only for local selections.
          * @return transferable data for the system dragboard
@@ -60,7 +68,7 @@ final class FileDrag {
             var source = files.getFirst();
             boolean same = source.target() != null ? source.target() == folder.target()
                     : volume != null && volume.equals(view.volume(folder));
-            return modifiers.current(same) == Action.MOVE ? TransferMode.MOVE : TransferMode.COPY;
+            return modifiers.get().effect(same) == Action.MOVE ? TransferMode.MOVE : TransferMode.COPY;
         }
     }
 
@@ -96,7 +104,7 @@ final class FileDrag {
         var files = owner.selection();
         if (files.isEmpty() || !event.isPrimaryButtonDown()) return;
         var source = new Source(owner, files, owner.volume(files.getFirst().parent()),
-                DragModifiers.initial(event), UUID.randomUUID().toString());
+                DragModifiers.initial(event)::current, UUID.randomUUID().toString());
         var board = owner.startDragAndDrop(TransferMode.COPY_OR_MOVE);
         String suffix = files.getFirst().target() == null ? "" : " · SSHAutoConnect";
         board.setDragView(image(owner.selectedEntry(), files.size(), suffix), -12, -14);
@@ -169,7 +177,7 @@ final class FileDrag {
         var mode = source == null ? TransferMode.COPY : source.mode(owner, folder);
         event.acceptTransferModes(mode);
         if (event.isAccepted()) {
-            advertised = folder;
+            advertised = new Offer(folder, mode);
             hint.setText((mode == TransferMode.MOVE ? "→  Move to " : "+  Copy to ")
                     + owner.locationLabel() + " · " + folder.path());
             hint.setMaxWidth(Math.max(100, owner.getWidth() - 12));
@@ -192,7 +200,7 @@ final class FileDrag {
         var folder = owner.dropAt(event.getTarget());
         var source = actions.drag;
         var mode = event.getTransferMode();
-        boolean accepted = folder != null && folder.equals(advertised) && supported(event.getDragboard())
+        boolean accepted = folder != null && new Offer(folder, mode).equals(advertised) && supported(event.getDragboard())
                 && (mode == TransferMode.COPY || source != null && mode == TransferMode.MOVE);
         clear();
         if (accepted) {
