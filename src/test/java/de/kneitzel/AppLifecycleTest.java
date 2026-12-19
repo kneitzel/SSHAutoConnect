@@ -185,6 +185,36 @@ class AppLifecycleTest {
         return (Button) window.getScene().lookup("#open-device-" + id);
     }
 
+    /**
+     * Exercises the help menu, single window and packaged texts without opening a browser.
+     * @throws Exception if the application cannot start
+     */
+    @Test
+    void aboutShowsLocalNoticesAndRuntime() throws Exception {
+        start(false);
+        Fx.call(() -> {
+            var bar = (MenuBar) stage.getScene().lookup("#mainMenu");
+            assertEquals(System.getProperty("os.name").startsWith("Mac"), bar.isUseSystemMenuBar());
+            var action = menuItem(stage, "About SSH Auto Connect");
+            assertEquals("Help", action.getParentMenu().getText());
+            action.fire();
+            action.fire();
+            var windows = Window.getWindows().stream().filter(AboutWindow.class::isInstance).toList();
+            assertEquals(1, windows.size());
+            var window = windows.getFirst();
+            assertSame(stage, ((Stage) window).getOwner());
+            var tabs = ((TabPane) window.getScene().lookup(".tab-pane")).getTabs();
+            assertEquals(4, tabs.size());
+            assertTrue(((TextArea) tabs.get(1).getContent()).getText().contains("MIT License"));
+            assertTrue(((TextArea) tabs.get(2).getContent()).getText().contains("JediTermFX"));
+            var report = (Label) tabs.get(3).getContent().lookup(".label");
+            assertTrue(report.getText().contains(System.getProperty("java.version")));
+            assertFalse(report.getText().contains("${project.version}"));
+            window.hide();
+            return null;
+        });
+    }
+
     /** A failed SSH login stays in the selected profile's Connection view. */
     @Test
     void connectionFailureBelongsToTheFailingProfile() throws Exception {

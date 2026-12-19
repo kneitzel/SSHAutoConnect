@@ -45,6 +45,19 @@ tests use temporary files and a loopback Apache SSHD server with synthetic crede
 Start with the path that matches the change. The entry points below connect user
 actions to the code that owns their behavior and the tests that exercise it.
 
+### Help and application information
+
+**Help → About SSH Auto Connect** opens a non-modal window from the macOS
+menu bar or the main window on Windows and Linux. The **System** tab copies
+only the application version, Java and JavaFX versions, OS and architecture.
+
+[SSHAutoConnect.java](src/main/java/de/kneitzel/SSHAutoConnect.java) owns
+one [AboutWindow](src/main/java/de/kneitzel/AboutWindow.java) at a time.
+The build bundles the [license](LICENSE.md) and
+[third-party notices](THIRD-PARTY-LICENSES.md) for offline reading.
+[AppLifecycleTest](src/test/java/de/kneitzel/AppLifecycleTest.java)
+exercises the menu and checks the bundled texts.
+
 ### SSH connection lifecycle
 
 - **Entry point.** [SSHAutoConnect.java](src/main/java/de/kneitzel/SSHAutoConnect.java)
@@ -526,7 +539,7 @@ Vernacular 1.21. The packaged app was tested with TigerVNC 1.15.0 over SSH.
 Application settings include Start in system tray (off by default) and the cleanup
 deadline. Window close hides only after successful tray installation. Unavailable
 tray or required startup interaction keeps the application accessible. Open/Quit
-are available in the tray, and Quit is also in the JavaFX window. Native macOS Quit
+are available in the tray. The application menu also offers Quit. Native macOS Quit
 uses the same unsaved-edit and cleanup path.
 
 Build the self-contained application on the target platform. App-image

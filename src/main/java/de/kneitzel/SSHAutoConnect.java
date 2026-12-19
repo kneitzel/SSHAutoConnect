@@ -34,6 +34,8 @@ import java.util.function.*;
 
 /** JavaFX application; persisted settings, editor drafts and active sessions are separate. */
 public class SSHAutoConnect extends Application {
+    /** Single non-modal information window owned by the main stage. */
+    private AboutWindow about;
     /** Main docking destination shared by connection and session views. */
     private static final DockTarget SESSION_AREA = DockTarget.area("sessions");
     /** Identifies the reusable connection controls in the workspace. */
@@ -307,7 +309,9 @@ public class SSHAutoConnect extends Application {
             rightSplit.setDisable(splitTarget(Side.RIGHT).isEmpty());
             downSplit.setDisable(splitTarget(Side.BOTTOM).isEmpty());
         });
-        var menuBar = new MenuBar(application, profile, view);
+        var help = new Menu("Help", null, menuItem("About SSH Auto Connect", this::showAbout));
+        var menuBar = new MenuBar(application, profile, view, help);
+        menuBar.setUseSystemMenuBar(System.getProperty("os.name").startsWith("Mac"));
         menuBar.setId("mainMenu");
         root.setTop(menuBar);
         backgroundConnectionMessage.setId("backgroundConnectionMessage");
@@ -422,9 +426,7 @@ public class SSHAutoConnect extends Application {
                                                         && !recovery) stage.hide();
                                             } catch (Exception e) {
                                                 stage.show();
-                                                status.setText(
-                                                        "Tray unavailable. Use Quit in this"
-                                                                + " window.");
+                                                status.setText("Tray unavailable. Use Application → Quit.");
                                             }
                                             if (!migration && !recovery) autoConnect();
                                             refresh();
@@ -439,6 +441,24 @@ public class SSHAutoConnect extends Application {
                 2,
                 2,
                 TimeUnit.SECONDS);
+    }
+
+    /** Opens the local notices or brings the existing information window to the front. */
+    private void showAbout() {
+        if (about == null) {
+            try {
+                about = new AboutWindow(stage, getHostServices()::showDocument);
+                about.setOnHidden(event -> about = null);
+            } catch (IOException failure) {
+                var alert = new Alert(Alert.AlertType.ERROR, "Could not read the application notices.");
+                alert.initOwner(stage);
+                alert.show();
+                return;
+            }
+        }
+        about.setIconified(false);
+        about.show();
+        about.toFront();
     }
 
     /**
