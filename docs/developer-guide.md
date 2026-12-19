@@ -169,7 +169,10 @@ reads the copy and move flags through JNA because JavaFX supplies a proposed
 transfer mode without the keys. It uses CoreGraphics, User32 or GTK 3 and
 falls back to the flags at drag detection if unavailable. Only a drop on the
 advertised folder submits a batch. Never delete sources on drag-done. An
-external receiver may handle the supplied paths itself.
+external receiver may handle the supplied paths itself. Consume the internal
+gesture when the drop is accepted. Refresh after the batch settles, evict
+inactive source branches on moves and let the parent listing rediscover
+anything left behind by a skipped conflict.
 
 [ExportButton](../src/main/java/de/kneitzel/ui/ExportButton.java) starts
 [FileExport](../src/main/java/de/kneitzel/runtime/FileExport.java) explicitly

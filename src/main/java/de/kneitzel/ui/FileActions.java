@@ -49,11 +49,12 @@ public final class FileActions {
 
     /**
      * Reconciles visible files after internal transfers or an external move.
+     * @param action operation affecting the source
      * @param sources captured paths
      * @param destination internal target or null for removal
      */
-    void refresh(List<FileLocation> sources, FileLocation destination) {
-        for (var view : views) view.refreshAffected(sources, destination);
+    void refresh(Action action, List<FileLocation> sources, FileLocation destination) {
+        for (var view : views) view.refreshAffected(sources, destination, action != Action.COPY);
     }
 
     /**
@@ -113,7 +114,7 @@ public final class FileActions {
         owner.revealQueue();
         batch.getCompletion().whenComplete((ignored, failure) -> Platform.runLater(() -> {
             active.remove(batch);
-            refresh(sources, destination);
+            refresh(action, sources, destination);
             if (failure != null && !batch.isCancelled()) Fx.error(Fx.message(failure));
         }));
     }

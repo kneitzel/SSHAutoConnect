@@ -572,7 +572,7 @@ public final class FilesView extends BorderPane implements AutoCloseable {
 
         /** Forgets removed descendants and their in-flight reads. */
         private void evict() {
-            known.remove(path.path());
+            known.remove(path.path(), this);
             if (loading != null) {
                 requests.remove(loading);
                 loading.cancel();
@@ -707,15 +707,25 @@ public final class FilesView extends BorderPane implements AutoCloseable {
      * Reloads affected directories without superseding a newer navigation.
      * @param sources captured original entries
      * @param destination selected destination, null for deletion
+     * @param removal whether the operation may have removed the sources
      */
-    void refreshAffected(List<FileLocation> sources, FileLocation destination) {
+    void refreshAffected(List<FileLocation> sources, FileLocation destination, boolean removal) {
         if (closed || offline.isVisible()) return;
         var changed = new HashSet<FileLocation>();
         var trees = new HashSet<FileLocation>();
         if (destination != null) changed.add(destination);
         for (var file : sources) {
-            changed.add(file.parent());
-            trees.add(file);
+            if (removal) {
+                changed.add(file.parent());
+                trees.add(file);
+                var branch = known.get(file.path());
+                if (branch != null && branch.path.equals(file)
+                        && (directory == null || !affected(directory, Set.of(), Set.of(file)))) {
+                    // The parent listing decides whether a moved or partially skipped branch survived.
+                    branch.setExpanded(false);
+                    branch.evict();
+                }
+            }
             if (destination != null) {
                 try {
                     trees.add(destination.child(file.name()));

@@ -654,6 +654,7 @@ class AppLifecycleTest {
         for (String name : List.of("Notes.md", "Settings.properties", "Report.pdf", "Project.docx", "data.json"))
             Files.writeString(inbox.resolve(name), "fixture");
         Files.createDirectory(inbox.resolve("Documents"));
+        Files.writeString(inbox.resolve("Documents/nested.txt"), "nested");
         start(config, (settings, credentials) -> fail());
         Fx.call(() -> {
             menuItem(stage, "New file window").fire();
@@ -690,10 +691,14 @@ class AppLifecycleTest {
                     && c.getItem() instanceof FileEntry entry && entry.name().equals("Test.java"))
                     .map(ListCell.class::cast).findFirst().orElseThrow();
             list.getSelectionModel().clearAndSelect(source.getIndex());
+            list.getSelectionModel().select(0);
             NativeDrop.deliver(left, right.lookup("#entries"), true);
             return null;
         });
-        waitUntil(() -> Files.exists(outbox.resolve("Test.java")) && !Files.exists(inbox.resolve("Test.java")));
+        waitUntil(() -> Files.exists(outbox.resolve("Test.java")) && !Files.exists(inbox.resolve("Test.java"))
+                && Files.exists(outbox.resolve("Documents/nested.txt")) && !Files.exists(inbox.resolve("Documents"))
+                && Fx.call(() -> ((Label) right.lookup("#message")).getText().equals("2 items")));
+        NativeDrop.assertNoScan(left, inbox.resolve("Documents"));
         Fx.call(() -> {
             var source = (TabPane) first.getScene().lookup(".tab-pane");
             var target = (TabPane) second.getScene().lookup(".tab-pane");

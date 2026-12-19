@@ -51,6 +51,16 @@ public final class NativeDrop {
     }
 
     /**
+     * Checks the queue for reads of a source branch after it was removed.
+     * @param source browser that initiated the move
+     * @param removed original directory
+     */
+    public static void assertNoScan(FilesView source, java.nio.file.Path removed) {
+        var rows = source.getCommands().getQueue().rows();
+        assertFalse(rows.stream().anyMatch(row -> row.name().equals("List " + removed)), rows::toString);
+    }
+
+    /**
      * Fires a picked-node event with a deliberately unrelated screen position.
      * @param target selected recipient
      * @param board simulated dragboard

@@ -199,8 +199,11 @@ final class FileDrag {
             var files = source != null ? source.files() : event.getDragboard().getFiles().stream()
                     .map(file -> new FileLocation(null, file.getAbsolutePath())).toList();
             accepted = !files.isEmpty();
-            if (accepted) actions.submit(source == null ? owner : source.owner(),
-                    mode == TransferMode.MOVE ? Action.MOVE : Action.COPY, files, folder);
+            if (accepted) {
+                actions.drag = null;
+                actions.submit(source == null ? owner : source.owner(),
+                        mode == TransferMode.MOVE ? Action.MOVE : Action.COPY, files, folder);
+            }
         }
         event.setDropCompleted(accepted);
         event.consume();
@@ -213,7 +216,7 @@ final class FileDrag {
     private void done(DragEvent event) {
         var source = actions.drag;
         if (source != null && source.owner() == owner && event.getTransferMode() == TransferMode.MOVE
-                && source.files().getFirst().target() == null) actions.refresh(source.files(), null);
+                && source.files().getFirst().target() == null) actions.refresh(Action.MOVE, source.files(), null);
         stop();
     }
 
