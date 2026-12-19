@@ -1,5 +1,10 @@
 # Changes
 
+## 1.1.3-SNAPSHOT
+
+- Use the system menu bar on macOS and the main window menu on Windows and Linux.
+- Open **Help → About SSH Auto Connect** for the version, offline notices and a copyable system summary.
+
 ## 1.1.2
 
 - Open multiple local and SSH file windows with configurable locations, lazy trees, type icons and list or icon views.

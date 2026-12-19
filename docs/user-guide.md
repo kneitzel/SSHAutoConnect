@@ -37,7 +37,13 @@ before setting up any connection.
 | View → Split Right or Split Down | Moves the active tab into an adjacent group when the group can be split. |
 | Connection → SSH tools | Opens terminals and file browsers or runs configured commands. |
 | Connection → Devices | Opens the selected profile's named desktops or consoles. |
+| Help → About SSH Auto Connect | Shows the application version, project link, license, third-party notices and system information. |
 | Application → Quit | Handles unsaved changes and shuts down active sessions and helpers. |
+
+On macOS, use the menu bar at the top of the screen. On Windows and Linux,
+use the menu bar in the main window. To share the version details, choose
+**Help → About SSH Auto Connect → System → Copy system information**.
+The copy excludes profiles, connections and file paths.
 
 **Save** applies an edit to future sessions. If offered, reconnect to use the
 new settings immediately. **Cancel** discards the draft. Removing a profile
