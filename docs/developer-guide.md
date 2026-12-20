@@ -1,5 +1,6 @@
 # SSH Auto Connect developer guide
 
+Use the [product handbook](README.md#tasks-and-contracts) to trace a rule into source and tests.
 Start with the [user workflows](user-guide.md), [source map](../README.md#code-map)
 and [project instructions](../AGENTS.md). The application is a JavaFX desktop
 client. It owns profile data, session coordination and views. NeitzelLib
@@ -238,7 +239,7 @@ dismissible during disconnect and docking changes.
 | Area | Entry points and invariants |
 | --- | --- |
 | Terminal | [SshTerminalView](../src/main/java/de/kneitzel/ui/SshTerminalView.java), SshTerminalWidget and SshTtyConnector coordinate JediTermFX, PTY dimensions, input and asynchronous shell close. TerminalLauncher starts external clients without passing stored credentials. |
-| X11 | [ProfileX11](../src/main/java/de/kneitzel/runtime/ProfileX11.java) manages forwarding on ordinary shells. X11Terminal and X11Opening handle separate terminal attempts. PrivateX11Shell and PrivateDisplay own SSHJ and the WeirdX helper. LocalX11Server and WindowsX11 handle local display probing. Preserve trust policy, cookie isolation, helper cleanup and fallback diagnostics. |
+| X11 | [ProfileX11](../src/main/java/de/kneitzel/runtime/ProfileX11.java) manages forwarding on ordinary shells. X11Terminal and X11Opening handle separate terminal attempts. PrivateX11Shell and PrivateDisplay coordinate SSHJ and the forwarded streams. [LocalX11Server](../src/main/java/de/kneitzel/runtime/LocalX11Server.java) starts the standalone WeirdX process over a private Unix-domain socket. WindowsX11 handles Windows system display checks. Preserve trust policy, cookie isolation, helper cleanup and fallback diagnostics. |
 | Remote desktop | [RdpSessionView](../src/main/java/de/kneitzel/ui/RdpSessionView.java) owns attempts, certificate checks and the RDP surface. VncSessionView uses VncConnection and VncDesktopView. Close the route lease after cancellation, failure, disconnect or tab close. SessionFullScreen detaches a session when it needs a dedicated window. |
 | IP-KVM | [KvmSessionView](../src/main/java/de/kneitzel/ui/KvmSessionView.java) owns the browser view. CefRuntime manages shared native state. Wait for individual browser cleanup before global shutdown. The shipped runtime has no Chromium sandbox. |
 | Keyboard | [SessionKeyboard](../src/main/java/de/kneitzel/input/SessionKeyboard.java) and CommittedText interpret input once per session. RdpKeyboard maps target layouts. KeyboardRulesPane, KeyboardRuleDialog and KeyboardRulePreview edit and validate replacements. Check each surface for duplicate typed events and stuck modifiers. |

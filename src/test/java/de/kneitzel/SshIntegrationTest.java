@@ -931,4 +931,103 @@ class SshIntegrationTest {
             assertTrue(t.execute(command, new AtomicBoolean(), Long.MAX_VALUE).succeeded());
         }
     }
+
+    /**
+     * Drags a real SFTP export between processes on a reserved display, then closes the Files view.
+     * @throws Exception if setup, native drag, readback or shutdown fails
+     */
+    @Test @Timeout(45)
+    @EnabledIfSystemProperty(named = "ssh.disposableDisplay", matches = "true")
+    void delayedNativeExport() throws Exception {
+        ComponentTest.toolkit();
+        byte[] expected = {0, 1, 2, 3, 10, 13, 127, -1};
+        var original = Files.write(remote.resolve("snapshot.bin"), expected);
+        var factory = JschTransport.factory(temp.resolve("known_hosts"), (host, key) -> true);
+        var actions = new de.kneitzel.ui.FileActions(new FileQueue(2));
+        var receiver = de.kneitzel.ui.DelayedReceiver.class;
+        var peer = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                "-cp", Path.of(receiver.getProtectionDomain().getCodeSource().getLocation().toURI()).toString(),
+                receiver.getName()).redirectError(ProcessBuilder.Redirect.INHERIT).start();
+        try (var coordinator = new TargetCoordinator(target, factory, snapshot -> {});
+             var replies = peer.inputReader(); var permit = peer.outputWriter()) {
+            assertEquals("ready", replies.readLine());
+            coordinator.connect(new Credentials("fixture-password", "")).get(5, TimeUnit.SECONDS);
+            var view = de.kneitzel.ui.Fx.call(() -> {
+                var place = new de.kneitzel.ui.FilesView.Place("Fixture", "/", coordinator);
+                var files = new de.kneitzel.ui.FilesView(actions, List.of(place), coordinator, () -> {}, name -> {});
+                var stage = new javafx.stage.Stage();
+                stage.setScene(new javafx.scene.Scene(files, 860, 560));
+                stage.setX(25);
+                stage.setY(40);
+                stage.show();
+                return files;
+            });
+            var button = de.kneitzel.ui.Fx.call(() -> (javafx.scene.control.Button) view.lookup("#exportFiles"));
+            for (int i = 0; i < 100; i++) {
+                if (de.kneitzel.ui.Fx.call(() -> {
+                    var list = (javafx.scene.control.ListView<?>) view.lookup("#entries");
+                    if (list.getItems().size() != 1) return false;
+                    list.getSelectionModel().select(0);
+                    button.fire();
+                    return true;
+                })) break;
+                Thread.sleep(50);
+            }
+            for (int i = 0; i < 100 && !de.kneitzel.ui.Fx.call(() ->
+                    button.getText().startsWith("Drag to other apps")); i++) Thread.sleep(50);
+            var point = de.kneitzel.ui.Fx.call(() -> {
+                assertTrue(button.getText().startsWith("Drag to other apps"), button.getText());
+                return button.localToScreen(button.getWidth() / 2, button.getHeight() / 2);
+            });
+            var robot = new java.awt.Robot();
+            int x = (int) point.getX(), y = (int) point.getY();
+            robot.mouseMove(x, y);
+            robot.delay(150);
+            robot.mousePress(java.awt.event.InputEvent.BUTTON1_DOWN_MASK);
+            try {
+                for (int i = 1; i <= 50; i++) {
+                    robot.mouseMove(x + (1150 - x) * i / 50, y + (250 - y) * i / 50);
+                    robot.delay(30);
+                }
+                robot.delay(300);
+            } finally {
+                robot.mouseRelease(java.awt.event.InputEvent.BUTTON1_DOWN_MASK);
+            }
+            var offered = Path.of(replies.readLine());
+            assertEquals("snapshot.bin", offered.getFileName().toString());
+            assertNotEquals(original, offered);
+            de.kneitzel.ui.Fx.call(() -> {
+                view.close();
+                view.getScene().getWindow().hide();
+                return null;
+            });
+            permit.write(offered + System.lineSeparator());
+            permit.flush();
+            assertEquals(HexFormat.of().formatHex(expected), replies.readLine());
+            assertTrue(peer.waitFor(5, TimeUnit.SECONDS));
+            assertEquals(0, peer.exitValue());
+            assertArrayEquals(expected, Files.readAllBytes(original));
+            assertArrayEquals(expected, Files.readAllBytes(offered));
+            de.kneitzel.ui.Fx.call(actions::shutdown).get(5, TimeUnit.SECONDS);
+            assertFalse(Files.exists(offered));
+        } finally {
+            peer.destroyForcibly();
+            de.kneitzel.ui.Fx.call(actions::shutdown).get(5, TimeUnit.SECONDS);
+        }
+    }
+
+    /**
+     * Tests both SAN identities with JVM-local trust in an isolated fork.
+     * @throws Exception if setup or the desktop check fails
+     */
+    @Test @Timeout(50)
+    @EnabledIfSystemProperty(named = "ssh.isolatedTrust", matches = "true")
+    void validatesRoutedWindowsIdentity() throws Exception {
+        ComponentTest.toolkit();
+        var factory = JschTransport.factory(temp.resolve("known_hosts"), (host, key) -> true);
+        try (var coordinator = new TargetCoordinator(target, factory, snapshot -> {})) {
+            coordinator.connect(new Credentials("fixture-password", "")).get(5, TimeUnit.SECONDS);
+            new RoutedIdentity().check(coordinator, temp);
+        }
+    }
 }

@@ -1351,4 +1351,79 @@ class AppLifecycleTest {
             throw new RuntimeException(e);
         }
     }
+
+    /**
+     * Uses the platform clipboard on a reserved desktop, then rejects the next write at its peer.
+     * @throws Exception if menu navigation or clipboard verification fails
+     */
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named = "ssh.disposableDisplay", matches = "true")
+    void aboutClipboardResult() throws Exception {
+        start(false);
+        var point = Fx.call(() -> {
+            stage.toFront();
+            var menu = stage.getScene().lookup("#mainMenu").lookupAll(".menu-button").stream()
+                    .filter(n -> n instanceof MenuButton b && "Help".equals(b.getText())).findFirst().orElseThrow();
+            return menu.localToScreen(menu.getBoundsInLocal());
+        });
+        var robot = new java.awt.Robot();
+        robot.mouseMove((int) point.getCenterX(), (int) point.getCenterY());
+        robot.mousePress(java.awt.event.InputEvent.BUTTON1_DOWN_MASK);
+        robot.mouseRelease(java.awt.event.InputEvent.BUTTON1_DOWN_MASK);
+        waitUntil(() -> Fx.call(() -> menuItem(stage, "About SSH Auto Connect").getParentMenu().isShowing()));
+        robot.keyPress(java.awt.event.KeyEvent.VK_DOWN);
+        robot.keyRelease(java.awt.event.KeyEvent.VK_DOWN);
+        robot.keyPress(java.awt.event.KeyEvent.VK_ENTER);
+        robot.keyRelease(java.awt.event.KeyEvent.VK_ENTER);
+        waitUntil(() -> Fx.call(() -> Window.getWindows().stream().anyMatch(AboutWindow.class::isInstance)));
+        var peer = javafx.scene.input.Clipboard.class.getDeclaredField("peer");
+        peer.setAccessible(true);
+        Fx.call(() -> {
+            var window = Window.getWindows().stream().filter(AboutWindow.class::isInstance).findFirst().orElseThrow();
+            var tabs = (TabPane) window.getScene().lookup(".tab-pane");
+            var tab = tabs.getTabs().stream().filter(t -> "System".equals(t.getText())).findFirst().orElseThrow();
+            tabs.getSelectionModel().select(tab);
+            var contents = (javafx.scene.layout.VBox) tab.getContent();
+            var copy = (Button) contents.getChildren().get(1);
+            var status = (Label) contents.getChildren().get(2);
+            assertEquals("Copy system information", copy.getText());
+            String expected = String.join("\n",
+                    "SSH Auto Connect " + ResourceBundle.getBundle("de.kneitzel.Build").getString("version"),
+                    "Java " + System.getProperty("java.version"), "JavaFX " + System.getProperty("javafx.version"),
+                    System.getProperty("os.name") + " " + System.getProperty("os.version")
+                            + " (" + System.getProperty("os.arch") + ")");
+            var clipboard = javafx.scene.input.Clipboard.getSystemClipboard();
+            copy.fire();
+            assertEquals("System information copied.", status.getText());
+            assertEquals(expected, clipboard.getString());
+            var sentinel = new javafx.scene.input.ClipboardContent();
+            sentinel.putString("isolated marker");
+            assertTrue(clipboard.setContent(sentinel));
+            var rejected = new java.util.concurrent.atomic.AtomicInteger();
+            try {
+                Object original = peer.get(clipboard);
+                var stub = java.lang.reflect.Proxy.newProxyInstance(peer.getType().getClassLoader(),
+                        new Class<?>[]{peer.getType()}, (proxy, method, args) -> {
+                            if ("putContent".equals(method.getName())) {
+                                rejected.incrementAndGet();
+                                return false;
+                            }
+                            return method.invoke(original, args);
+                        });
+                try {
+                    peer.set(clipboard, stub);
+                    copy.fire();
+                } finally {
+                    peer.set(clipboard, original);
+                }
+            } catch (IllegalAccessException error) {
+                throw new AssertionError(error);
+            }
+            assertEquals(1, rejected.get());
+            assertEquals("Clipboard unavailable.", status.getText());
+            assertEquals("isolated marker", clipboard.getString());
+            window.hide();
+            return null;
+        });
+    }
 }
