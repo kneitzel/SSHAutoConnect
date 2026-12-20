@@ -36,6 +36,6 @@ If preparation fails inspect free space and the file queue. Changing selection d
 | Rule | Source | Check and remaining work |
 | --- | --- | --- |
 | DRAG-01 | [DragModifiers](../../src/main/java/de/kneitzel/ui/DragModifiers.java) | [FileDragTest 13-19](../../src/test/java/de/kneitzel/ui/FileDragTest.java#L13-L19) · Complete |
-| DRAG-02 | [FileActions 123-154](../../src/main/java/de/kneitzel/ui/FileActions.java#L123-L154) | No direct assertion · Missing. Run a delayed external reader after tab close and check cleanup after normal Quit on each platform. |
+| DRAG-02 | [FileActions 123-154](../../src/main/java/de/kneitzel/ui/FileActions.java#L123-L154) | **Partial** · [delayedNativeExport](../../src/test/java/de/kneitzel/SshIntegrationTest.java) (aeb4b02, Linux ARM64, Temurin 25, JavaFX 27.0.1.1, Xvfb and Openbox, loopback SFTP) · A separate AWT process accepted the SFTP drag, waited for FilesView.close, then read all eight bytes. The remote original matched. FileActions.shutdown removed the snapshot. Repeat through normal application Quit on the supported desktops. |
 
 [Return to the handbook](../README.md)

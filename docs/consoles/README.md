@@ -34,6 +34,6 @@ If the tab cannot reach the device, verify address and reachability before closi
 | --- | --- | --- |
 | KVM-01 | [KvmEndpoint](../../src/main/java/de/kneitzel/model/KvmEndpoint.java) | [RepositoryTest 305-327](../../src/test/java/de/kneitzel/RepositoryTest.java#L305-L327) · Complete |
 | KVM-02 | [SSHAutoConnect 838-913](../../src/main/java/de/kneitzel/SSHAutoConnect.java#L838-L913) | [AppLifecycleTest 1268-1305](../../src/test/java/de/kneitzel/AppLifecycleTest.java#L1268-L1305) · Complete |
-| KVM-03 | [KvmSessionView 137-170](../../src/main/java/de/kneitzel/ui/KvmSessionView.java#L137-L170) | No direct assertion · Missing. Use a controlled page in two packaged consoles and verify login isolation, reopening and browser cleanup. |
+| KVM-03 | [KvmSessionView 137-170](../../src/main/java/de/kneitzel/ui/KvmSessionView.java#L137-L170) | **Complete** · [PackagedKvmCheck](../../src/test/java/de/kneitzel/PackagedKvmCheck.java) (aeb4b02, macOS 27.2.1 ARM64, isolated copy of app image 1.1.3, bundled CEFFX, loopback HTTP) · A and B started signed out. Reloads kept distinct session markers. Reopening A started signed out and left B intact. Three close callbacks released all three native context handles before Quit. |
 
 [Return to the handbook](../README.md)

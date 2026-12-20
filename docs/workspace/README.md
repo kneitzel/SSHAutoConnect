@@ -38,6 +38,6 @@ A hidden main window may be accessible from the tray's Open action. If the tray 
 | WORKSPACE-01 | [SSHAutoConnect 471-503](../../src/main/java/de/kneitzel/SSHAutoConnect.java#L471-L503) | [AppLifecycleTest 615-668](../../src/test/java/de/kneitzel/AppLifecycleTest.java#L615-L668) · Complete |
 | WORKSPACE-02 | [AboutWindow 48-89](../../src/main/java/de/kneitzel/AboutWindow.java#L48-L89) | [AppLifecycleTest 193-213](../../src/test/java/de/kneitzel/AppLifecycleTest.java#L193-L213) · Complete |
 | WORKSPACE-03 | [SSHAutoConnect 390-434](../../src/main/java/de/kneitzel/SSHAutoConnect.java#L390-L434) | [AppLifecycleTest 1326-1329](../../src/test/java/de/kneitzel/AppLifecycleTest.java#L1326-L1329) · Complete |
-| WORKSPACE-04 | [AboutWindow 48-62](../../src/main/java/de/kneitzel/AboutWindow.java#L48-L62) | No direct assertion · Missing. Check the real menu invocation, both clipboard return values and the exact copied fields on each supported desktop. |
+| WORKSPACE-04 | [AboutWindow 48-62](../../src/main/java/de/kneitzel/AboutWindow.java#L48-L62) | **Partial** · [aboutClipboardResult](../../src/test/java/de/kneitzel/AppLifecycleTest.java) (aeb4b02, Linux ARM64, Temurin 25, JavaFX 27.0.1.1, Xvfb with Openbox) · Native Help navigation opened About. The clipboard matched all four lines and the success label. When the clipboard rejected the second write, the label changed to `Clipboard unavailable.` The sentinel stayed unchanged. Repeat on the supported desktops, including the macOS system menu. |
 
 [Return to the handbook](../README.md)
