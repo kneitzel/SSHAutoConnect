@@ -4,7 +4,7 @@ Run `./prototypes/private-x11/verify.sh` from the application checkout with
 JDK 25, Docker, Bash, ssh-keygen, openssl, nc and lsof. The script builds the
 sibling WeirdX checkout (override with `WEIRDX_CHECKOUT`), packages its standalone
 server and runs the test module against that executable. Record the revision of the
-checkout for each run. The [current integration](../../docs/private-display/README.md)
+checkout for each run. The [current integration](../../docs/USER_GUIDE.md#operate-the-weirdx-process)
 uses the WeirdX 2.0.0 standalone server. No credentials, DISPLAY,
 sshd, xauth, X server or X11 libraries from the workstation are needed for
 the login or Xlib checks. The disposable container binds SSH to a dynamic

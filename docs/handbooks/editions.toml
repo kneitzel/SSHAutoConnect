@@ -1,85 +1,37 @@
-# Reading order and approved local destinations. Paths are relative to the project root.
-
 [user]
 title = "User guide"
 lang = "en"
-sections = [
-    "profiles.use",
-    "identity.use",
-    "connections.use",
-    "commands.use",
-    "navigation.use",
-    "transfers.use",
-    "drag.use",
-    "shell.use",
-    "forwarding.use",
-    "private-display.use",
-    "keyboard.use",
-    "desktop.use",
-    "consoles.use",
-    "workspace.use",
-    "package.use",
-]
+contents = "docs/USER_GUIDE.md"
 references = [
     "README.md#optional-private-display-server",
     "README.md#tray-and-distribution",
     "README.md#vnc-over-ssh",
     "README.md#x11-forwarding",
-    "docs/developer-guide.md#build-and-run",
-    "docs/user-guide.md#authentication-and-storage",
+    "docs/DEVELOPMENT.md#build-and-run",
+    "docs/USER_GUIDE.md#authentication-and-storage",
 ]
 
 [operator]
 title = "Operations and troubleshooting"
 lang = "en"
-sections = [
-    "profiles.ops",
-    "identity.ops",
-    "connections.ops",
-    "commands.ops",
-    "navigation.ops",
-    "transfers.ops",
-    "drag.ops",
-    "shell.ops",
-    "forwarding.ops",
-    "private-display.ops",
-    "keyboard.ops",
-    "desktop.ops",
-    "consoles.ops",
-    "workspace.ops",
-    "package.ops",
-]
+contents = "docs/OPERATIONS.md"
 references = [
     "README.md#ip-kvm-consoles",
-    "docs/user-guide.md#conflicts-progress-and-interruptions",
-    "docs/user-guide.md#dragging-between-applications",
+    "docs/USER_GUIDE.md#conflicts-progress-and-interruptions",
+    "docs/USER_GUIDE.md#dragging-between-applications",
     "src/test/java/de/kneitzel/NativeKeyStoreTest.java#L25",
 ]
 
 [developer]
 title = "Developer guide"
 lang = "en"
-sections = [
-    "profiles.design",
-    "identity.design",
-    "connections.design",
-    "commands.design",
-    "navigation.design",
-    "transfers.design",
-    "drag.design",
-    "shell.design",
-    "forwarding.design",
-    "private-display.design",
-    "keyboard.design",
-    "desktop.design",
-    "consoles.design",
-    "workspace.design",
-    "package.design",
+contents = "docs/DEVELOPMENT.md"
+link_only = [
+    "private-display.use",
 ]
 references = [
     ".github/scripts/kvm-smoke.html",
     ".github/workflows/native-build.yml",
-    "docs/private-display/README.md",
     "pom.xml",
     "prototypes/private-x11/README.md",
     "scripts/Build.java#L30-L78",
@@ -157,20 +109,4 @@ references = [
 [specification]
 title = "Functional specification"
 lang = "en"
-chapters = [
-    "docs/profiles/README.md",
-    "docs/identity/README.md",
-    "docs/connections/README.md",
-    "docs/commands/README.md",
-    "docs/navigation/README.md",
-    "docs/transfers/README.md",
-    "docs/drag/README.md",
-    "docs/shell/README.md",
-    "docs/forwarding/README.md",
-    "docs/private-display/README.md",
-    "docs/keyboard/README.md",
-    "docs/desktop/README.md",
-    "docs/consoles/README.md",
-    "docs/workspace/README.md",
-    "docs/package/README.md",
-]
+chapters = ["docs/SPECIFICATION.md"]
