@@ -4,6 +4,8 @@
 
 Choose the affected workflow. Check what was persisted before retrying a write.
 
+Platform acceptance · [Run desktop checks](#run-desktop-checks)
+
 ## Contents
 
 1. [Create, migrate and recover profiles](#create-migrate-and-recover-profiles)
@@ -122,3 +124,25 @@ A hidden main window may be accessible from the tray's Open action. If the tray 
 <!-- relates: PACKAGE-01 PACKAGE-02 PACKAGE-03 -->
 
 For early exit check the launcher log, platform architecture, native libraries and complete bundle layout. For a surviving application with browser failures check the CEF helper and runtime files. For an isolated display failure check whether the selected package includes WeirdX, then the explicit launcher path. A separate display failure need not prevent ordinary SSH. Verify an approved replacement bundle on its target platform before removing the old one.
+
+## Run desktop checks
+
+Use a dedicated graphical test account on Linux x64, Windows x64 or macOS ARM64.
+Reserve a 1600 × 1000 desktop with English menus, normal scaling, an empty
+clipboard and no other activity. macOS requires accessibility permission for
+the test process and access to System Events. Use a graphical session that
+permits native input. From the project root run
+`python3 scripts/check-desktop.py --disposable-desktop`. Add `--offline`
+with cached build inputs. The command overwrites the clipboard and moves
+the pointer. It starts a separate test JVM for each case and rejects stale,
+missing, failed or skipped results.
+
+- **WORKSPACE-04/A** opens Help through the native menu, checks all four
+  clipboard lines and success feedback, then simulates a rejected write at
+  the clipboard peer. The error must replace success and preserve a sentinel.
+- **DRAG-02/A** uses loopback SFTP and a separate AWT process. The receiver
+  first reads the eight bytes after tab closure. The original and snapshot
+  must match until Application → Quit removes the snapshot.
+
+Record revision, platform, desktop and the two Surefire results separately.
+Delete the synthetic clipboard contents and close the test account afterwards.

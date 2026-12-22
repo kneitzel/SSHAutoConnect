@@ -404,7 +404,7 @@ class AppLifecycleTest {
     }
 
     /** Invokes the real Quit action in a standalone JavaFX test run. */
-    private void quitForQualification() {
+    void quitForQualification() {
         quitTest = true;
         Fx.call(() -> {
             menuItem(stage, "Quit").fire();
@@ -925,6 +925,57 @@ class AppLifecycleTest {
     }
 
     /**
+     * Opens a real docked Files tab with the application's own export queue.
+     * @param directory isolated configuration home
+     * @param target loopback SSH endpoint
+     * @param factory local fixture transport
+     * @return the connected tab
+     * @throws Exception on configuration, login or layout failure
+     */
+    FilesView openExport(Path directory, SshConfig target, SshTransport.Factory factory) throws Exception {
+        temp = directory;
+        var config = RepositoryTest.config();
+        var ssh = config.getProfiles().getFirst().sshTarget();
+        ssh.setHostname(target.getHostname());
+        ssh.setUsername(target.getUsername());
+        ssh.setPort(target.getPort());
+        ssh.setPrivateKeyPath(temp.toString());
+        ssh.setAutoConnect(true);
+        config.setFileRoots(List.of(temp.toString()));
+        start(config, factory);
+        waitUntil(() -> Fx.call(() -> !button(stage, "Files").isDisabled()));
+        Fx.call(() -> {
+            button(stage, "Files").fire();
+            return null;
+        });
+        waitUntil(() -> Fx.call(() -> browsers().size() == 1));
+        return Fx.call(() -> {
+            var files = browsers().getFirst();
+            assertNotNull(files.targetId());
+            var host = (Stage) files.getScene().getWindow();
+            host.setWidth(880);
+            host.setHeight(600);
+            host.setX(25);
+            host.setY(50);
+            host.toFront();
+            return files;
+        });
+    }
+
+    /**
+     * Closes the actual docked tab before the external receiver may read.
+     * @param files tab content
+     * @throws Exception if closing fails
+     */
+    static void closeExport(FilesView files) throws Exception {
+        var tab = Fx.call(() -> files.getScene().getRoot().lookupAll(".tab-pane").stream()
+                .map(TabPane.class::cast).flatMap(pane -> pane.getTabs().stream())
+                .filter(item -> item.getContent() == files).findFirst().orElseThrow());
+        closeTab(tab);
+        waitUntil(() -> Fx.call(() -> browsers().isEmpty()));
+    }
+
+    /**
      * Finds live file views across all hosts.
      * @return visible and background file tabs
      */
@@ -1358,23 +1409,52 @@ class AppLifecycleTest {
      */
     @Test
     @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named = "ssh.disposableDisplay", matches = "true")
+    @Tag("WORKSPACE-04")
     void aboutClipboardResult() throws Exception {
         start(false);
-        var point = Fx.call(() -> {
+        Fx.call(() -> {
             stage.toFront();
-            var menu = stage.getScene().lookup("#mainMenu").lookupAll(".menu-button").stream()
-                    .filter(n -> n instanceof MenuButton b && "Help".equals(b.getText())).findFirst().orElseThrow();
-            return menu.localToScreen(menu.getBoundsInLocal());
+            stage.requestFocus();
+            return null;
         });
-        var robot = new java.awt.Robot();
-        robot.mouseMove((int) point.getCenterX(), (int) point.getCenterY());
-        robot.mousePress(java.awt.event.InputEvent.BUTTON1_DOWN_MASK);
-        robot.mouseRelease(java.awt.event.InputEvent.BUTTON1_DOWN_MASK);
-        waitUntil(() -> Fx.call(() -> menuItem(stage, "About SSH Auto Connect").getParentMenu().isShowing()));
-        robot.keyPress(java.awt.event.KeyEvent.VK_DOWN);
-        robot.keyRelease(java.awt.event.KeyEvent.VK_DOWN);
-        robot.keyPress(java.awt.event.KeyEvent.VK_ENTER);
-        robot.keyRelease(java.awt.event.KeyEvent.VK_ENTER);
+        waitUntil(() -> Fx.call(stage::isFocused));
+        if (System.getProperty("os.name").startsWith("Mac")) {
+            assertTrue(Fx.call(() -> ((MenuBar) stage.getScene().lookup("#mainMenu")).isUseSystemMenuBar()));
+            var process = new ProcessBuilder("osascript", "-e", """
+                    tell application "System Events"
+                        set target to first application process whose unix id is %d
+                        tell target
+                            if not frontmost then error "SSH Auto Connect is not active"
+                            tell menu bar 1
+                                click menu bar item "Help"
+                                click menu item "About SSH Auto Connect" of menu 1 of menu bar item "Help"
+                            end tell
+                        end tell
+                    end tell
+                    """.formatted(ProcessHandle.current().pid())).inheritIO().start();
+            try {
+                assertTrue(process.waitFor(12, TimeUnit.SECONDS), "Native Help timed out");
+                assertEquals(0, process.exitValue(), "Native Help failed");
+            } finally {
+                if (process.isAlive()) process.destroyForcibly();
+            }
+        } else {
+            var point = Fx.call(() -> {
+                stage.toFront();
+                var menu = stage.getScene().lookup("#mainMenu").lookupAll(".menu-button").stream()
+                        .filter(n -> n instanceof MenuButton b && "Help".equals(b.getText())).findFirst().orElseThrow();
+                return menu.localToScreen(menu.getBoundsInLocal());
+            });
+            var robot = new java.awt.Robot();
+            robot.mouseMove((int) point.getCenterX(), (int) point.getCenterY());
+            robot.mousePress(java.awt.event.InputEvent.BUTTON1_DOWN_MASK);
+            robot.mouseRelease(java.awt.event.InputEvent.BUTTON1_DOWN_MASK);
+            waitUntil(() -> Fx.call(() -> menuItem(stage, "About SSH Auto Connect").getParentMenu().isShowing()));
+            robot.keyPress(java.awt.event.KeyEvent.VK_DOWN);
+            robot.keyRelease(java.awt.event.KeyEvent.VK_DOWN);
+            robot.keyPress(java.awt.event.KeyEvent.VK_ENTER);
+            robot.keyRelease(java.awt.event.KeyEvent.VK_ENTER);
+        }
         waitUntil(() -> Fx.call(() -> Window.getWindows().stream().anyMatch(AboutWindow.class::isInstance)));
         var peer = javafx.scene.input.Clipboard.class.getDeclaredField("peer");
         peer.setAccessible(true);

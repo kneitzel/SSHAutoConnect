@@ -1,5 +1,7 @@
 # SSHAutoConnect · Verification
 
+[Remaining checks](#remaining-checks)
+
 [User guide](USER_GUIDE.md) · [Operations and troubleshooting](OPERATIONS.md) · [Development](DEVELOPMENT.md) · [Specification](SPECIFICATION.md) · [Overview](README.md)
 
 Rule IDs connect the expected behavior with the corresponding checks.
@@ -80,7 +82,7 @@ December 2026 assessment. **Complete** covers the stated case within the scope o
 | Case | Status | Outcome | Evidence | Remaining check |
 | --- | --- | --- | --- | --- |
 | FILES-01/A | Complete | Wait with a file change queued behind active work and submit folder reads. → Navigation completes before the waiting change, which can run afterwards. | [FileQueueTest.java](../src/test/java/de/kneitzel/runtime/FileQueueTest.java#L44-L75) | — |
-| FILES-02/A | Complete | Lose the SSH session, reconnect, refresh, then deliberately disconnect. → Remote browsers recover after reconnect and the local browser remains after disconnect. | [AppLifecycleTest.java](../src/test/java/de/kneitzel/AppLifecycleTest.java#L943-L1039) | — |
+| FILES-02/A | Complete | Lose the SSH session, reconnect, refresh, then deliberately disconnect. → Remote browsers recover after reconnect and the local browser remains after disconnect. | [AppLifecycleTest.java](../src/test/java/de/kneitzel/AppLifecycleTest.java#L994-L1090) | — |
 
 ### Transfers
 
@@ -161,7 +163,7 @@ December 2026 assessment. **Complete** covers the stated case within the scope o
 | Case | Status | Outcome | Evidence | Remaining check |
 | --- | --- | --- | --- | --- |
 | KVM-01/A | Complete | Save multiple supported console URLs in a profile without SSH. → Reload retains the endpoints and explicit port. Unsupported URLs fail validation. | [RepositoryTest.java](../src/test/java/de/kneitzel/RepositoryTest.java#L305-L327) | — |
-| KVM-02/A | Complete | Add two endpoints and switch to that profile. → Each device offers an Open control while the profile has no SSH connect action. | [AppLifecycleTest.java](../src/test/java/de/kneitzel/AppLifecycleTest.java#L1268-L1305) | — |
+| KVM-02/A | Complete | Add two endpoints and switch to that profile. → Each device offers an Open control while the profile has no SSH connect action. | [AppLifecycleTest.java](../src/test/java/de/kneitzel/AppLifecycleTest.java#L1319-L1356) | — |
 | KVM-03/A | Complete | Open two consoles for a test endpoint. → Each has its own request context and sign-in state. | [PackagedKvmCheck.java](../src/test/java/de/kneitzel/PackagedKvmCheck.java) | — |
 
 ### Workspace
@@ -172,7 +174,7 @@ December 2026 assessment. **Complete** covers the stated case within the scope o
 | --- | --- | --- | --- | --- |
 | WORKSPACE-01/A | Complete | Preview a split, cancel it and then split the active group twice. → The cancelled preview leaves a single group. The resulting nested groups preserve the original content. | [AppLifecycleTest.java](../src/test/java/de/kneitzel/AppLifecycleTest.java#L615-L668) | — |
 | WORKSPACE-02/A | Complete | Invoke About through the application's Help action. → A window shows the local project license, third-party notices and resolved Java version. | [AppLifecycleTest.java](../src/test/java/de/kneitzel/AppLifecycleTest.java#L193-L213) | — |
-| WORKSPACE-03/A | Complete | Request tray-only startup without an available tray backend. → The main stage remains visible. | [AppLifecycleTest.java](../src/test/java/de/kneitzel/AppLifecycleTest.java#L1326-L1329) | — |
+| WORKSPACE-03/A | Complete | Request tray-only startup without an available tray backend. → The main stage remains visible. | [AppLifecycleTest.java](../src/test/java/de/kneitzel/AppLifecycleTest.java#L1377-L1380) | — |
 | WORKSPACE-04/A | Partial | Copy the system report when the desktop clipboard is unavailable. → The System tab indicates failure when clipboard publication returns false. | [AppLifecycleTest.java](../src/test/java/de/kneitzel/AppLifecycleTest.java) | Repeat on the supported desktops, including the macOS system menu. |
 
 ### Package
@@ -229,7 +231,7 @@ December 2026 assessment. **Complete** covers the stated case within the scope o
 | Rule | Source | Check and remaining work |
 | --- | --- | --- |
 | FILES-01 | [FileQueue 127-163](../src/main/java/de/kneitzel/runtime/FileQueue.java#L127-L163) | [FileQueueTest 44-75](../src/test/java/de/kneitzel/runtime/FileQueueTest.java#L44-L75) · Complete |
-| FILES-02 | [FilesView 207-266](../src/main/java/de/kneitzel/ui/FilesView.java#L207-L266) | [AppLifecycleTest 943-1039](../src/test/java/de/kneitzel/AppLifecycleTest.java#L943-L1039) · Complete |
+| FILES-02 | [FilesView 207-266](../src/main/java/de/kneitzel/ui/FilesView.java#L207-L266) | [AppLifecycleTest 994-1090](../src/test/java/de/kneitzel/AppLifecycleTest.java#L994-L1090) · Complete |
 
 ### Copy, move, publish and recover files
 
@@ -294,7 +296,7 @@ December 2026 assessment. **Complete** covers the stated case within the scope o
 | Rule | Source | Check and remaining work |
 | --- | --- | --- |
 | KVM-01 | [KvmEndpoint](../src/main/java/de/kneitzel/model/KvmEndpoint.java) | [RepositoryTest 305-327](../src/test/java/de/kneitzel/RepositoryTest.java#L305-L327) · Complete |
-| KVM-02 | [SSHAutoConnect 838-913](../src/main/java/de/kneitzel/SSHAutoConnect.java#L838-L913) | [AppLifecycleTest 1268-1305](../src/test/java/de/kneitzel/AppLifecycleTest.java#L1268-L1305) · Complete |
+| KVM-02 | [SSHAutoConnect 838-913](../src/main/java/de/kneitzel/SSHAutoConnect.java#L838-L913) | [AppLifecycleTest 1319-1356](../src/test/java/de/kneitzel/AppLifecycleTest.java#L1319-L1356) · Complete |
 | KVM-03 | [KvmSessionView 137-170](../src/main/java/de/kneitzel/ui/KvmSessionView.java#L137-L170) | **Complete** · [PackagedKvmCheck](../src/test/java/de/kneitzel/PackagedKvmCheck.java) (aeb4b02, macOS 27.2.1 ARM64, isolated copy of app image 1.1.3, bundled CEFFX, loopback HTTP) · A and B started signed out. Reloads kept distinct session markers. Reopening A started signed out and left B intact. Three close callbacks released all three native context handles before Quit. |
 
 ### Arrange sessions, read notices and quit
@@ -303,7 +305,7 @@ December 2026 assessment. **Complete** covers the stated case within the scope o
 | --- | --- | --- |
 | WORKSPACE-01 | [SSHAutoConnect 471-503](../src/main/java/de/kneitzel/SSHAutoConnect.java#L471-L503) | [AppLifecycleTest 615-668](../src/test/java/de/kneitzel/AppLifecycleTest.java#L615-L668) · Complete |
 | WORKSPACE-02 | [AboutWindow 48-89](../src/main/java/de/kneitzel/AboutWindow.java#L48-L89) | [AppLifecycleTest 193-213](../src/test/java/de/kneitzel/AppLifecycleTest.java#L193-L213) · Complete |
-| WORKSPACE-03 | [SSHAutoConnect 390-434](../src/main/java/de/kneitzel/SSHAutoConnect.java#L390-L434) | [AppLifecycleTest 1326-1329](../src/test/java/de/kneitzel/AppLifecycleTest.java#L1326-L1329) · Complete |
+| WORKSPACE-03 | [SSHAutoConnect 390-434](../src/main/java/de/kneitzel/SSHAutoConnect.java#L390-L434) | [AppLifecycleTest 1377-1380](../src/test/java/de/kneitzel/AppLifecycleTest.java#L1377-L1380) · Complete |
 | WORKSPACE-04 | [AboutWindow 48-62](../src/main/java/de/kneitzel/AboutWindow.java#L48-L62) | **Partial** · [aboutClipboardResult](../src/test/java/de/kneitzel/AppLifecycleTest.java) (aeb4b02, Linux ARM64, Temurin 25, JavaFX 27.0.1.1, Xvfb with Openbox) · Native Help navigation opened About. The clipboard matched all four lines and the success label. When the clipboard rejected the second write, the label changed to `Clipboard unavailable.` The sentinel stayed unchanged. Repeat on the supported desktops, including the macOS system menu. |
 
 ### Distinguish launcher, browser and optional display checks
@@ -313,3 +315,10 @@ December 2026 assessment. **Complete** covers the stated case within the scope o
 | PACKAGE-01 | [Launcher](../src/main/java/de/kneitzel/Launcher.java) | [.github/scripts/smoke-launcher.py 10-39](../.github/scripts/smoke-launcher.py#L10-L39) · Complete |
 | PACKAGE-02 | [CefRuntime 191-254](../src/main/java/de/kneitzel/ui/CefRuntime.java#L191-L254) | [.github/scripts/KvmPackageSmoke.java 93-154](../.github/scripts/KvmPackageSmoke.java#L93-L154) · Complete |
 | PACKAGE-03 | [LocalX11Server 98-131](../src/main/java/de/kneitzel/runtime/LocalX11Server.java#L98-L131) | [LocalX11ServerTest 50-80](../src/test/java/de/kneitzel/runtime/LocalX11ServerTest.java#L50-L80) · Complete |
+
+## Remaining checks
+
+| Outcome | Kind | Functional | Environment | Evidence | Steps | Acceptance | Automation | Release |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| DRAG-02/A | PLATFORM_TEST | Partial | Linux x64, Windows x64, macOS ARM64 | Linux ARM64 delayed read passed with direct shutdown. macOS ARM64 loopback preparation and docked tab closure passed | [Run desktop checks](OPERATIONS.md#run-desktop-checks) | Read all eight bytes after tab close, original intact, snapshot removed on Quit | automated | review |
+| WORKSPACE-04/A | PLATFORM_TEST | Complete | Linux x64, Windows x64, macOS ARM64 | Linux ARM64 native success and simulated refusal passed | [Run desktop checks](OPERATIONS.md#run-desktop-checks) | Four exact lines on success, error and unchanged sentinel on refusal | automated | review |
