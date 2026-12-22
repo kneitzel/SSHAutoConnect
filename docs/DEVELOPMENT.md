@@ -6,6 +6,8 @@ Each chapter follows one workflow into the responsible components. Use the verif
 
 [SSH Auto Connect developer guide](#ssh-auto-connect-developer-guide)
 
+See [the desktop test procedure](OPERATIONS.md#run-desktop-checks) for DRAG-02 and WORKSPACE-04. Run the Quit scenario in its own JVM because it exits JavaFX.
+
 ## Contents
 
 1. [Create, migrate and recover profiles](#create-migrate-and-recover-profiles)

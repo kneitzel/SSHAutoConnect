@@ -933,52 +933,72 @@ class SshIntegrationTest {
     }
 
     /**
+     * Checks the production tab and loopback fixture without desktop input.
+     * @throws Exception if the connection, export or tab closure fails
+     */
+    @Test @Timeout(30)
+    @Tag("DRAG-02")
+    void prepareManagedExport() throws Exception {
+        ComponentTest.toolkit();
+        var original = Files.writeString(remote.resolve("snapshot.bin"), "local-test");
+        var application = new AppLifecycleTest();
+        try {
+            var view = application.openExport(temp, target, (ignored, credentials) -> open((host, key) -> true));
+            assertNotNull(prepareDrag(view));
+            AppLifecycleTest.closeExport(view);
+            assertEquals("local-test", Files.readString(original));
+        } finally {
+            application.stop();
+        }
+    }
+
+    /**
+     * Prepares the selected SFTP snapshot for native dragging.
+     * @param view active file tab
+     * @return screen coordinates of the drag button
+     * @throws Exception if the tab cannot prepare the export
+     */
+    private static javafx.geometry.Point2D prepareDrag(de.kneitzel.ui.FilesView view) throws Exception {
+        var button = de.kneitzel.ui.Fx.call(() -> (javafx.scene.control.Button) view.lookup("#exportFiles"));
+        for (int i = 0; i < 100; i++) {
+            if (de.kneitzel.ui.Fx.call(() -> {
+                var list = (javafx.scene.control.ListView<?>) view.lookup("#entries");
+                if (list.getItems().size() != 1) return false;
+                list.getSelectionModel().select(0);
+                button.fire();
+                return true;
+            })) break;
+            Thread.sleep(50);
+        }
+        for (int i = 0; i < 100 && !de.kneitzel.ui.Fx.call(() ->
+                button.getText().startsWith("Drag to other apps")); i++) Thread.sleep(50);
+        return de.kneitzel.ui.Fx.call(() -> {
+            assertTrue(button.getText().startsWith("Drag to other apps"), button.getText());
+            return button.localToScreen(button.getWidth() / 2, button.getHeight() / 2);
+        });
+    }
+
+    /**
      * Drags a real SFTP export between processes on a reserved display, then closes the Files view.
      * @throws Exception if setup, native drag, readback or shutdown fails
      */
     @Test @Timeout(45)
     @EnabledIfSystemProperty(named = "ssh.disposableDisplay", matches = "true")
+    @Tag("DRAG-02")
     void delayedNativeExport() throws Exception {
         ComponentTest.toolkit();
         byte[] expected = {0, 1, 2, 3, 10, 13, 127, -1};
         var original = Files.write(remote.resolve("snapshot.bin"), expected);
-        var factory = JschTransport.factory(temp.resolve("known_hosts"), (host, key) -> true);
-        var actions = new de.kneitzel.ui.FileActions(new FileQueue(2));
+        var application = new AppLifecycleTest();
         var receiver = de.kneitzel.ui.DelayedReceiver.class;
         var peer = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
                 "-cp", Path.of(receiver.getProtectionDomain().getCodeSource().getLocation().toURI()).toString(),
                 receiver.getName()).redirectError(ProcessBuilder.Redirect.INHERIT).start();
-        try (var coordinator = new TargetCoordinator(target, factory, snapshot -> {});
-             var replies = peer.inputReader(); var permit = peer.outputWriter()) {
+        try (var replies = peer.inputReader(); var permit = peer.outputWriter()) {
             assertEquals("ready", replies.readLine());
-            coordinator.connect(new Credentials("fixture-password", "")).get(5, TimeUnit.SECONDS);
-            var view = de.kneitzel.ui.Fx.call(() -> {
-                var place = new de.kneitzel.ui.FilesView.Place("Fixture", "/", coordinator);
-                var files = new de.kneitzel.ui.FilesView(actions, List.of(place), coordinator, () -> {}, name -> {});
-                var stage = new javafx.stage.Stage();
-                stage.setScene(new javafx.scene.Scene(files, 860, 560));
-                stage.setX(25);
-                stage.setY(40);
-                stage.show();
-                return files;
-            });
-            var button = de.kneitzel.ui.Fx.call(() -> (javafx.scene.control.Button) view.lookup("#exportFiles"));
-            for (int i = 0; i < 100; i++) {
-                if (de.kneitzel.ui.Fx.call(() -> {
-                    var list = (javafx.scene.control.ListView<?>) view.lookup("#entries");
-                    if (list.getItems().size() != 1) return false;
-                    list.getSelectionModel().select(0);
-                    button.fire();
-                    return true;
-                })) break;
-                Thread.sleep(50);
-            }
-            for (int i = 0; i < 100 && !de.kneitzel.ui.Fx.call(() ->
-                    button.getText().startsWith("Drag to other apps")); i++) Thread.sleep(50);
-            var point = de.kneitzel.ui.Fx.call(() -> {
-                assertTrue(button.getText().startsWith("Drag to other apps"), button.getText());
-                return button.localToScreen(button.getWidth() / 2, button.getHeight() / 2);
-            });
+            var view = application.openExport(temp, target,
+                    (ignored, credentials) -> open((host, key) -> true));
+            var point = prepareDrag(view);
             var robot = new java.awt.Robot();
             int x = (int) point.getX(), y = (int) point.getY();
             robot.mouseMove(x, y);
@@ -996,11 +1016,8 @@ class SshIntegrationTest {
             var offered = Path.of(replies.readLine());
             assertEquals("snapshot.bin", offered.getFileName().toString());
             assertNotEquals(original, offered);
-            de.kneitzel.ui.Fx.call(() -> {
-                view.close();
-                view.getScene().getWindow().hide();
-                return null;
-            });
+            AppLifecycleTest.closeExport(view);
+            assertTrue(Files.isRegularFile(offered), "Snapshot removed at tab close");
             permit.write(offered + System.lineSeparator());
             permit.flush();
             assertEquals(HexFormat.of().formatHex(expected), replies.readLine());
@@ -1008,11 +1025,13 @@ class SshIntegrationTest {
             assertEquals(0, peer.exitValue());
             assertArrayEquals(expected, Files.readAllBytes(original));
             assertArrayEquals(expected, Files.readAllBytes(offered));
-            de.kneitzel.ui.Fx.call(actions::shutdown).get(5, TimeUnit.SECONDS);
-            assertFalse(Files.exists(offered));
+            application.quitForQualification();
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (Files.exists(offered) && System.nanoTime() < deadline) Thread.sleep(50);
+            assertTrue(Files.notExists(offered), "Snapshot left after Application → Quit");
         } finally {
             peer.destroyForcibly();
-            de.kneitzel.ui.Fx.call(actions::shutdown).get(5, TimeUnit.SECONDS);
+            application.stop();
         }
     }
 

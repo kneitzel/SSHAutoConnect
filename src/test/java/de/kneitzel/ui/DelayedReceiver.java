@@ -38,6 +38,7 @@ public final class DelayedReceiver {
                     }
                 }
             });
+            frame.setAlwaysOnTop(true);
             frame.setVisible(true);
             System.out.println("ready");
             var file = path.get(20, TimeUnit.SECONDS);

@@ -1,4 +1,5 @@
 [documentation]
+gap_register = "docs/VERIFICATION.md"
 continuous = true
 specification = "docs/SPECIFICATION.md"
 assessments = "docs/VERIFICATION.md"
