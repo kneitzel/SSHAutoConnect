@@ -12,7 +12,7 @@
 - Use native file drags with a system cursor and destination feedback. Drag local selections directly to other apps or prepare a temporary SFTP export.
 - Split the workspace from the View menu or drag a tab between main and floating groups.
 - Recover file views after connection loss and close dependent tabs on deliberate disconnect.
-- Added English [user](docs/user-guide.md) and [developer](docs/developer-guide.md) guides.
+- Added English [user](docs/USER_GUIDE.md#ssh-auto-connect-user-guide) and [developer](docs/DEVELOPMENT.md#ssh-auto-connect-developer-guide) guides.
 
 ## 1.1.1
 

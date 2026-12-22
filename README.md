@@ -8,8 +8,8 @@ and Open/Quit tray lifecycle.
 
 The [product handbook](docs/README.md) connects procedures to the current
 rules, code paths, recovery actions and regression tests. Start with the
-[user guide](docs/user-guide.md) for daily workflows and the
-[developer guide](docs/developer-guide.md) for architecture, implementation
+[user guide](docs/USER_GUIDE.md#ssh-auto-connect-user-guide) for daily workflows and the
+[developer guide](docs/DEVELOPMENT.md#ssh-auto-connect-developer-guide) for architecture, implementation
 and verification.
 
 Use JDK 25 to verify and package the app.
@@ -298,7 +298,7 @@ Drag local selections directly to Finder, Explorer or another app. Its
 cursor indicates how it will handle the files. For SFTP, select **Prepare
 export**, wait for the download and drag **Drag to other apps** to the
 destination. The server originals stay in place. See [external drag and
-drop](docs/user-guide.md#dragging-between-applications) for snapshot lifetime.
+drop](docs/USER_GUIDE.md#dragging-between-applications) for snapshot lifetime.
 
 **Cut**, **Copy** and **Paste** also work across tabs with the usual keyboard
 shortcuts inside the application. **Delete** permanently removes a selection
@@ -317,7 +317,7 @@ window. The result reports any temporary file that could not be removed. If an
 upload's publication is unconfirmed, refresh to check the destination before
 retrying. Remote replacement requires the server's atomic rename extension.
 A server advertising POSIX rename without hard links can also refuse safe
-publication at an unused remote name. See [file recovery](docs/transfers/README.md#operations).
+publication at an unused remote name. See [file recovery](docs/OPERATIONS.md#copy-move-publish-and-recover-files).
 On volumes without hard links, such as exFAT, the app copies the completed
 staging file into an exclusively opened new file. Local overwrites still
 require atomic replacement. Remote-to-remote copies stream through this computer.
