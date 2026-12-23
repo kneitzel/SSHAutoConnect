@@ -31,7 +31,7 @@ permissions:
 
 concurrency:
   group: native-${{ github.workflow }}-${{ github.ref }}-${{ inputs.test_weirdx == true }}-${{ inputs.package_weirdx == true }}-${{ inputs.package_weirdx_linux == true }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
@@ -230,3 +230,20 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
+
+  quality-gate:
+    name: ${{ github.event_name == 'pull_request' && 'CI Quality Gate' || 'PR gate (not applicable)' }}
+    needs: [build]
+    if: always() && github.event_name == 'pull_request'
+    permissions: {}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Require successful verification
+        env:
+          RESULT_1: ${{ needs['build'].result }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "build = $RESULT_1"
+          test "$RESULT_1" = success
